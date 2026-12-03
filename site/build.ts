@@ -3,7 +3,8 @@
 import { spawnSync } from "node:child_process";
 import { highlight, type Token } from "./highlight.js";
 import { groupSamples } from "./groups.ts";
-import { loadResourceIndex, resolveMarkdownHref, resolveMiniUri, type IndexedDoc } from "./mini-uri.ts";
+import { loadResourceIndex, relativeSiteUrl, resolveMarkdownHref, resolveMiniUri, type IndexedDoc, type IndexedModule } from "./mini-uri.ts";
+import { encodeShareRaw } from "./share.js";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -313,6 +314,7 @@ function renderPage(hero: RenderedSample, cards: readonly RenderedSample[]): str
     <nav aria-label="Site">
       <a href="${escapeHtml(resolveMiniUri(resourceIndex, "mini://play", "index.html"))}">Playground</a>
       <a href="${escapeHtml(resolveMiniUri(resourceIndex, "mini://docs", "index.html"))}">Docs</a>
+      <a href="${escapeHtml(resolveMiniUri(resourceIndex, "mini://module", "index.html"))}">Modules</a>
       <a href="#install">Install</a>
       <a href="#why">Why</a>
       <a href="#samples">Samples</a>
@@ -421,21 +423,19 @@ function buildBrowserWorker(): string {
     return source.replace(marker, `const buildRevision = "${sourceCommit}";`);
 }
 
-/// Return every Mini library source keyed by its compiler import path.
+/// Return public user-facing Mini library sources (core/, util/, extra/) for browser imports.
+/// Compiler and tool implementation modules stay outside the browser source manifest.
 function buildBrowserImports(): string {
     const files: Record<string, string> = {};
-    function visit(directory: string, relativeDirectory: string): void {
-        for (const entry of readdirSync(directory, { withFileTypes: true })) {
-            const relativePath = relativeDirectory === "" ? entry.name : relativeDirectory + "/" + entry.name;
-            const path = join(directory, entry.name);
-            if (entry.isDirectory()) {
-                visit(path, relativePath);
-            } else if (entry.isFile() && entry.name.endsWith(".mini")) {
-                files["libs/" + relativePath] = readFileSync(path, "utf8");
+    for (const group of ["core", "util", "extra"]) {
+        const dir = join(root, "libs", group);
+        if (!existsSync(dir)) continue;
+        for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+            if (entry.isFile() && entry.name.endsWith(".mini")) {
+                files[`libs/${group}/${entry.name}`] = readFileSync(join(dir, entry.name), "utf8");
             }
         }
     }
-    visit(join(root, "libs"), "");
     return `export const files = ${JSON.stringify(files).replaceAll("<", "\\u003c")};\n`;
 }
 
@@ -544,6 +544,7 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
     <nav aria-label="Site">
       <a href="../">Home</a>
       <a href="${escapeHtml(resolveMiniUri(resourceIndex, "mini://docs", "playground/index.html"))}">Docs</a>
+      <a href="${escapeHtml(resolveMiniUri(resourceIndex, "mini://module", "playground/index.html"))}">Modules</a>
       <a href="../samples/">Samples</a>
     </nav>
   </header>
@@ -555,6 +556,7 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
           <div class="sample-picker">
             <select id="samples" aria-label="Sample">${options}</select>
             <button id="reset" class="ghost" type="button">Reset</button>
+            <button id="share" class="ghost" type="button">Share</button>
           </div>
           <span id="status" role="status" aria-live="polite" data-kind="ok">ready</span>
         </div>
@@ -614,6 +616,7 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
   <script type="module">
     import { highlight, highlightJavaScript } from "../highlight.js";
     import { lex_tokenize } from "../playground/compiler.js";
+    import { encodeSharePayload, decodeSharePayload } from "../share.js";
     const samples = ${serialized};
     const source = document.getElementById("source");
     const sourceHighlight = document.querySelector("#source-highlight code");
@@ -621,6 +624,7 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
     const select = document.getElementById("samples");
     const runButton = document.getElementById("run");
     const resetButton = document.getElementById("reset");
+    const shareButton = document.getElementById("share");
     const status = document.getElementById("status");
     const stdout = document.getElementById("stdout");
     const stderr = document.getElementById("stderr");
@@ -807,6 +811,7 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
       code.innerHTML = highlightJavaScript(shown);
     }
 
+    let activeInput = { stdin: "", args: [], label: "" };
     function compile(compileOnly) {
       stopPlay();
       const sample = samples[Number(select.value)];
@@ -913,7 +918,7 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
         worker.terminate();
         fail("The playground worker failed to start.");
       };
-      worker.postMessage({ source: source.value, stdin: sample.stdin, args: sample.args, title: sample.label, portable: mode === "portable", compileOnly: compileOnly });
+      worker.postMessage({ source: source.value, stdin: activeInput.stdin, args: activeInput.args, title: activeInput.label || sample.label, portable: mode === "portable", compileOnly: compileOnly });
     }
 
     function run() {
@@ -929,11 +934,33 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
     function showSample() {
       const sample = samples[Number(select.value)];
       source.value = sample.source;
+      activeInput = { stdin: sample.stdin, args: sample.args, label: sample.label };
       updateSourceHighlight();
       describeSample(sample);
       history.replaceState(null, "", "?sample=" + encodeURIComponent(sample.id));
       run();
     }
+
+    shareButton.addEventListener("click", async function () {
+      const payload = await encodeSharePayload({
+        source: source.value,
+        stdin: activeInput.stdin,
+        args: activeInput.args,
+        title: activeInput.label,
+      });
+      const url = new URL("#share=" + payload, location.origin + location.pathname).href;
+      history.replaceState(null, "", "#share=" + payload);
+      const original = shareButton.textContent;
+      const done = function () {
+        shareButton.textContent = "Copied";
+        setTimeout(function () { shareButton.textContent = original; }, 1400);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url).then(done, done);
+      } else {
+        done();
+      }
+    });
 
     select.addEventListener("change", function () {
       unlockAudio();
@@ -1022,15 +1049,56 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
       }
     });
 
-    const requested = new URLSearchParams(location.search).get("sample");
-    const found = samples.findIndex(function (sample) { return sample.id === requested; });
-    const initial = found >= 0 ? found : 0;
-    select.value = String(initial);
-    source.value = samples[initial].source;
-    updateSourceHighlight();
-    describeSample(samples[initial]);
-    history.replaceState(null, "", "?sample=" + encodeURIComponent(samples[initial].id));
-    run();
+    async function loadInitialProgram() {
+      const hash = location.hash || "";
+      if (hash.startsWith("#share=")) {
+        try {
+          const decoded = await decodeSharePayload(hash.slice(7));
+          source.value = decoded.source;
+          activeInput = { stdin: decoded.stdin || "", args: decoded.args || [], label: decoded.title || "Shared snippet" };
+          updateSourceHighlight();
+          meta.textContent = (decoded.title ? decoded.title + " · " : "") + "Loaded from shared URL fragment";
+          meta.hidden = false;
+          run();
+          return;
+        } catch (err) {
+          fail("Invalid share link: " + (err && err.message ? err.message : String(err)), false);
+        }
+      }
+      const params = new URLSearchParams(location.search);
+      const snippetId = params.get("snippet");
+      if (snippetId) {
+        try {
+          const response = await fetch("./snippets.json?rev=${sourceCommit}");
+          if (response.ok) {
+            const manifest = await response.json();
+            const entry = manifest[snippetId];
+            if (entry && typeof entry.source === "string") {
+              source.value = entry.source;
+              activeInput = { stdin: entry.stdin || "", args: entry.args || [], label: entry.title || snippetId };
+              updateSourceHighlight();
+              meta.textContent = "Snippet: " + (entry.title || snippetId) + (entry.sourcePath ? " (" + entry.sourcePath + ")" : "");
+              meta.hidden = false;
+              run();
+              return;
+            }
+          }
+        } catch {
+          // Fall through to sample loader
+        }
+      }
+      const requested = params.get("sample");
+      const found = samples.findIndex(function (sample) { return sample.id === requested; });
+      const initial = found >= 0 ? found : 0;
+      select.value = String(initial);
+      source.value = samples[initial].source;
+      activeInput = { stdin: samples[initial].stdin, args: samples[initial].args, label: samples[initial].label };
+      updateSourceHighlight();
+      describeSample(samples[initial]);
+      history.replaceState(null, "", "?sample=" + encodeURIComponent(samples[initial].id));
+      run();
+    }
+    loadInitialProgram();
   </script>
 </body>
 </html>
@@ -1064,7 +1132,7 @@ function renderSamplesIndex(): string {
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
-  <header class="site-header">${renderBrand("../")}<nav aria-label="Site"><a href="${escapeHtml(resolveMiniUri(resourceIndex, "mini://play", "samples/index.html"))}">Playground</a><a href="${escapeHtml(resolveMiniUri(resourceIndex, "mini://docs", "samples/index.html"))}">Docs</a><a href="../">Home</a></nav></header>
+  <header class="site-header">${renderBrand("../")}<nav aria-label="Site"><a href="${escapeHtml(resolveMiniUri(resourceIndex, "mini://play", "samples/index.html"))}">Playground</a><a href="${escapeHtml(resolveMiniUri(resourceIndex, "mini://docs", "samples/index.html"))}">Docs</a><a href="${escapeHtml(resolveMiniUri(resourceIndex, "mini://module", "samples/index.html"))}">Modules</a><a href="../">Home</a></nav></header>
   <main id="main">
     <section class="section"><div class="section-head"><h1>Samples</h1><p>Browse examples by topic. Open browser-ready samples in the playground; CLI-only samples need local host access.</p></div></section>
     ${sections}
@@ -1074,190 +1142,202 @@ function renderSamplesIndex(): string {
 </html>`;
 }
 
-/// Render inline Markdown text with escaped HTML, inline code, emphasis, and rewritten links.
-function renderInlineMarkdown(text: string, doc: IndexedDoc): string {
-    let out = "";
-    let i = 0;
-    while (i < text.length) {
-        if (text[i] === "`") {
-            let run = 0;
-            while (i + run < text.length && text[i + run] === "`") run += 1;
-            const end = text.indexOf("`".repeat(run), i + run);
-            if (end > i + run) {
-                out += `<code>${escapeHtml(text.slice(i + run, end))}</code>`;
-                i = end + run;
-                continue;
-            }
-        }
-        if (text[i] === "[") {
-            const closeBracket = text.indexOf("]", i + 1);
-            if (closeBracket > i && text[closeBracket + 1] === "(") {
-                const closeParen = text.indexOf(")", closeBracket + 2);
-                if (closeParen > closeBracket + 1) {
-                    const label = text.slice(i + 1, closeBracket);
-                    const rawTarget = text.slice(closeBracket + 2, closeParen).trim();
-                    const href = resolveMarkdownHref(resourceIndex, rawTarget, doc.source_path, doc.route, repo, sourceCommit);
-                    out += `<a href="${escapeHtml(href)}">${renderInlineMarkdown(label, doc)}</a>`;
-                    i = closeParen + 1;
-                    continue;
-                }
-            }
-        }
-        if (text.startsWith("**", i)) {
-            const end = text.indexOf("**", i + 2);
-            if (end > i + 2) {
-                out += `<strong>${renderInlineMarkdown(text.slice(i + 2, end), doc)}</strong>`;
-                i = end + 2;
-                continue;
-            }
-        }
-        out += escapeHtml(text[i] ?? "");
-        i += 1;
-    }
-    return out;
+type RenderedFence = {
+    readonly index: number;
+    readonly lang: string;
+    readonly snippet_id: string;
+    readonly line: number;
+    readonly code: string;
+};
+
+type MiniRenderedMarkdown = {
+    readonly html: string;
+    readonly headings: readonly { readonly level: number; readonly text: string; readonly slug: string; readonly line: number }[];
+    readonly fences: readonly RenderedFence[];
+};
+
+type SnippetEntry = {
+    readonly id: string;
+    readonly title: string;
+    readonly source: string;
+    readonly sourcePath: string;
+    readonly line: number;
+    readonly runnable: boolean;
+    readonly note: string;
+    readonly stdin: string;
+    readonly args: readonly string[];
+};
+
+type SearchEntry = {
+    readonly kind: "doc" | "heading" | "module" | "symbol" | "sample";
+    readonly title: string;
+    readonly subtitle: string;
+    readonly route: string;
+    readonly keywords: string;
+};
+
+const snippetsManifest: Record<string, SnippetEntry> = {};
+const docModuleMentions = new Map<string, Set<string>>();
+
+/// Decode HTML entities inside an attribute extracted from Mini-rendered HTML.
+function unescapeHtmlAttr(value: string): string {
+    return value
+        .replaceAll("&quot;", '"')
+        .replaceAll("&gt;", ">")
+        .replaceAll("&lt;", "<")
+        .replaceAll("&amp;", "&");
 }
 
-/// Render Markdown document content into deterministic HTML with indexed heading anchors.
-function renderMarkdownBody(markdown: string, doc: IndexedDoc): string {
-    const headingByLine = new Map(doc.headings.map((h) => [h.line, h]));
-    const lines = markdown.replaceAll("\r\n", "\n").split("\n");
-    const html: string[] = [];
-    let i = 0;
-    while (i < lines.length) {
-        const line = lines[i] ?? "";
-        const trimmed = line.trim();
-        if (trimmed === "") {
-            i += 1;
-            continue;
-        }
-        const fenceMatch = trimmed.match(/^(`{3,}|~{3,})\s*([^\s`~]*)/);
-        if (fenceMatch !== null) {
-            const marker = fenceMatch[1] ?? "```";
-            const lang = (fenceMatch[2] ?? "").toLowerCase();
-            const codeLines: string[] = [];
-            i += 1;
-            while (i < lines.length) {
-                const current = lines[i] ?? "";
-                if (current.trim().startsWith(marker) && current.trim().slice(marker.length).trim() === "") {
-                    i += 1;
-                    break;
-                }
-                codeLines.push(current);
-                i += 1;
-            }
-            const codeText = codeLines.join("\n");
-            const body = lang === "mini" ? highlight(codeText, lexTokenize) : escapeHtml(codeText);
-            html.push(`<pre class="doc-code" data-lang="${escapeHtml(lang || "text")}"><code>${body}</code></pre>`);
-            continue;
-        }
-        const indexedHeading = headingByLine.get(i + 1);
-        if (indexedHeading !== undefined) {
-            const level = indexedHeading.level;
-            html.push(`<h${level} id="${escapeHtml(indexedHeading.slug)}">${renderInlineMarkdown(indexedHeading.text, doc)}</h${level}>`);
-            i += 1;
-            continue;
-        }
-        if (trimmed.startsWith(">")) {
-            const quoteLines: string[] = [];
-            while (i < lines.length && (lines[i] ?? "").trim().startsWith(">")) {
-                quoteLines.push((lines[i] ?? "").trim().replace(/^>\s?/, ""));
-                i += 1;
-            }
-            html.push(`<blockquote><p>${renderInlineMarkdown(quoteLines.join(" "), doc)}</p></blockquote>`);
-            continue;
-        }
-        if (trimmed.startsWith("|") && i + 1 < lines.length && /^\s*\|?[\s:-]+\|/.test(lines[i + 1] ?? "")) {
-            const splitRow = (row: string): string[] =>
-                row.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
-            const headers = splitRow(line);
-            i += 2;
-            const rows: string[][] = [];
-            while (i < lines.length && (lines[i] ?? "").trim().startsWith("|")) {
-                rows.push(splitRow(lines[i] ?? ""));
-                i += 1;
-            }
-            const headHtml = headers.map((cell) => `<th>${renderInlineMarkdown(cell, doc)}</th>`).join("");
-            const bodyHtml = rows
-                .map((row) => `<tr>${row.map((cell) => `<td>${renderInlineMarkdown(cell, doc)}</td>`).join("")}</tr>`)
-                .join("");
-            html.push(`<table><thead><tr>${headHtml}</tr></thead><tbody>${bodyHtml}</tbody></table>`);
-            continue;
-        }
-        if (/^[-*]\s+/.test(trimmed)) {
-            const items: string[] = [];
-            while (i < lines.length && /^\s*[-*]\s+/.test(lines[i] ?? "")) {
-                items.push(`<li>${renderInlineMarkdown((lines[i] ?? "").trim().replace(/^[-*]\s+/, ""), doc)}</li>`);
-                i += 1;
-            }
-            html.push(`<ul>${items.join("")}</ul>`);
-            continue;
-        }
-        if (/^\d+\.\s+/.test(trimmed)) {
-            const items: string[] = [];
-            while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i] ?? "")) {
-                items.push(`<li>${renderInlineMarkdown((lines[i] ?? "").trim().replace(/^\d+\.\s+/, ""), doc)}</li>`);
-                i += 1;
-            }
-            html.push(`<ol>${items.join("")}</ol>`);
-            continue;
-        }
-        const paragraph: string[] = [trimmed];
-        i += 1;
-        while (i < lines.length) {
-            const next = (lines[i] ?? "").trim();
-            if (
-                next === ""
-                || next.startsWith("#")
-                || next.startsWith("```")
-                || next.startsWith("~~~")
-                || next.startsWith(">")
-                || next.startsWith("|")
-                || /^[-*]\s+/.test(next)
-                || /^\d+\.\s+/.test(next)
-            ) {
-                break;
-            }
-            paragraph.push(next);
-            i += 1;
-        }
-        html.push(`<p>${renderInlineMarkdown(paragraph.join(" "), doc)}</p>`);
+/// Classify whether a Mini doc code fence is safe to run inline in the browser worker.
+function classifyMiniFence(code: string): { readonly runnable: boolean; readonly note: string } {
+    if (code.includes("...")) {
+        return { runnable: false, note: "Illustrative snippet — open in Playground to complete" };
     }
-    return html.join("\n");
+    if (/import\s+"core\/(file|path|process)"/.test(code)) {
+        return { runnable: false, note: "Requires local CLI host (file/path/process) — inspect in Playground" };
+    }
+    try {
+        lexTokenize(code, "snippet.mini", false);
+    } catch {
+        return { runnable: false, note: "Syntax/rejection illustration — open in Playground to inspect diagnostic" };
+    }
+    return { runnable: true, note: "" };
 }
 
-/// Render one published documentation page under dist/site/docs/<slug>.html.
-function renderDocPage(doc: IndexedDoc): string {
-    const markdown = readFileSync(join(root, doc.source_path), "utf8");
-    const body = renderMarkdownBody(markdown, doc);
+/// Render one Markdown file via the deterministic Mini renderer dist/docs.js.
+function renderMarkdownWithMini(doc: IndexedDoc, fromRoute: string): string {
+    const tool = join(root, "dist", "docs.js");
+    const fullPath = join(root, doc.source_path);
+    const result = spawnSync(process.execPath, [tool, "render", fullPath], {
+        cwd: root,
+        encoding: "utf8",
+        maxBuffer: 16 * 1024 * 1024,
+    });
+    if (result.error !== undefined) throw result.error;
+    if (result.status !== 0) {
+        throw new Error(`dist/docs.js render ${doc.source_path} failed: ${result.stderr.trim()}`);
+    }
+    const rendered = JSON.parse(result.stdout) as MiniRenderedMarkdown;
+
+    // Rewrite every data-md-href link using our shared canonical resolver and track module crosslinks.
+    let html = rendered.html.replace(
+        /<a data-md-href="([^"]*)" href="[^"]*">/g,
+        (_match, encodedTarget: string) => {
+            const rawTarget = unescapeHtmlAttr(encodedTarget);
+            if (rawTarget.startsWith("mini://module/") || rawTarget.startsWith("mini:/module/")) {
+                const modKey = rawTarget.replace(/^mini:\/\/?module\//, "").split("#")[0] ?? "";
+                if (modKey !== "") {
+                    const set = docModuleMentions.get(modKey) ?? new Set<string>();
+                    set.add(doc.slug);
+                    docModuleMentions.set(modKey, set);
+                }
+            }
+            const resolvedHref = resolveMarkdownHref(resourceIndex, rawTarget, doc.source_path, fromRoute, repo, sourceCommit);
+            return `<a href="${escapeHtml(resolvedHref)}">`;
+        },
+    );
+
+    // Replace fence placeholders with highlighted / playable code blocks.
+    const playBase = relativeSiteUrl(fromRoute, "playground/index.html");
+    for (const fence of rendered.fences) {
+        const placeholder = `<!--MINI_FENCE_${fence.index}-->`;
+        let replacement: string;
+        if (fence.lang === "mini") {
+            const snippetId = fence.snippet_id !== "" ? fence.snippet_id : `${doc.slug}-${fence.index + 1}`;
+            const status = classifyMiniFence(fence.code);
+            snippetsManifest[snippetId] = {
+                id: snippetId,
+                title: `${doc.title} (${snippetId})`,
+                source: fence.code,
+                sourcePath: doc.source_path,
+                line: fence.line,
+                runnable: status.runnable,
+                note: status.note,
+                stdin: "",
+                args: [],
+            };
+            const highlighted = highlight(fence.code, lexTokenize);
+            const openHref = fence.snippet_id !== ""
+                ? `${playBase}?snippet=${encodeURIComponent(snippetId)}`
+                : `${playBase}#share=${encodeShareRaw({ source: fence.code, title: doc.title })}`;
+            const runBtn = status.runnable
+                ? `<button type="button" class="fence-btn primary" data-action="run">&#9654; Run inline</button>`
+                : `<span class="fence-note">${escapeHtml(status.note)}</span>`;
+            replacement = `<div class="mini-fence" data-snippet-id="${escapeHtml(snippetId)}" data-source="${escapeHtml(fence.code).replaceAll('"', "&quot;")}">
+  <div class="fence-bar">
+    <span class="badge">mini</span>
+    <div class="fence-actions">
+      ${runBtn}
+      <a class="fence-btn" href="${escapeHtml(openHref)}">Open in Playground</a>
+      <button type="button" class="fence-btn" data-action="copy">Copy</button>
+      <button type="button" class="fence-btn" data-action="share">Copy share link</button>
+    </div>
+  </div>
+  <pre class="doc-code" data-lang="mini"><code>${highlighted}</code></pre>
+  <pre class="fence-output" hidden></pre>
+</div>`;
+        } else {
+            replacement = `<pre class="doc-code" data-lang="${escapeHtml(fence.lang || "text")}"><code>${escapeHtml(fence.code)}</code></pre>`;
+        }
+        html = html.replace(placeholder, () => replacement);
+    }
+
+    // Track doc prose references to libs/{core,util,extra}/*.mini for bidirectional module crosslinks.
+    const rawMarkdown = readFileSync(fullPath, "utf8");
+    for (const modPath of resourceIndex.moduleOrder) {
+        if (rawMarkdown.includes(modPath)) {
+            const set = docModuleMentions.get(modPath) ?? new Set<string>();
+            set.add(doc.slug);
+            docModuleMentions.set(modPath, set);
+        }
+    }
+
+    return html;
+}
+
+/// Render one published documentation or brand Markdown page.
+function renderDocPage(doc: IndexedDoc, sectionLabel = "Docs", sectionRoute = "docs/index.html"): string {
+    const body = renderMarkdownWithMini(doc, doc.route);
     const tocItems = doc.headings
         .filter((heading) => heading.level === 2 || heading.level === 3)
         .map((heading) => `<li class="toc-depth-${heading.level}"><a href="#${escapeHtml(heading.slug)}">${escapeHtml(heading.text)}</a></li>`)
         .join("\n          ");
     const toc = tocItems === "" ? "" : `<aside class="doc-toc" aria-label="On this page"><h2>On this page</h2><ul>${tocItems}</ul></aside>`;
+    const playUrl = relativeSiteUrl(doc.route, "playground/index.html");
+    const docsUrl = relativeSiteUrl(doc.route, "docs/index.html");
+    const modsUrl = relativeSiteUrl(doc.route, "modules/index.html");
+    const samplesUrl = relativeSiteUrl(doc.route, "samples/index.html");
+    const homeUrl = relativeSiteUrl(doc.route, "index.html");
+    const styleUrl = relativeSiteUrl(doc.route, "style.css");
+    const faviconUrl = relativeSiteUrl(doc.route, "favicon.svg");
+    const playScriptUrl = relativeSiteUrl(doc.route, "docs-play.js");
+    const workerUrl = relativeSiteUrl(doc.route, "playground/worker.js");
+    const sectionHref = relativeSiteUrl(doc.route, sectionRoute);
     return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${escapeHtml(doc.title)} &mdash; mini docs</title>
-  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="../style.css?rev=${sourceCommit}">
+  <link rel="icon" href="${escapeHtml(faviconUrl)}" type="image/svg+xml">
+  <link rel="stylesheet" href="${escapeHtml(styleUrl)}?rev=${sourceCommit}">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
   <header class="site-header">
-    ${renderBrand("../")}
+    ${renderBrand(homeUrl)}
     <nav aria-label="Site">
-      <a href="${escapeHtml(resolveMiniUri(resourceIndex, "mini://play", doc.route))}">Playground</a>
-      <a href="${escapeHtml(resolveMiniUri(resourceIndex, "mini://docs", doc.route))}">Docs</a>
-      <a href="../samples/">Samples</a>
-      <a href="../">Home</a>
+      <a href="${escapeHtml(playUrl)}">Playground</a>
+      <a href="${escapeHtml(docsUrl)}">Docs</a>
+      <a href="${escapeHtml(modsUrl)}">Modules</a>
+      <a href="${escapeHtml(samplesUrl)}">Samples</a>
+      <a href="${escapeHtml(homeUrl)}">Home</a>
     </nav>
   </header>
   <main id="main">
     <div class="doc-layout">
       <article class="doc-article">
-        <p class="doc-breadcrumb"><a href="./">Docs</a> / <code>${escapeHtml(doc.source_path)}</code></p>
+        <p class="doc-breadcrumb"><a href="${escapeHtml(sectionHref)}">${escapeHtml(sectionLabel)}</a> / <code>${escapeHtml(doc.source_path)}</code></p>
         ${body}
       </article>
       ${toc}
@@ -1267,11 +1347,12 @@ function renderDocPage(doc: IndexedDoc): string {
     <p>${renderName("{{name}} is alpha software.")} <a href="${repo}/blob/main/LICENSE">Apache-2.0</a> licensed.</p>
     ${renderSourceRevision()}
   </footer>
+  <script type="module" src="${escapeHtml(playScriptUrl)}?rev=${sourceCommit}" data-playground-base="${escapeHtml(playUrl)}" data-worker-url="${escapeHtml(workerUrl)}?rev=${sourceCommit}"></script>
 </body>
 </html>`;
 }
 
-/// Render the documentation index page at dist/site/docs/index.html.
+/// Render the documentation index page at dist/site/docs/index.html with static search.
 function renderDocsIndex(): string {
     const cards = resourceIndex.docOrder.map((slug) => {
         const doc = resourceIndex.docs.get(slug);
@@ -1295,6 +1376,7 @@ function renderDocsIndex(): string {
     ${renderBrand("../")}
     <nav aria-label="Site">
       <a href="${escapeHtml(resolveMiniUri(resourceIndex, "mini://play", "docs/index.html"))}">Playground</a>
+      <a href="${escapeHtml(resolveMiniUri(resourceIndex, "mini://module", "docs/index.html"))}">Modules</a>
       <a href="../samples/">Samples</a>
       <a href="../">Home</a>
     </nav>
@@ -1303,7 +1385,11 @@ function renderDocsIndex(): string {
     <section class="section">
       <div class="section-head">
         <h1>Documentation</h1>
-        <p>Canonical docs built directly from <code>docs/*.md</code> with verified <code>mini://</code> links.</p>
+        <p>Canonical docs built directly from <code>docs/*.md</code> with verified <code>mini://</code> links and playable snippets.</p>
+      </div>
+      <div class="site-search">
+        <input id="site-search-input" type="search" placeholder="Search docs, modules, symbols, and samples…" aria-label="Search documentation" data-search-url="../search.json?rev=${sourceCommit}" data-root-prefix="../">
+        <div id="site-search-results" class="search-results" hidden></div>
       </div>
       <div class="docs">
         ${cards}
@@ -1314,8 +1400,294 @@ function renderDocsIndex(): string {
     <p>${renderName("{{name}} is alpha software.")} <a href="${repo}/blob/main/LICENSE">Apache-2.0</a> licensed.</p>
     ${renderSourceRevision()}
   </footer>
+  <script type="module" src="../docs-play.js?rev=${sourceCommit}" data-playground-base="../playground/" data-worker-url="../playground/worker.js?rev=${sourceCommit}"></script>
 </body>
 </html>`;
+}
+
+/// Collect which runnable samples import each logical module path.
+function collectSampleModuleUsage(): ReadonlyMap<string, readonly { readonly id: string; readonly label: string }[]> {
+    const usage = new Map<string, { readonly id: string; readonly label: string }[]>();
+    for (const entry of playgroundSamples) {
+        if (entry.status !== undefined || entry.file === undefined) continue;
+        const full = join(root, entry.file);
+        if (!existsSync(full)) continue;
+        const src = readFileSync(full, "utf8");
+        const seen = new Set<string>();
+        for (const match of src.matchAll(/^import\s+"([^"]+)";/gm)) {
+            const spec = match[1];
+            if (spec === undefined || seen.has(spec) || !resourceIndex.modules.has(spec)) continue;
+            seen.add(spec);
+            const list = usage.get(spec) ?? [];
+            list.push({ id: entry.id, label: entry.label });
+            usage.set(spec, list);
+        }
+    }
+    return usage;
+}
+
+/// Render inline prose from /// doc lines, rewriting mini:// links relative to fromRoute.
+function renderDocProse(lines: readonly string[], sourcePath: string, fromRoute: string): string {
+    if (lines.length === 0) return "";
+    const text = lines.join(" ");
+    let out = "";
+    let i = 0;
+    while (i < text.length) {
+        if (text[i] === "`") {
+            const end = text.indexOf("`", i + 1);
+            if (end > i + 1) {
+                out += `<code>${escapeHtml(text.slice(i + 1, end))}</code>`;
+                i = end + 1;
+                continue;
+            }
+        }
+        if (text[i] === "[") {
+            const closeB = text.indexOf("]", i + 1);
+            if (closeB > i && text[closeB + 1] === "(") {
+                const closeP = text.indexOf(")", closeB + 2);
+                if (closeP > closeB + 1) {
+                    const label = text.slice(i + 1, closeB);
+                    const rawTarget = text.slice(closeB + 2, closeP).trim();
+                    const href = resolveMarkdownHref(resourceIndex, rawTarget, sourcePath, fromRoute, repo, sourceCommit);
+                    out += `<a href="${escapeHtml(href)}">${escapeHtml(label)}</a>`;
+                    i = closeP + 1;
+                    continue;
+                }
+            }
+        }
+        out += escapeHtml(text[i] ?? "");
+        i += 1;
+    }
+    return `<p>${out}</p>`;
+}
+
+/// Render one /modules/<group>/<name>.html API reference page from Stage 1 metadata.
+function renderModulePage(
+    mod: IndexedModule,
+    sampleUsage: ReadonlyMap<string, readonly { readonly id: string; readonly label: string }[]>,
+): string {
+    const playUrl = relativeSiteUrl(mod.route, "playground/index.html");
+    const docsUrl = relativeSiteUrl(mod.route, "docs/index.html");
+    const modsUrl = relativeSiteUrl(mod.route, "modules/index.html");
+    const samplesUrl = relativeSiteUrl(mod.route, "samples/index.html");
+    const homeUrl = relativeSiteUrl(mod.route, "index.html");
+    const styleUrl = relativeSiteUrl(mod.route, "style.css");
+    const faviconUrl = relativeSiteUrl(mod.route, "favicon.svg");
+
+    const depsHtml = mod.imports.length === 0
+        ? ""
+        : `<p><strong>Imports:</strong> ${mod.imports.map((dep) => {
+            if (resourceIndex.modules.has(dep)) {
+                const href = resolveMiniUri(resourceIndex, `mini://module/${dep}`, mod.route);
+                return `<a href="${escapeHtml(href)}"><code>${escapeHtml(dep)}</code></a>`;
+            }
+            return `<code>${escapeHtml(dep)}</code>`;
+        }).join(", ")}</p>`;
+
+    const declCards = mod.declarations.map((decl) => {
+        const badge = decl.intrinsic_kind === "hard"
+            ? '<span class="badge badge-hard">hard #intrinsic · host required</span>'
+            : decl.intrinsic_kind === "soft"
+            ? '<span class="badge badge-soft">soft #intrinsic · pure Mini fallback</span>'
+            : '<span class="badge">pure Mini</span>';
+        const srcHref = repo !== "" ? `${repo}/blob/${sourceCommit}/${mod.source_path}#L${decl.line}` : "";
+        const srcLink = srcHref !== "" ? `<a href="${escapeHtml(srcHref)}">L${decl.line}</a>` : `L${decl.line}`;
+        const prose = renderDocProse(decl.doc, mod.source_path, mod.route);
+        return `<section class="module-decl" id="${escapeHtml(decl.name)}">
+          <div class="module-decl-head">
+            <code>${highlight(decl.signature, lexTokenize)}</code>
+            <div class="module-badges">${badge} ${srcLink}</div>
+          </div>
+          ${prose}
+        </section>`;
+    }).join("\n        ");
+
+    const tocItems = mod.declarations
+        .map((decl) => `<li><a href="#${escapeHtml(decl.name)}"><code>${escapeHtml(decl.name)}</code></a></li>`)
+        .join("\n          ");
+
+    const usedInSamples = sampleUsage.get(mod.logical_path) ?? [];
+    const usedInDocs = [...(docModuleMentions.get(mod.logical_path) ?? [])].sort();
+    const crosslinkParts: string[] = [];
+    if (usedInSamples.length > 0) {
+        crosslinkParts.push(
+            `<h3>Samples</h3><ul>${usedInSamples.map((s) =>
+                `<li><a href="${escapeHtml(resolveMiniUri(resourceIndex, `mini://play/${s.id}`, mod.route))}">${escapeHtml(s.label)}</a></li>`
+            ).join("")}</ul>`,
+        );
+    }
+    if (usedInDocs.length > 0) {
+        crosslinkParts.push(
+            `<h3>Documentation</h3><ul>${usedInDocs.map((slug) => {
+                const d = resourceIndex.docs.get(slug);
+                const href = resolveMiniUri(resourceIndex, `mini://docs/${slug}`, mod.route);
+                return `<li><a href="${escapeHtml(href)}">${escapeHtml(d?.title ?? slug)}</a></li>`;
+            }).join("")}</ul>`,
+        );
+    }
+    const crosslinksHtml = crosslinkParts.length === 0
+        ? ""
+        : `<section id="used-in"><h2>Used in Samples &amp; Docs</h2>${crosslinkParts.join("\n")}</section>`;
+
+    return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${escapeHtml(mod.logical_path)} &mdash; mini modules</title>
+  <link rel="icon" href="${escapeHtml(faviconUrl)}" type="image/svg+xml">
+  <link rel="stylesheet" href="${escapeHtml(styleUrl)}?rev=${sourceCommit}">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header">
+    ${renderBrand(homeUrl)}
+    <nav aria-label="Site">
+      <a href="${escapeHtml(playUrl)}">Playground</a>
+      <a href="${escapeHtml(docsUrl)}">Docs</a>
+      <a href="${escapeHtml(modsUrl)}">Modules</a>
+      <a href="${escapeHtml(samplesUrl)}">Samples</a>
+      <a href="${escapeHtml(homeUrl)}">Home</a>
+    </nav>
+  </header>
+  <main id="main">
+    <div class="doc-layout">
+      <article class="doc-article">
+        <p class="doc-breadcrumb"><a href="${escapeHtml(modsUrl)}">Modules</a> / <code>${escapeHtml(mod.logical_path)}</code></p>
+        <h1><code>${escapeHtml(mod.logical_path)}</code></h1>
+        ${renderDocProse(mod.doc, mod.source_path, mod.route)}
+        <pre class="doc-code" data-lang="mini"><code>${highlight(`import "${mod.logical_path}";`, lexTokenize)}</code></pre>
+        ${depsHtml}
+        <h2 id="declarations">Declarations (${mod.declarations.length})</h2>
+        ${declCards}
+        ${crosslinksHtml}
+      </article>
+      <aside class="doc-toc" aria-label="Symbols"><h2>Symbols</h2><ul>${tocItems}</ul></aside>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <p>${renderName("{{name}} is alpha software.")} <a href="${repo}/blob/main/LICENSE">Apache-2.0</a> licensed.</p>
+    ${renderSourceRevision()}
+  </footer>
+</body>
+</html>`;
+}
+
+/// Render /modules/index.html grouped by logical library namespace (core, util, extra).
+function renderModulesIndex(): string {
+    const groups = ["core", "util", "extra"];
+    const sections = groups.map((group) => {
+        const mods = resourceIndex.moduleOrder
+            .map((key) => resourceIndex.modules.get(key))
+            .filter((m): m is IndexedModule => m !== undefined && m.group === group);
+        if (mods.length === 0) return "";
+        const cards = mods.map((mod) => {
+            const href = resolveMiniUri(resourceIndex, `mini://module/${mod.logical_path}`, "modules/index.html");
+            const summary = mod.doc[0] ?? `${mod.declarations.length} declarations`;
+            return `<a class="doc" href="${escapeHtml(href)}"><h3><code>${escapeHtml(mod.logical_path)}</code></h3><p>${escapeHtml(summary)}</p></a>`;
+        }).join("\n        ");
+        return `<section class="section"><div class="section-head"><h2>${escapeHtml(group)}/</h2></div><div class="docs">${cards}</div></section>`;
+    }).join("\n    ");
+    return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>mini &mdash; modules</title>
+  <meta name="description" content="Mini core, util, and extra module API reference generated from compiler AST metadata.">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../style.css?rev=${sourceCommit}">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header">
+    ${renderBrand("../")}
+    <nav aria-label="Site">
+      <a href="${escapeHtml(resolveMiniUri(resourceIndex, "mini://play", "modules/index.html"))}">Playground</a>
+      <a href="${escapeHtml(resolveMiniUri(resourceIndex, "mini://docs", "modules/index.html"))}">Docs</a>
+      <a href="../samples/">Samples</a>
+      <a href="../">Home</a>
+    </nav>
+  </header>
+  <main id="main">
+    <section class="section">
+      <div class="section-head">
+        <h1>Module Reference</h1>
+        <p>Public modules indexed by logical import path from Stage 1 compiler AST and <code>DeclIndex</code> metadata.</p>
+      </div>
+      <div class="site-search">
+        <input id="site-search-input" type="search" placeholder="Search docs, modules, symbols, and samples…" aria-label="Search modules" data-search-url="../search.json?rev=${sourceCommit}" data-root-prefix="../">
+        <div id="site-search-results" class="search-results" hidden></div>
+      </div>
+    </section>
+    ${sections}
+  </main>
+  <footer class="site-footer">
+    <p>${renderName("{{name}} is alpha software.")} <a href="${repo}/blob/main/LICENSE">Apache-2.0</a> licensed.</p>
+    ${renderSourceRevision()}
+  </footer>
+  <script type="module" src="../docs-play.js?rev=${sourceCommit}" data-playground-base="../playground/" data-worker-url="../playground/worker.js?rev=${sourceCommit}"></script>
+</body>
+</html>`;
+}
+
+/// Build static search.json covering docs, headings, modules, symbols, and samples.
+function buildSearchIndex(): readonly SearchEntry[] {
+    const entries: SearchEntry[] = [];
+    for (const slug of resourceIndex.docOrder) {
+        const doc = resourceIndex.docs.get(slug);
+        if (doc === undefined) continue;
+        entries.push({
+            kind: "doc",
+            title: doc.title,
+            subtitle: doc.source_path,
+            route: doc.route,
+            keywords: `${slug} ${doc.source_path}`,
+        });
+        for (const h of doc.headings) {
+            if (h.level === 2 || h.level === 3) {
+                entries.push({
+                    kind: "heading",
+                    title: h.text,
+                    subtitle: doc.title,
+                    route: `${doc.route}#${h.slug}`,
+                    keywords: `${slug} ${h.slug}`,
+                });
+            }
+        }
+    }
+    for (const modPath of resourceIndex.moduleOrder) {
+        const mod = resourceIndex.modules.get(modPath);
+        if (mod === undefined) continue;
+        entries.push({
+            kind: "module",
+            title: mod.logical_path,
+            subtitle: mod.doc[0] ?? mod.source_path,
+            route: mod.route,
+            keywords: `${mod.group} ${mod.source_path}`,
+        });
+        for (const decl of mod.declarations) {
+            entries.push({
+                kind: "symbol",
+                title: decl.name,
+                subtitle: `${mod.logical_path} · ${decl.signature}`,
+                route: `${mod.route}#${decl.name}`,
+                keywords: `${mod.logical_path} ${decl.intrinsic_kind} ${decl.doc.join(" ")}`,
+            });
+        }
+    }
+    for (const id of resourceIndex.sampleOrder) {
+        const sample = resourceIndex.samples.get(id);
+        if (sample === undefined || sample.status !== "") continue;
+        entries.push({
+            kind: "sample",
+            title: sample.label,
+            subtitle: sample.group,
+            route: sample.route,
+            keywords: `${sample.id} ${sample.group} ${sample.file}`,
+        });
+    }
+    return entries;
 }
 
 /// Build every site asset and print the written page.
@@ -1328,7 +1700,11 @@ function main(): void {
     writeFileSync(join(output, "build.json"), JSON.stringify({ commit: sourceCommit, shortCommit }) + "\n");
     writeFileSync(join(output, "style.css"), readFileSync(join(root, "site", "style.css")));
     cpSync(join(root, "site", "highlight.js"), join(output, "highlight.js"));
+    cpSync(join(root, "site", "share.js"), join(output, "share.js"));
+    cpSync(join(root, "site", "docs-play.js"), join(output, "docs-play.js"));
     cpSync(join(root, "brand", "mini-favicon.svg"), join(output, "favicon.svg"));
+
+    // Docs portal
     const docsOutput = join(output, "docs");
     mkdirSync(docsOutput, { recursive: true });
     writeFileSync(join(docsOutput, "index.html"), renderDocsIndex());
@@ -1338,11 +1714,45 @@ function main(): void {
             writeFileSync(join(docsOutput, `${slug}.html`), renderDocPage(doc));
         }
     }
+
+    // Brand docs and static assets
+    const brandOutput = join(output, "brand");
+    mkdirSync(brandOutput, { recursive: true });
+    for (const slug of resourceIndex.brandOrder) {
+        const bdoc = resourceIndex.brandDocs.get(slug);
+        if (bdoc !== undefined) {
+            writeFileSync(join(brandOutput, `${slug}.html`), renderDocPage(bdoc, "Brand", "brand/README.html"));
+        }
+    }
+    for (const asset of resourceIndex.brandAssets.values()) {
+        cpSync(join(root, asset.source_path), join(brandOutput, asset.name));
+    }
+
+    // Modules API reference (after docs so bidirectional doc crosslinks are populated)
+    const sampleUsage = collectSampleModuleUsage();
+    const modulesOutput = join(output, "modules");
+    mkdirSync(modulesOutput, { recursive: true });
+    writeFileSync(join(modulesOutput, "index.html"), renderModulesIndex());
+    for (const modPath of resourceIndex.moduleOrder) {
+        const mod = resourceIndex.modules.get(modPath);
+        if (mod !== undefined) {
+            const target = join(output, mod.route);
+            mkdirSync(dirname(target), { recursive: true });
+            writeFileSync(target, renderModulePage(mod, sampleUsage));
+        }
+    }
+
+    // Static search index
+    writeFileSync(join(output, "search.json"), JSON.stringify(buildSearchIndex()) + "\n");
+
+    // Playground & snippets manifest
     const playground = join(output, "playground");
     mkdirSync(playground, { recursive: true });
     writeFileSync(join(playground, "compiler.js"), buildBrowserCompiler());
     writeFileSync(join(playground, "imports.js"), buildBrowserImports());
+    writeFileSync(join(playground, "snippets.json"), JSON.stringify(snippetsManifest) + "\n");
     writeFileSync(join(playground, "index.html"), renderPlayground(loadPlaygroundSamples()));
+
     const graphicalIndex = join(output, "samples");
     mkdirSync(graphicalIndex, { recursive: true });
     writeFileSync(join(graphicalIndex, "index.html"), renderSamplesIndex());
