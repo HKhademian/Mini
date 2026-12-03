@@ -99,6 +99,7 @@ async function compileSource(source, portable) {
     minicode_format,
     emit_js_host_overrides,
     emit_js_from_mir,
+    emit_js_program_only_ast,
     emit_c_host_overrides,
     emit_c_from_mir,
     emit_c_header,
@@ -155,6 +156,8 @@ async function compileSource(source, portable) {
     });
     const code = emit_js_from_mir(mirFull, { reference: Boolean(portable), program_only: false });
     const program = emit_js_from_mir(mirProg, { reference: Boolean(portable), program_only: true });
+    const entryRec = loaded.program && loaded.program.modules ? loaded.program.modules[loaded.program.entry] : null;
+    const programAst = entryRec && entryRec.ast ? emit_js_program_only_ast(entryRec.ast) : program;
     const reference = emit_js_from_mir(mirRef, { reference: true, program_only: false });
     const mir = mir_format(mirFull);
     const minicode = minicode_format(minicode_compile(mirFull));
@@ -175,6 +178,7 @@ async function compileSource(source, portable) {
     return {
       code,
       program,
+      programAst,
       reference,
       cSource,
       mir,
@@ -347,6 +351,7 @@ self.onmessage = async (event) => {
         diagnostics: compiled.diagnostics,
         code: compiled.code,
         program: compiled.program,
+        programAst: compiled.programAst,
         reference: compiled.reference,
         cSource: compiled.cSource,
         mir: compiled.mir,
@@ -363,6 +368,7 @@ self.onmessage = async (event) => {
       diagnostics: compiled.diagnostics,
       code: compiled.code,
       program: compiled.program,
+      programAst: compiled.programAst,
       reference: compiled.reference,
       cSource: compiled.cSource,
       mir: compiled.mir,

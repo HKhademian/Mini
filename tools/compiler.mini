@@ -102,7 +102,7 @@ fn compiler_libs_root() {
 
 /// Return the compiler command usage text.
 fn compiler_usage() {
-    return "usage: mini [--target js|c] [--reference | --program-only | --library] SOURCE.mini [OUTPUT] | tokens [--comments] SOURCE.mini\n";
+    return "usage: mini [--target js|c] [--reference | --program-only[=ast|ir] | --library] SOURCE.mini [OUTPUT] | tokens [--comments] SOURCE.mini\n";
 }
 
 /// Load and check a program from disk, printing diagnostics and exiting on error.
@@ -201,6 +201,17 @@ fn main(args) {
         return 0;
     }
 
+    if first == "--hover" && list_length(args) >= 3 {
+        res := compiler_load_and_check(list_get(args, 1), false, false);
+        checked := map_get(res, "checked");
+        entry_path := map_get(map_get(checked, "program"), "entry");
+        hover := check_hover_at(checked, entry_path, number_from_text(list_get(args, 2)));
+        if hover != 0 {
+            io_write_line(json_text(hover));
+        }
+        return 0;
+    }
+
     if first == "--dump-ast" || first == "--check" || first == "--dump-ir" || first == "--dump-code" {
         warn := true;
         as_json := false;
@@ -271,6 +282,7 @@ fn main(args) {
     target_name := "js";
     reference_mode := false;
     program_only := false;
+    program_only_mode := "";
     is_library := false;
     positional := list_new();
     i := 0;
@@ -288,16 +300,23 @@ fn main(args) {
                 reference_mode = true;
                 i = i + 1;
             } else {
-                if arg == "--program-only" || arg == "--program-only=ir" {
+                if arg == "--program-only" || arg == "--program-only=ast" {
                     program_only = true;
+                    program_only_mode = "ast";
                     i = i + 1;
                 } else {
-                    if arg == "--library" {
-                        is_library = true;
+                    if arg == "--program-only=ir" {
+                        program_only = true;
+                        program_only_mode = "ir";
                         i = i + 1;
                     } else {
-                        list_push_back(positional, arg);
-                        i = i + 1;
+                        if arg == "--library" {
+                            is_library = true;
+                            i = i + 1;
+                        } else {
+                            list_push_back(positional, arg);
+                            i = i + 1;
+                        }
                     }
                 }
             }
@@ -382,6 +401,13 @@ fn main(args) {
         code := emit_c_from_mir(mir_prog, path_basename(header), c_opts);
         file_write(header, list_join("\n", emit_c_header(path_basename(header))));
         file_write(target, list_join("\n", code));
+        return 0;
+    }
+
+    if target_name == "js" && program_only && program_only_mode == "ast" {
+        program := map_get(map_get(res, "checked"), "program");
+        entry_rec := map_get(map_get(program, "modules"), map_get(program, "entry"));
+        file_write(target, emit_js_program_only_ast(map_get(entry_rec, "ast")));
         return 0;
     }
 

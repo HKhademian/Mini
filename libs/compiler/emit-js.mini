@@ -8,6 +8,7 @@ import "core/map";
 import "core/number";
 import "core/text";
 import "core/value";
+import "./text";
 import "./ast";
 import "./mir";
 import "./emit-js/registry";
@@ -494,6 +495,186 @@ fn emit_js_from_mir(mir_program, options) {
             list_push_back(out, "$mini_main();");
         }
     }
+    list_push_back(out, "");
+    return list_join("\n", out);
+}
+
+/// Emit one MiniAST expression into clean source-shape JS (no ANF temps).
+fn emit_js_ast_expr(node) {
+    if node == 0 || !value_is_map(node) {
+        return "0";
+    }
+    kind := map_get(node, "node_kind");
+    if kind == AST_LITERAL {
+        lk := map_get(node, "literal_kind");
+        if lk == "boolean" {
+            if map_get(node, "value") {
+                return "true";
+            }
+            return "false";
+        }
+        if lk == "number" {
+            v := map_get(node, "value");
+            if text_starts_with(v, "-") {
+                return "(" + v + ")";
+            }
+            return v;
+        }
+        return json_text(text_unescape_literal(map_get(node, "raw")));
+    }
+    if kind == AST_NAME {
+        return emit_js_ident(map_get(node, "name"));
+    }
+    if kind == AST_FN_ARGS {
+        if map_has(node, "captures") && map_get(node, "captures") {
+            return "$mini_fn_args";
+        }
+        return "process.argv.slice(2)";
+    }
+    if kind == AST_GROUP {
+        return "(" + emit_js_ast_expr(map_get(node, "expression")) + ")";
+    }
+    if kind == AST_UNARY {
+        return "!" + emit_js_ast_expr(map_get(node, "operand"));
+    }
+    if kind == AST_BINARY {
+        chain := list_new();
+        cur := node;
+        while cur != 0 && value_is_map(cur) && map_get(cur, "node_kind") == AST_BINARY {
+            list_push_back(chain, cur);
+            cur = map_get(cur, "left");
+        }
+        acc := emit_js_ast_expr(cur);
+        idx := list_length(chain) - 1;
+        while idx >= 0 {
+            bnode := list_get(chain, idx);
+            op := emit_js_operator(map_get(bnode, "operator"));
+            acc = acc + " " + op + " " + emit_js_ast_expr(map_get(bnode, "right"));
+            idx = idx - 1;
+        }
+        return acc;
+    }
+    if kind == AST_CALL {
+        args := map_get(node, "arguments");
+        arg_strs := list_new();
+        i := 0;
+        while i < list_length(args) {
+            list_push_back(arg_strs, emit_js_ast_expr(list_get(args, i)));
+            i = i + 1;
+        }
+        return emit_js_ident(map_get(node, "callee")) + "(" + list_join(", ", arg_strs) + ")";
+    }
+    return "0";
+}
+
+/// Emit a list of MiniAST statements into clean source-shape JS.
+fn emit_js_ast_stmts(stmts, depth, out) {
+    pad := emit_js_indent(depth);
+    i := 0;
+    while i < list_length(stmts) {
+        stmt := list_get(stmts, i);
+        kind := map_get(stmt, "node_kind");
+        if kind == AST_IMPORT {
+            skip_imp := 0;
+        } else {
+            if kind == AST_FUNCTION {
+                if map_get(stmt, "intrinsic_kind") != "hard" && map_get(stmt, "body") != 0 {
+                    params := map_get(stmt, "parameters");
+                    pstrs := list_new();
+                    p := 0;
+                    while p < list_length(params) {
+                        list_push_back(pstrs, emit_js_ident(map_get(list_get(params, p), "name")) + " = 0");
+                        p = p + 1;
+                    }
+                    list_push_back(
+                        out,
+                        pad + "function " + emit_js_ident(map_get(stmt, "name")) + "(" + list_join(", ", pstrs) + ") {"
+                    );
+                    if map_has(stmt, "captures_arguments") && map_get(stmt, "captures_arguments") {
+                        list_push_back(
+                            out,
+                            emit_js_indent(depth + 1) + "const $mini_fn_args = Array.prototype.slice.call(arguments);"
+                        );
+                    }
+                    emit_js_ast_stmts(map_get(map_get(stmt, "body"), "statements"), depth + 1, out);
+                    list_push_back(out, pad + "}");
+                }
+            } else {
+                if kind == AST_BINDING {
+                    list_push_back(
+                        out,
+                        pad + "let " + emit_js_ident(map_get(stmt, "name")) + " = "
+                        + emit_js_ast_expr(map_get(stmt, "initializer")) + ";"
+                    );
+                } else {
+                    if kind == AST_ASSIGNMENT {
+                        list_push_back(
+                            out,
+                            pad + emit_js_ident(map_get(stmt, "name")) + " = "
+                            + emit_js_ast_expr(map_get(stmt, "value")) + ";"
+                        );
+                    } else {
+                        if kind == AST_CALL_STATEMENT {
+                            list_push_back(out, pad + emit_js_ast_expr(map_get(stmt, "expression")) + ";");
+                        } else {
+                            if kind == AST_RETURN {
+                                list_push_back(out, pad + "return " + emit_js_ast_expr(map_get(stmt, "value")) + ";");
+                            } else {
+                                if kind == AST_IF {
+                                    list_push_back(
+                                        out,
+                                        pad + "if (" + emit_js_ast_expr(map_get(stmt, "condition")) + ") {"
+                                    );
+                                    emit_js_ast_stmts(
+                                        map_get(map_get(stmt, "consequent"), "statements"),
+                                        depth + 1,
+                                        out
+                                    );
+                                    if map_has(stmt, "alternate") && map_get(stmt, "alternate") != 0 {
+                                        alt := map_get(stmt, "alternate");
+                                        list_push_back(out, pad + "} else {");
+                                        if map_get(alt, "node_kind") == AST_BLOCK {
+                                            emit_js_ast_stmts(map_get(alt, "statements"), depth + 1, out);
+                                        } else {
+                                            emit_js_ast_stmts(list_of(alt), depth + 1, out);
+                                        }
+                                    }
+                                    list_push_back(out, pad + "}");
+                                } else {
+                                    if kind == AST_WHILE {
+                                        list_push_back(
+                                            out,
+                                            pad + "while (" + emit_js_ast_expr(map_get(stmt, "condition")) + ") {"
+                                        );
+                                        emit_js_ast_stmts(
+                                            map_get(map_get(stmt, "body"), "statements"),
+                                            depth + 1,
+                                            out
+                                        );
+                                        list_push_back(out, pad + "}");
+                                    } else {
+                                        if kind == AST_BLOCK {
+                                            list_push_back(out, pad + "{");
+                                            emit_js_ast_stmts(map_get(stmt, "statements"), depth + 1, out);
+                                            list_push_back(out, pad + "}");
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+/// Emit clean source-shape JavaScript for the entry file directly from its MiniAST.
+fn emit_js_program_only_ast(ast) {
+    out := list_new();
+    emit_js_ast_stmts(map_get(ast, "body"), 0, out);
     list_push_back(out, "");
     return list_join("\n", out);
 }

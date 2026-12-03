@@ -401,6 +401,7 @@ function browserCompilerSource(): string {
         "function lex_tokenize_opts(",
         "function modules_load(",
         "function check_program(",
+        "function check_hover_at(",
         "function diag_format_all(",
         "function diag_has_errors(",
         "function lower_program(",
@@ -409,6 +410,7 @@ function browserCompilerSource(): string {
         "function minicode_format(",
         "function emit_js_host_overrides(",
         "function emit_js_from_mir(",
+        "function emit_js_program_only_ast(",
         "function emit_c_host_overrides(",
         "function emit_c_from_mir(",
         "function emit_c_header(",
@@ -421,7 +423,7 @@ function browserCompilerSource(): string {
     return source
         .replace("    main(process.argv.slice(2));\n", "")
         + "\nfunction lex_tokenize(source, name, comments) { return lex_tokenize_opts(source, name, comments, false).tokens; }\n"
-        + "export { lex_tokenize, lex_tokenize_opts, modules_load, check_program, diag_format_all, diag_has_errors, lower_program, mir_format, minicode_compile, minicode_format, emit_js_host_overrides, emit_js_from_mir, emit_c_host_overrides, emit_c_from_mir, emit_c_header };\n";
+        + "export { lex_tokenize, lex_tokenize_opts, modules_load, check_program, check_hover_at, diag_format_all, diag_has_errors, lower_program, mir_format, minicode_compile, minicode_format, emit_js_host_overrides, emit_js_from_mir, emit_js_program_only_ast, emit_c_host_overrides, emit_c_from_mir, emit_c_header };\n";
 }
 
 /// Return the generated formatter as a browser module exporting format_source.
@@ -592,9 +594,12 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
           <textarea id="source" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="mini source"></textarea>
         </div>
         <div class="controls">
+          <div id="hover-bar" class="hover-bar" aria-live="polite"></div>
           <span class="hint">Ctrl/&#8984; + Enter</span>
         </div>
       </section>
+
+      <div id="split-divider" class="split-divider" role="separator" aria-orientation="vertical" aria-label="Resize panes" tabindex="0"></div>
 
       <section class="pane" aria-label="Output">
         <div class="pane-head output-head">
@@ -630,7 +635,8 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
         </div>
         <div id="panel-code" class="tab-panel" role="tabpanel" aria-labelledby="tab-code" hidden>
           <div class="code-modes" role="group" aria-label="Compiler Output Inspector">
-            <button id="mode-program" type="button" data-mode="program" aria-pressed="true">JS Program</button>
+            <button id="mode-program" type="button" data-mode="program" aria-pressed="true">JS Program (AST)</button>
+            <button id="mode-program-ir" type="button" data-mode="program-ir" aria-pressed="false">JS Lowered (IR)</button>
             <button id="mode-full" type="button" data-mode="full" aria-pressed="false">JS Full</button>
             <button id="mode-reference" type="button" data-mode="reference" aria-pressed="false">JS Reference</button>
             <button id="mode-c" type="button" data-mode="c" aria-pressed="false">C11 (.c + .h)</button>
@@ -652,7 +658,7 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
 
   <script type="module">
     import { highlight, highlightJavaScript } from "../highlight.js";
-    import { lex_tokenize } from "../playground/compiler.js";
+    import { lex_tokenize, modules_load, check_program, check_hover_at } from "../playground/compiler.js";
     import { format_source } from "../playground/format.js";
     import { encodeSharePayload, decodeSharePayload } from "../share.js";
     const samples = ${serialized};
@@ -897,6 +903,8 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
     function renderCode() {
       if (latestCode === null) return;
       if (mode === "program") {
+        code.innerHTML = highlightJavaScript(latestCode.programAst || latestCode.program || "");
+      } else if (mode === "program-ir") {
         code.innerHTML = highlightJavaScript(latestCode.program || "");
       } else if (mode === "full") {
         code.innerHTML = highlightJavaScript(latestCode.code || "");
@@ -909,6 +917,76 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
       } else if (mode === "minicode") {
         code.textContent = latestCode.minicode || "";
       }
+    }
+
+    // Hover info via in-process check_hover_at (debounced on cursor move)
+    const hoverBar = document.getElementById("hover-bar");
+    let hoverVfsPromise = null;
+    let hoverTimer = null;
+    function getHoverVfs() {
+      if (!hoverVfsPromise) {
+        hoverVfsPromise = fetch("../playground/sources.json").then(function (r) { return r.ok ? r.json() : {}; }).catch(function () { return {}; });
+      }
+      return hoverVfsPromise;
+    }
+    function scheduleHover() {
+      if (!hoverBar) return;
+      if (hoverTimer) clearTimeout(hoverTimer);
+      hoverTimer = setTimeout(async function () {
+        try {
+          const base = await getHoverVfs();
+          const vfs = Object.assign({}, base, { "playground.mini": source.value });
+          const loaded = modules_load("playground.mini", vfs, { read_disk: false, libs_root: "libs", display_name: "playground.mini" });
+          if (!loaded || !loaded.ok) { hoverBar.textContent = ""; return; }
+          const checked = check_program(loaded.program, { warn: false });
+          const info = check_hover_at(checked.checked, "playground.mini", source.selectionStart || 0);
+          if (!info || !info.name) { hoverBar.textContent = ""; return; }
+          hoverBar.textContent = "";
+          const sig = document.createElement("code");
+          sig.textContent = info.signature || info.name;
+          hoverBar.appendChild(sig);
+          if (info.doc) {
+            const docSpan = document.createElement("span");
+            docSpan.className = "hover-doc";
+            docSpan.textContent = " — " + String(info.doc).split("\\n")[0];
+            hoverBar.appendChild(docSpan);
+          }
+          const mod = info.logical_module || "";
+          if (mod && (mod.startsWith("core/") || mod.startsWith("util/") || mod.startsWith("extra/"))) {
+            const link = document.createElement("a");
+            link.className = "hover-link";
+            link.href = "../modules/" + mod + ".html#" + encodeURIComponent(info.name);
+            link.textContent = mod;
+            hoverBar.appendChild(link);
+          }
+        } catch {
+          hoverBar.textContent = "";
+        }
+      }, 180);
+    }
+    source.addEventListener("click", scheduleHover);
+    source.addEventListener("keyup", scheduleHover);
+
+    // Desktop draggable split divider
+    const splitDivider = document.getElementById("split-divider");
+    const workbench = document.querySelector(".workbench");
+    if (splitDivider && workbench) {
+      let dragging = false;
+      function applySplit(clientX) {
+        const rect = workbench.getBoundingClientRect();
+        if (rect.width <= 0) return;
+        const pct = Math.max(25, Math.min(75, ((clientX - rect.left) / rect.width) * 100));
+        workbench.style.gridTemplateColumns = "minmax(0, " + pct.toFixed(1) + "fr) 6px minmax(0, " + (100 - pct).toFixed(1) + "fr)";
+      }
+      splitDivider.addEventListener("pointerdown", function (event) {
+        dragging = true;
+        splitDivider.setPointerCapture(event.pointerId);
+      });
+      splitDivider.addEventListener("pointermove", function (event) {
+        if (dragging) applySplit(event.clientX);
+      });
+      splitDivider.addEventListener("pointerup", function () { dragging = false; });
+      splitDivider.addEventListener("dblclick", function () { workbench.style.gridTemplateColumns = ""; });
     }
 
     let activeInput = { stdin: "", args: [], label: "" };
