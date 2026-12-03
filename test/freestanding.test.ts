@@ -56,7 +56,7 @@ test("Stage 5: freestanding MiniRT compiles with -ffreestanding -DMINI_FREESTAND
             "cc",
             [
                 "-std=c11",
-                "-O2",
+                "-O3",
                 "-Wall",
                 "-Wextra",
                 "-Werror",
@@ -105,7 +105,7 @@ test("Stage 5: freestanding MiniRT compiles with -ffreestanding -DMINI_FREESTAND
             "utf8"
         );
 
-        execFileSync("cc", ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", objPath, hostPath, "-o", binPath], {
+        execFileSync("cc", ["-std=c11", "-O3", "-Wall", "-Wextra", "-Werror", objPath, hostPath, "-o", binPath], {
             stdio: "pipe",
         });
 
@@ -203,7 +203,7 @@ test("Stage P0.2: hosted and freestanding C11 match JS on string-literal loops, 
 
         // Hosted C11 output
         execFileSync(process.execPath, [COMPILER, "--target", "c", srcPath, hostedC], { cwd: REPO_ROOT, stdio: "pipe" });
-        execFileSync("cc", ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", hostedC, "-o", hostedBin], { stdio: "pipe" });
+        execFileSync("cc", ["-std=c11", "-O3", "-Wall", "-Wextra", "-Werror", hostedC, "-o", hostedBin], { stdio: "pipe" });
         const hostedOut = execFileSync(hostedBin, { encoding: "utf8" });
         assert.equal(hostedOut, jsOut, "hosted C11 output must match JS");
 
@@ -216,7 +216,7 @@ test("Stage P0.2: hosted and freestanding C11 match JS on string-literal loops, 
             "cc",
             [
                 "-std=c11",
-                "-O2",
+                "-O3",
                 "-Wall",
                 "-Wextra",
                 "-Werror",
@@ -259,7 +259,7 @@ test("Stage P0.2: hosted and freestanding C11 match JS on string-literal loops, 
             ].join("\n"),
             "utf8"
         );
-        execFileSync("cc", ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", freeObj, hostPath, "-o", freeBin], {
+        execFileSync("cc", ["-std=c11", "-O3", "-Wall", "-Wextra", "-Werror", freeObj, hostPath, "-o", freeBin], {
             stdio: "pipe",
         });
         const freeRun = execFileSync(freeBin, { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });

@@ -77,7 +77,7 @@ function runAsync(label: string, command: string, args: string[], extraEnv: Node
 }
 
 function compileC(source: string, binary: string): void {
-  run(`Build ${basename(binary)}`, 'cc', ['-std=c11', '-O1', '-Wall', '-Wextra', '-Werror', source, '-o', binary]);
+  run(`Build ${basename(binary)}`, 'cc', ['-std=c11', '-O3', '-Wall', '-Wextra', '-Werror', source, '-o', binary]);
 }
 
 try {

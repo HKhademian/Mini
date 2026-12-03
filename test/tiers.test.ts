@@ -28,14 +28,14 @@ test("Stage 7: 5-way differential parity (JS, AOT C11, Tier 1 mini-eval, Tier 2 
             cwd: REPO_ROOT,
         });
 
-        execFileSync("cc", ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", tier1C, "-o", tier1Bin]);
-        execFileSync("cc", ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", tier2C, "-o", tier2Bin]);
-        execFileSync("cc", ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", tier3C, "-o", tier3Bin]);
+        execFileSync("cc", ["-std=c11", "-O3", "-Wall", "-Wextra", "-Werror", tier1C, "-o", tier1Bin]);
+        execFileSync("cc", ["-std=c11", "-O3", "-Wall", "-Wextra", "-Werror", tier2C, "-o", tier2Bin]);
+        execFileSync("cc", ["-std=c11", "-O3", "-Wall", "-Wextra", "-Werror", tier3C, "-o", tier3Bin]);
 
         // Verify Tier 3 compiles strictly freestanding with zero libc headers!
         execFileSync("cc", [
             "-std=c11",
-            "-O2",
+            "-O3",
             "-Wall",
             "-Wextra",
             "-Werror",
@@ -99,7 +99,7 @@ test("Stage 7: 5-way differential parity (JS, AOT C11, Tier 1 mini-eval, Tier 2 
 
             // 2. AOT C11 output
             execFileSync(process.execPath, [COMPILER, "--target", "c", srcPath, cPath], { cwd: REPO_ROOT });
-            execFileSync("cc", ["-std=c11", "-O2", cPath, "-o", binPath]);
+            execFileSync("cc", ["-std=c11", "-O3", cPath, "-o", binPath]);
             const outAot = execFileSync(binPath, prog.args, { encoding: "utf8" });
 
             // 3. Tier 1 (mini-eval)
@@ -162,7 +162,7 @@ test("Stage 7: 5-way differential parity (JS, AOT C11, Tier 1 mini-eval, Tier 2 
             const outJs = execFileSync(process.execPath, [jsPath, ...args], { encoding: "utf8" });
 
             execFileSync(process.execPath, [COMPILER, "--target", "c", srcFile, cPath], { cwd: REPO_ROOT });
-            execFileSync("cc", ["-std=c11", "-O2", cPath, "-o", binPath]);
+            execFileSync("cc", ["-std=c11", "-O3", cPath, "-o", binPath]);
             const outAot = execFileSync(binPath, args, { encoding: "utf8" });
 
             const outTier1 = execFileSync(tier1Bin, [srcFile, ...args], { cwd: REPO_ROOT, encoding: "utf8" });
