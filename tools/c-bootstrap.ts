@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -135,9 +135,10 @@ try {
     const nativeTest = join(project, 'dist/test-native');
     run('Emit native test driver', 'node', [seed, '--target', 'c', join(project, 'tools/test.mini'), nativeTestC]);
     compileC(nativeTestC, nativeTest);
+    const halfJobs = String(Math.max(1, Math.floor(availableParallelism() / 2)));
     const [jsResults, cResults] = await Promise.all([
-      runAsync('Run JS test driver and workers', 'node', [join(project, 'dist/test.js'), '--verbose']),
-      runAsync('Run C test driver and workers', nativeTest, ['--verbose'], { MINI_TEST_WORKER: nativeTest }),
+      runAsync('Run JS test driver and workers', 'node', [join(project, 'dist/test.js'), '--verbose'], { MINI_TEST_JOBS: halfJobs }),
+      runAsync('Run C test driver and workers', nativeTest, ['--verbose'], { MINI_TEST_WORKER: nativeTest, MINI_TEST_JOBS: halfJobs }),
     ]);
     equal('test scenario results', jsResults, cResults);
   }
