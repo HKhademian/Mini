@@ -30,14 +30,22 @@ so that:
    passes. CLI commands under `tools/` become thin wrappers, while `LSP`,
    `Formatter`, `Checker`, browser playgrounds, and third-party Mini
    applications can import and call any stage directly in-process.
-4. **Clean `MiniSTD` vs. Freestanding `MiniRT` separation:**
-   - **`MiniSTD`** (`libs/core/`, `libs/util/`) is pure Mini code compiled
-     directly into user programs (`MiniIR` / `MiniCode`) — never bundled inside
-     `MiniVM`.
-   - **`MiniRT`** is the tiny **freestanding** C11 runtime substrate (zero
-     system `libc`: tagged values, arena allocator, byte/UTF-8/integer
-     primitives) plus ~6 thin `mini_host_*` edge hooks — shared by AOT `emit-c`,
+4. **Clean 3-layer runtime separation (Platform Edge / Freestanding `MiniRT` /
+   Pure `MiniSTD`):**
+   - **Layer 1 — Platform Edge (~6 C hooks + optional OS adapters):**
+     `mini_host_write`, `mini_host_read`, `mini_host_exit`,
+     `mini_host_clock_ms`, `mini_host_mem_grow`, plus `#if !defined(MINI_FREESTANDING)`
+     OS adapters (`file_*`, `path_*`, `directory_*`, `process_*`).
+   - **Layer 2 — Freestanding `MiniRT` Intrinsics:** Zero-`libc` C11 runtime
+     substrate (tagged values, arena/freelist allocator, byte/UTF-8/integer
+     primitives, core `list_*`/`map_*`/`text_*`, `value_kind`, `hash_sha256`,
+     and fast `number_mul`/`div`/`mod`/`floor`) — marked via `/// #intrinsic`
+     beside their declarations in `libs/core/*.mini` and shared by AOT `emit-c`,
      embedded `MiniVM`, and future `wasm32`.
+   - **Layer 3 — Pure `MiniSTD` (`libs/core/`, `libs/util/`):** Ordinary Mini
+     algorithms (`list_copy`, `list_reverse`, `text_split`, `json_text`, etc.)
+     compiled directly into user programs (`MiniIR` / `MiniCode`) — never
+     bundled inside `MiniVM`.
 5. **Portable 3-tier execution (`MiniEval` / `MiniIR` / `MiniCode`):**
    Developers get both ahead-of-time native speed (`emit-c`) and instant,
    zero-Node, zero-`cc` portable execution (`MiniVM`) across three tree-shaken
@@ -49,7 +57,9 @@ so that:
 
 1. **Zero language syntax or semantic changes:** Every existing `.mini`
    program, case fixture under `cases/`, sample, playground example, and VS Code
-   grammar continues to work identically.
+   grammar keeps identical language semantics. (The 29 byte-for-byte
+   `.expected.js` emission snapshots are intentionally refreshed once at Stage 6
+   cutover, consistent with `docs/language.md`.)
 2. **Library-first, CLI-second:** Core compiler and tooling modules never call
    `process_exit`, `io_write`, or `file_read` directly (module loading accepts
    a source-map / host-reader adapter so in-memory buffers, LSP unsaved buffers,
@@ -70,29 +80,41 @@ so that:
    keeping pure leaves inline so generated JS and C stay readable.
 6. **Delegate low-level SSA optimization downstream:** Let `cc -O3`/`-Os`, V8
    JIT, or optional `wasm-opt` handle SSA/register/inlining optimizations.
-7. **Parallel `v2` track until full parity (zero broken commits):** Build the
-   new compiler pipeline in parallel under `libs/compiler/v2/` (selectable via
-   `--v2` / dedicated v2 entry points) while keeping the existing v1 compiler,
-   CLI tools, and browser playground untouched and 100% green. Only after
-   `minic v2` generates both JS and C11 with full test parity and 3-generation
-   self-hosting fixed points do we cut over tooling and the browser playground,
-   compare before/after benchmarks, and retire the entire legacy v1 compiler.
-8. **Measured before/after benchmarks:** Record a reproducible baseline before
+7. **Parallel `v2` track in a separate entry point (zero namespace collisions):**
+   Because Mini has a single flat top-level namespace across imports, v1 and v2
+   must **never** be imported into the same compilation unit. Keep v2 in
+   `libs/compiler/v2/` with its own entry point `tools/compiler-v2.mini`
+   (dispatched by `libs/tools/mini.mini` when `--v2` is passed) while legacy v1
+   (`libs/compiler/*.mini`, `tools/compiler.mini`, `dist/`, CLI tools, and the
+   browser playground) remains frozen and 100% green. Only after `minic v2`
+   passes all JS + C11 tests and 3-generation self-hosting fixed points do we
+   cut over tooling and the playground, compare benchmarks, and retire v1 with a
+   clean directory move (zero temporary `v2_` symbol prefixes).
+8. **Fold in open compiler quality backlog from day 1:** Incorporate key fixes
+   from `.agents/plans/host-override-and-emitter-issues.md` (key overrides by
+   `(canonical_module, name)` instead of bare names; safe single-evaluation
+   inline lowering; deterministic declaration ordering),
+   `.agents/plans/text-and-scanner-performance.md` (BMP fast path + host-backed
+   `text_find_from`), and `.agents/plans/compiler-playground-ci-improvements.md`
+   (avoiding quadratic loops; clean playground stdin reset).
+9. **Measured before/after benchmarks:** Record a reproducible baseline before
    Stage 1 and compare against v2 across compiler complexity/LOC, compile and
    bootstrap speed, generated artifact size, Mini app runtime performance (JS
-   and C11), and tooling latency (`LSP`, `format`, `check`).
-9. **Self-hosting fixed point at every atomic commit:** Never revive a
-   handwritten compiler; regenerate bootstrap artifacts from Mini sources and
-   verify `./bin/mini check`, `./bin/mini test`, and C bootstrap parity at every
-   stage boundary.
+   and C11), and tooling latency (`LSP`, `format`, `check-source`).
+10. **Self-hosting fixed point at every atomic commit:** Never revive a
+    handwritten compiler; regenerate bootstrap artifacts from Mini sources and
+    verify `./bin/mini check`, `./bin/mini test`, and C bootstrap parity at
+    every stage boundary.
 
 ---
 
 ## Target Architecture (Parallel `libs/compiler/v2/` Track -> Full Cutover)
 
 During Stages 1–5, all new compiler modules live under `libs/compiler/v2/`
-while legacy `libs/compiler/*.mini` remains frozen as the active baseline. In
-Stage 6, v2 is promoted to `libs/compiler/` and legacy v1 is removed.
+driven by `tools/compiler-v2.mini` while legacy `libs/compiler/*.mini` and
+`tools/compiler.mini` remain frozen as the active baseline. In Stage 6, v2 is
+promoted to `libs/compiler/` and `tools/compiler.mini`, and legacy v1 is
+removed.
 
 ```text
 Source (.mini) + MiniSTD (libs/core/, pure Mini)
@@ -105,19 +127,22 @@ MiniAST        libs/compiler/v2/ast.mini        (pure syntactic AST, per-file)
                libs/compiler/v2/parser.mini     (recursive descent only; zero checking)
   │
   ▼
-MiniModules    libs/compiler/v2/modules.mini    (import graph, DeclIndex, postorder init)
-  │
+MiniModules    libs/compiler/v2/modules.mini    (import graph, DeclIndex, postorder init,
+  │                                              /// #intrinsic extraction)
   ▼
-MiniCheck      libs/compiler/v2/check.mini      (scopes, arity, read-before-init,
+MiniCheck      libs/compiler/v2/check.mini      (scopes, callee/fn_args checks,
+  │                                              read-before-init, condition-paren warnings,
   │                                              shallow value kinds, multi-diagnostics)
-  ├───────────────► Tooling (in-process): LSP, Formatter, Checker, --dump-ast
+  ├───────────────► Tooling (in-process): LSP, Formatter, Check-Source, --dump-ast
+  ├───────────────► emit-js --program-only (clean source-shape JS for playground)
   ▼
 MiniIR         libs/compiler/v2/mir.mini        (tiny structured untyped IR + validator + .mir)
                libs/compiler/v2/lower.mini      (AST -> MiniIR: Selective ANF, reachability,
-  │                                              short-circuiting, init guards, kind hints)
+  │                                              short-circuiting, init guards, kind hints,
+  │                                              --reference mode)
   ├───────────────► --dump-ir
-  ├───► emit-js.mini        (thin readable JS printer)
-  ├───► emit-c.mini         (thin C11 printer + freestanding MiniRT)
+  ├───► emit-js.mini        (thin readable JS printer; supports --reference)
+  ├───► emit-c.mini         (thin C11 printer + --library/#ifndef MINI_NO_MAIN + MiniRT)
   ├───► bytecode.mini       (MiniIR -> flat MiniCode .mbc, ~20 stack opcodes)
   │       └─► vm.mini       (MiniVM + freestanding MiniRT: Tiers 1 / 2 / 3)
   └───► [future] emit-wasm  (direct structured wasm32 from MiniIR + freestanding MiniRT)
@@ -135,18 +160,19 @@ Every stage exposes pure, non-exiting library APIs (returning
   (works with in-memory virtual files or a disk-backed loader adapter)
 - `MiniCheck` (`compiler/v2/check`): `check_program(modules)` + query helpers
   (`check_symbols`, `check_definition_at`, `check_hover_at`)
-- `MiniIR` (`compiler/v2/mir`, `compiler/v2/lower`): `lower_program(checked)`,
+- `MiniIR` (`compiler/v2/mir`, `compiler/v2/lower`): `lower_program(checked, options)`,
   `mir_validate(mir)`, `mir_serialize(mir)`, `mir_deserialize(text)`,
   `mir_format(mir)`
 - `Backends` (`compiler/v2/emit-js`, `compiler/v2/emit-c`): `emit_js_from_mir(mir)`,
-  `emit_c_from_mir(mir, header_name)`
+  `emit_js_program_only(ast)`, `emit_c_from_mir(mir, header_name, options)`
 - `MiniCode` & `MiniVM` (`compiler/v2/bytecode`, `compiler/v2/vm`):
   `minicode_compile(mir)`, `minicode_encode(code)`, `minicode_decode(bytes)`,
   `minivm_run(code, host_adapter)`
-- `Tooling Engines` (`tools/format`, `tools/lang-server`, `tools/check`):
-  importable library functions (`format_source(text, name)`,
-  `lsp_analyze_document(uri, text, workspace_cache)`) wrapped by thin CLI
-  drivers in `tools/*.mini`.
+- `Tooling Engines` (`libs/tools/format.mini`, `libs/tools/lang-server.mini`,
+  `libs/tools/check-source.mini`): importable library functions
+  (`format_source(text, name)`, `lsp_analyze_document(uri, text, workspace_cache)`,
+  `check_source_text(text, name, sources_map)`) wrapped by thin CLI drivers in
+  `tools/*.mini`.
 
 ---
 
@@ -157,23 +183,28 @@ compiler, tooling, and Mini apps so every improvement (or regression) is
 measured objectively before retiring v1.
 
 ### 0.1 Benchmark Suite & Metrics to Record
-- **Existing benchmark harness:** Run `./bin/mini bench` and save the baseline
-  JSON report (covers benchmark cases under `cases/`).
+- **Existing benchmark & performance suites:**
+  - Run `./bin/mini bench <baseline-report.json>` (explicit non-existent output
+    path covering benchmark-configured manifests under `cases/`).
+  - Run `test/performance/application-performance.ts` and
+    `test/performance/runtime-performance.ts` to capture real Mini app and
+    runtime throughput.
 - **Compiler & tooling size/complexity:** Record file counts and LOC across
-  `libs/compiler/`, `libs/tools/`, and `tools/`.
+  `libs/compiler/` (core + `emit-js/` + `emit-c/`), `libs/tools/`, and `tools/`.
 - **Compile & bootstrap speed:**
   - Time to compile `tools/compiler.mini` to JS and to C11.
-  - Time to compile generated C11 with `cc -std=c11 -O2` and full JS + C
-    3-generation self-hosting bootstrap time.
+  - Time to compile generated C11 with `cc -std=c11 -O2` and full 4-way JS + C
+    self-hosting bootstrap time (`node tools/c-bootstrap.ts`).
 - **Generated artifact size & Mini app runtime:**
   - Byte sizes of generated `.js`, `.c`, `.h`, and native binaries for
     `tools/compiler.mini` and representative Mini samples/apps.
   - Wall-clock runtime of Mini apps under both Node JS and native C11.
 - **Tooling latency & capabilities:**
   - `LSP` single-document analysis latency (currently subprocess `node
-    dist/compile.js` + temp files, 1 diagnostic max).
-  - `format` and `check` latency on `tools/compiler.mini` and the full repo.
-  - Memory footprint / peak RSS where relevant.
+    dist/compile.js` + temp files, 1 diagnostic max) and `LSP` format latency
+    (currently subprocess `node dist/format.js`).
+  - `format` and `check-source` latency on `tools/compiler.mini` and the full
+    repo.
 
 ### Stage 0 Verification Gate
 - Baseline report saved with exact reproducible commands so Stage 6 can re-run
@@ -193,23 +224,39 @@ Build the separated frontend in `libs/compiler/v2/` while keeping v1 untouched.
 - Parse one file's token stream into a pure syntactic `MiniAST` with zero scope
   maps, zero shallow `value_kind` checks, zero `fn_args()` capture tracking,
   zero file-order sorting, and zero raw-token pre-scanning.
+- Parse `import "path";` contextually as a top-level AST item (supporting
+  interleaved imports between top-level statements and rejecting block-level
+  imports with `"import must be top-level"`).
+- Retain `AST_GROUP` (or a `parenthesized` flag on `If`/`While` conditions) so
+  `MiniCheck` can emit `warning: unnecessary condition parentheses` without
+  rescanning tokens.
 - Return `{ok, ast, diagnostics}` with error recovery where practical.
 
 ### 1.3 Per-File `MiniModules` (`libs/compiler/v2/modules.mini`)
 - Replace `lex_expand_imports` token-list splicing with per-file parsing: each
-  imported file is lexed and parsed once into its own `MiniAST`.
+  imported file is lexed and parsed once into its own `MiniAST` by walking
+  parsed `AST_IMPORT` items.
 - Accept an in-memory source-map / reader adapter (no hardcoded `file_read`).
-- Build a lightweight `DeclIndex` (top-level `fn` signatures, top-level
-  bindings, file order) and postorder initialization list without scanning raw
-  tokens.
+- Build a lightweight `DeclIndex` (canonical module path, top-level `fn`
+  declarations, top-level bindings, file order, and extracted `/// #intrinsic`
+  markers) and postorder initialization list without scanning raw tokens.
 
 ### 1.4 Standalone `MiniCheck` (`libs/compiler/v2/check.mini`)
 - Perform all semantic validation over `MiniModules`:
   - Top-level and block scope resolution, shadowing, and duplicate checks.
-  - Function arity and call checks, `fn_args()` capture detection.
+  - Unknown-callee checks and `fn_args()` argument rejection (Mini does **not**
+    reject mismatched user-function arity: missing arguments default to `0` in
+    the callee prologue, and `fn_args()` receives **all** actually supplied
+    arguments, both named and extras, excluding missing-parameter `0`
+    defaults).
+  - `fn_args()` capture detection and `warning: unnecessary condition
+    parentheses`.
   - Shallow `value_kind` propagation (`number`, `text`, `boolean`, `list`,
     `map`, `unknown`) and operator kind diagnostics.
-  - Static unconditional read-before-init detection (shared across all targets).
+  - Static unconditional read-before-init detection (preserving dependency-file
+    initialization of globals declared in a later file, and keeping diagnostic
+    phrasing aligned with existing native cases or documenting updates at Stage
+    6 cutover).
 - Collect **all** diagnostics into a list
   `[{message, source, start, end, line, column, context, severity}]` rather than
   aborting on the first error.
@@ -224,33 +271,39 @@ Build the separated frontend in `libs/compiler/v2/` while keeping v1 untouched.
 
 ---
 
-## Stage 2 — Unified In-Process Tooling Libraries (`LSP`, `Formatter`, `Checker`, CLI Dumps)
+## Stage 2 — Unified In-Process Tooling Libraries (`LSP`, `Formatter`, `Check-Source`, CLI Dumps)
 
 Build library-first tooling engines backed by v2 (`MiniLex -> MiniAST ->
 MiniModules -> MiniCheck`) and wire opt-in CLI inspection flags.
 
 ### 2.1 In-Process `LSP` Engine
 - Replace temporary-file creation, `node dist/compile.js` subprocess spawning,
-  and stderr text parsing with direct in-process calls to `MiniLex`, `MiniAST`,
-  `MiniModules` (with in-memory open-document overrides + file cache), and
-  `MiniCheck`.
+  `node dist/format.js` subprocess spawning (`lsp_format_text`), and stderr text
+  parsing with direct in-process calls to `MiniLex`, `MiniAST`, `MiniModules`
+  (with in-memory open-document overrides + file cache), `MiniCheck`, and
+  `format_source`.
 - Surface **all** diagnostics (errors + warnings) in one pass; power
-  go-to-definition, hover docs (`///` comments attached via token spans), and
-  completion from `DeclIndex` + `MiniAST`.
+  go-to-definition, hover docs (`///` comments with `/// #intrinsic` directive
+  lines stripped), and completion from `DeclIndex` + `MiniAST`.
 
-### 2.2 Single-Pass `Formatter` Library
-- Expose pure `format_source(text, name)` returning `{ok, text, diagnostics}`.
-- Validate input syntax with `parser_parse_file` on the single file instead of
-  re-lexing and expanding all imports.
+### 2.2 Single-Pass `Formatter` & `Check-Source` Libraries
+- Expose pure `format_source(text, name)` returning `{ok, text, diagnostics}`,
+  validating single-file syntax with `parser_parse_file` instead of re-lexing
+  and expanding all imports.
+- Expose pure `check_source_text(text, name, sources_map)` in
+  `libs/tools/check-source.mini` and make `tools/check-source.mini` a thin
+  wrapper around it (retiring its inline `lex_tokenize`/`parser_ast` calls).
 
-### 2.3 CLI Inspection Flags
-- Expose `--v2`, `--dump-tokens`, `--dump-ast`, and (after Stage 3) `--dump-ir`
-  as clean JSON/text inspection modes for debugging, teaching, and
-  language-builder workflows.
+### 2.3 CLI Inspection Flags & Dispatcher (`tools/compiler-v2.mini` + `libs/tools/mini.mini`)
+- Wire `--v2` dispatch in `libs/tools/mini.mini` to invoke `compiler-v2`
+  without mixing v1 and v2 imports.
+- Expose `--dump-tokens` (reconciled with existing `--tokens` / `tokens`),
+  `--dump-ast`, and (after Stage 3) `--dump-ir` in both `tools/compiler-v2.mini`
+  and `libs/tools/mini.mini`.
 
 ### Stage 2 Verification Gate
-- Tooling parity tests confirm v2 LSP and formatter match or exceed v1 behavior
-  with zero compiler subprocess spawns.
+- Tooling parity tests confirm v2 LSP, formatter, and check-source match or
+  exceed v1 behavior with **zero** compiler or formatter subprocess spawns.
 
 ---
 
@@ -261,13 +314,18 @@ Mini) that owns all target-neutral lowering once.
 
 ### 3.1 `MiniIR` Schema & Portable `.mir` Format (`libs/compiler/v2/mir.mini`)
 - **Program:**
-  - `globals`: ordered list of top-level global slot descriptors (`id`, `name`,
-    `file_order`, `needs_init_guard`).
+  - `globals`: ordered list of depth-0 top-level global slot descriptors (`id`,
+    `name`, `file_order`, `needs_init_guard`). Block-scoped `:=` bindings inside
+    top-level `if`/`while` lower to `MIR_DECL_LOCAL` inside `file_init_N` and
+    never pollute `globals`.
   - `functions`: reachable user + `MiniSTD` functions (`name`, `params`,
     `captures_args`, `body` statements) + synthesized `file_init_N` functions +
-    `entry` call order.
-  - `host_calls`: set of referenced low-level runtime/host primitives (so
-    backends only emit needed `MiniRT` / host fragments).
+    `entry` call order. Missing parameter `0`-padding is normalized in the
+    **callee prologue** so `fn_args()` always sees the exact supplied argument
+    list.
+  - `host_calls`: set of referenced `(canonical_module, name)` `MiniRT`/host
+    intrinsics (keyed by module + name so user functions cannot collide with
+    runtime overrides, and backends only emit needed `MiniRT` / host fragments).
 - **Statements (strictly structured):**
   - `MIR_DECL_LOCAL(slot, init_expr)`
   - `MIR_SET_LOCAL(slot, value_expr)`
@@ -282,6 +340,8 @@ Mini) that owns all target-neutral lowering once.
     `MIR_LOCAL(slot)`, `MIR_GLOBAL(global_id, check_init)`, `MIR_FN_ARGS(captures)`.
   - Operations: `MIR_UNARY(op, operand, kind_hint)`,
     `MIR_BINARY(op, left, right, kind_hint)`,
+    `MIR_CHECK_BOOL(expr)` (preserves runtime boolean kind check on evaluated
+    `&&`/`||` RHS when `dyn`),
     `MIR_CALL(callee, args, is_host)`.
   - **Selective ANF rule:** Any sub-expression with side effects, calls,
     short-circuiting, or runtime failure checks is hoisted into a preceding
@@ -296,9 +356,12 @@ Mini) that owns all target-neutral lowering once.
 ### 3.2 Single Lowering Pass (`libs/compiler/v2/lower.mini`) & Validator
 - Perform once for all backends:
   - Reachability / dead-function pruning (including reachable `MiniSTD`
-    functions).
+    functions) in deterministic declaration order.
+  - `--reference` option: when enabled, lower soft-override `MiniSTD` functions
+    (`number_add`, `number_mul`, `list_copy`, etc.) using their pure Mini bodies
+    instead of backend fast-path overrides.
   - Short-circuit `&&` and `||` desugaring into structured `MIR_IF` + temp
-    binding.
+    binding + `MIR_CHECK_BOOL` on `dyn` RHS.
   - Left-to-right Selective ANF flattening of call arguments and binary
     operands.
   - `MIR_WHILE` condition prelude lowering (eliminating `emit-c`'s
@@ -330,44 +393,65 @@ Mini) that owns all target-neutral lowering once.
   ```
 - Use `MiniIR` kind hints to skip redundant `.kind != MINI_ID(kind_*)` checks
   where statically known.
+- **Embeddable C library mode (`--library` / `#ifndef MINI_NO_MAIN`):** Support
+  emitting generated C without `int main(int argc, char **argv)` plus a clean
+  C-callable entry API in the companion `.h` so Stage 7.3 can produce real
+  embeddable `minivm.c/.h`, `mini-ir-run.c/.h`, and `mini-eval.c/.h` libraries.
 
 ### 4.2 `libs/compiler/v2/emit-js.mini`
 - Emit readable JavaScript directly from `MiniIR` (Selective ANF keeps pure
-  expressions nested and human-readable).
-- Keep `--program-only` for the browser playground clean.
+  expressions nested; emit clean `while (cond)` when `cond_prelude_stmts` is
+  empty; support `--reference` mode and safe single-evaluation inline lowering).
+- Keep `--program-only` for the browser playground emitting clean source-shape
+  JS directly from `MiniAST` (no `$mini_file_0` wrappers, no ANF temps).
 
 ### Stage 4 Verification Gate
-- `minic v2` passes 100% of `cases/` (JS + native C11) and reaches
-  3-generation self-hosting fixed points on both JS and C11.
+- `minic v2` passes 100% of `cases/` (JS + native C11, including
+  `test/reference.test.mini`) and reaches 3-generation self-hosting fixed points
+  on both JS and C11.
 
 ---
 
 ## Stage 5 — Freestanding `MiniRT` (No-`libc` Core Runtime) & Pure `MiniSTD`
 
-Separate low-level runtime storage/primitives (`MiniRT`) from pure-Mini
-standard-library functions (`MiniSTD`) and remove `libc` from the core runtime.
+Separate the 3 runtime layers cleanly and remove system `libc` from the core
+runtime.
 
-### 5.1 Freestanding `MiniRT` Core + Thin Host Edge
-- **Freestanding `MiniRT` (compiler headers only: `<stdint.h>`, `<stdbool.h>`,
-  `<stddef.h>`, `<limits.h>`):**
+### 5.1 Freestanding `MiniRT` Core + Thin Platform Edge
+- **Freestanding C11 headers only:** `<stdint.h>`, `<stdbool.h>`, `<stddef.h>`,
+  `<limits.h>`, and `<float.h>` (preserving `MINI_ID(number)` as IEEE-754
+  `double` with `_Static_assert(FLT_RADIX == 2 && DBL_MANT_DIG >= 53, ...)` for
+  fractional values such as Play `dt` and `number_floor`).
+- **Freestanding `MiniRT` core (zero `libc`):**
   - Memory & byte ops: `mini_memcpy`, `mini_memmove`, `mini_memset`,
     `mini_memcmp`, `mini_strlen`.
-  - Bump/freelist arena allocator backing `MINI_ID(vec)`, `text_buffer`,
-    `list`, and `map` (growing via `mini_host_mem_grow` instead of scattered
-    `malloc`/`realloc`/`free`).
+  - Freelist / size-class allocator over `mini_host_mem_grow` (with optional
+    per-invocation or per-frame arena reset so long-lived `LSP` and 60 FPS
+    `MiniVM` hosts do not leak unboundedly) backing `MINI_ID(vec)`,
+    `text_buffer`, `list`, and `map`.
   - Deterministic safe-integer decimal formatting/parsing (`mini_i64_to_str`,
-    `mini_str_to_i64`), UTF-8 scalar-value ops, and JSON serialization — zero
-    `snprintf`, `strtod`, or locale-dependent `libc` calls.
-- **Thin platform edge (~6 primitives, guarded for hosted OS builds):**
+    `mini_str_to_i64`), freestanding in-place sort (replacing `qsort` in map
+    JSON serialization), UTF-8 scalar-value ops, and JSON serialization — zero
+    `snprintf`, `strtod`, `qsort`, `abort`, or locale-dependent `libc` calls.
+  - Buffered output wrapper over `mini_host_write` (flushed on normal exit,
+    error exit, and before `process_spawn`).
+- **Layer 1 — Thin platform edge (~6 primitives, guarded for hosted builds):**
   1. `mini_host_write(fd, ptr, len)` (stdout / stderr)
   2. `mini_host_read(fd, ptr, cap)` (stdin)
-  3. `mini_host_exit(code)`
+  3. `mini_host_exit(code)` (also replaces `abort()` traps)
   4. `mini_host_clock_ms()`
   5. `mini_host_mem_grow(bytes)`
-  6. Optional hosted OS adapters (`file`, `path`, `process`, `exec-path`)
-     isolated behind `#if !defined(MINI_FREESTANDING)`.
+  6. Optional hosted OS adapters (`file_*`, `path_*`, `directory_*`,
+     `process_*`) isolated behind `#if !defined(MINI_FREESTANDING)`.
+- **Layer 2 — Freestanding `MiniRT` Intrinsics (`CALL_HOST` table):**
+  Explicit runtime primitives that cannot be written in pure Mini (or require
+  native performance): `value_kind`, core `list_*` (including sparse-gap
+  inspection for JSON), core `map_*`, core `text_*` (including `text_find_from`
+  / `text_slice`), `hash_sha256`, and fast `number_mul`/`div`/`mod`/`floor`
+  (avoiding $O(|b|)$ repeated-addition loops in `MiniVM`/`emit-c`, while
+  `--reference` retains `libs/core/number.mini`).
 
-### 5.2 Pure `MiniSTD` (`libs/core/`) & `#intrinsic` Primitive Marking
+### 5.2 Pure `MiniSTD` (`libs/core/`) & `/// #intrinsic` Marker Bridge
 - Keep algorithmic library functions (`list_contains`, `list_reverse`,
   `text_split`, JSON helpers, etc.) as pure Mini compiled through `MiniIR` so
   compiled `.mir` / `.mbc` artifacts are self-contained and require zero
@@ -411,40 +495,48 @@ standard-library functions (`MiniSTD`) and remove `libc` from the core runtime.
 Execute only after `minic v2` passes 100% of `cases/` (JS + native C11) and
 reaches 3-generation self-hosting fixed points on both JS and C11.
 
-### 6.1 Cut Over Tooling & Browser Playground to v2
-- Switch `tools/compiler.mini`, `libs/tools/lang-server.mini`,
-  `libs/tools/format.mini`, `libs/tools/check.mini`, and the browser playground
-  (`site/`) to use the v2 compiler and tooling libraries by default.
-- Regenerate `dist/` bootstrap artifacts from v2 and verify 3-generation fixed
-  points on both JS and C11.
+### 6.1 Cut Over Tooling, Bootstrap & Browser Playground to v2
+- Switch all v1 compiler consumers onto v2:
+  - `tools/compiler.mini` and `libs/tools/bootstrap.mini`
+  - `libs/tools/lang-server.mini`, `libs/tools/format.mini`,
+    `libs/tools/check-source.mini`, and `libs/tools/mini.mini`
+  - `site/build.ts` and `site/playground/worker.js` (using `modules_load`
+    in-memory virtual files, eliminating the `node:fs` monkey-patch and fragile
+    string-check coupling)
+  - `test/ast.test.mini` and `config/versions.json` (`ast` schema version bump)
+  - Refresh the 29 `.expected.js` fixtures (and any target-neutralized native
+    `.stderr` diagnostics) intentionally as part of cutover.
+- **Bootstrap fixed-point transition (`gen1 != gen2 == gen3`):** Because
+  emitted JS changes at cutover, `gen1` (built by v1) will differ from `gen2`
+  (built by v2); promote `gen2`, then verify `gen2 == gen3` via
+  `libs/tools/verify.mini` and `node tools/c-bootstrap.ts` (4-way JS/C matrix).
 
 ### 6.2 Before vs. After Benchmark & Metrics Comparison
-- Re-run the exact Stage 0 benchmark suite on v2 and publish a side-by-side
-  before/after comparison covering:
-  - Compiler & tooling LOC / file count.
-  - Compile speed (JS & C11) and full self-hosting bootstrap time.
-  - Generated `.js` / `.c` / binary sizes and Mini app runtime performance.
-  - Tooling latency (`LSP`, `format`, `check`) and diagnostic quality.
+- Re-run the exact Stage 0 benchmark suite (`./bin/mini bench`,
+  `application-performance.ts`, `runtime-performance.ts`, `c-bootstrap.ts`,
+  LOC/sizes, and `LSP`/`format`/`check-source` latency) on v2 and publish a
+  side-by-side before/after comparison.
 
 ### 6.3 Retire Legacy v1 Codebase
 - Promote `libs/compiler/v2/*` into `libs/compiler/` (updating imports cleanly)
-  and remove the entire legacy v1 compiler implementation and temporary `--v2`
-  bridge flags.
+  and remove the entire legacy v1 compiler implementation, `tools/compiler-v2.mini`,
+  and temporary `--v2` dispatch flags.
 - Update `docs/compiler.md`, `docs/ast.md`, `docs/parser.md`, and
-  `config/compiler.json` to reflect the unified pipeline.
+  `config/versions.json` to reflect the unified pipeline.
 
 ### Stage 6 Verification Gate
-- Zero legacy v1 compiler files or bridge flags remain.
+- Zero legacy v1 compiler files or `--v2` bridge flags remain.
 - `./bin/mini check`, `./bin/mini test`, `./bin/mini test native`, browser
-  playground checks, and 3-generation JS + C bootstrap fixed points all pass.
+  playground / site tests, and 3-generation JS + C bootstrap fixed points all
+  pass.
 
 ---
 
 ## Stage 7 — Portable 3-Tier Execution (`MiniCode` & `MiniVM`)
 
 Build a compact, portable bytecode stack VM written in Mini and compiled via
-`emit-c` so developers can execute Mini without Node.js or a C compiler across
-three footprint tiers (superseding the runner design in
+`emit-c --library` so developers can execute Mini without Node.js or a C
+compiler across three footprint tiers (superseding the runner design in
 `.agents/plans/c-target-and-embedding.md`).
 
 ### 7.1 `MiniCode` Bytecode Compiler (`libs/compiler/bytecode.mini`)
@@ -452,16 +544,22 @@ three footprint tiers (superseding the runner design in
   stack bytecode (`.mbc`):
   `PUSH_CONST`, `LOAD_LOCAL`, `STORE_LOCAL`, `LOAD_GLOBAL`, `STORE_GLOBAL`,
   `ADD_NUM`, `ADD_TEXT`, `ADD_DYN`, `SUB`, `EQ`, `LT`, `LE`, `GT`, `GE`, `NOT`,
-  `JMP`, `JMP_IF_FALSE`, `CALL`, `CALL_HOST`, `FN_ARGS`, `POP`, `RET`.
+  `CHECK_BOOL`, `JMP`, `JMP_IF_FALSE`, `CALL`, `CALL_HOST`, `FN_ARGS`, `POP`,
+  `RET`.
+- Use a bitwise-free binary/byte-list framing format (div/mod varint encoding
+  using fast `MiniRT` integer ops) since Mini has no bitwise operators.
 - Reachable `MiniSTD` functions are already compiled into `.mbc`, so `.mbc` is
   completely self-contained.
 
 ### 7.2 `MiniVM` Engine (`libs/compiler/vm.mini`)
 - Compact stack-machine interpreter written in Mini executing `MiniCode` over
   freestanding `MiniRT` + ~6 host hooks.
-- Zero `MiniSTD`, zero lexer/parser/AST/checker, and zero `libc` inside `MiniVM`.
+- **Strict purity constraint:** `vm.mini` calls only `MiniRT` primitives (never
+  `MiniSTD` helpers like `list_pop_back` or `text_slice`), so `emit-c`
+  reachability pruning keeps `minivm.c` free of `MiniSTD`, frontend code, and
+  `libc`.
 
-### 7.3 Three Tree-Shaken Deployment Tiers (Compiled via `emit-c`)
+### 7.3 Three Tree-Shaken Deployment Tiers (Compiled via `emit-c --library`)
 Because `emit-c` prunes unreachable functions, three thin entry points produce
 three exact-sized native/embeddable C11 artifacts from the same codebase:
 
