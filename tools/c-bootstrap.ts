@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** Verify the C compiler matrix, both test drivers, and native bootstrap. */
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -21,17 +21,28 @@ if (process.argv[2] === '--test-comparison') {
   process.stdout.write('Comparison rejects mismatches.\n');
   process.exit(0);
 }
-if (process.argv.length !== 2) throw new Error('usage: node tools/c-bootstrap.ts [--test-comparison]');
+const fastOnly = process.argv[2] === '--fast';
+if (process.argv.length > 3 || (process.argv.length === 3 && !fastOnly)) {
+  throw new Error('usage: node tools/c-bootstrap.ts [--fast | --test-comparison]');
+}
 
+const startedAt = performance.now();
 const work = mkdtempSync(join(tmpdir(), 'mini-c-bootstrap-'));
 const project = join(work, 'project');
 let success = false;
 
-function run(label: string, command: string, args: string[], extraEnv: NodeJS.ProcessEnv = {}): Buffer {
-  process.stdout.write(`${label}\n`);
+function buildEnv(extraEnv: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   const env = { ...process.env, ...extraEnv };
   if (!('MINI_TEST_WORKER' in extraEnv)) delete env.MINI_TEST_WORKER;
-  const result = spawnSync(command, args, { cwd: project, env, maxBuffer: 64 * 1024 * 1024 });
+  return env;
+}
+
+function run(label: string, command: string, args: string[], extraEnv: NodeJS.ProcessEnv = {}): Buffer {
+  const t0 = performance.now();
+  process.stdout.write(`${label}`);
+  const result = spawnSync(command, args, { cwd: project, env: buildEnv(extraEnv), maxBuffer: 64 * 1024 * 1024 });
+  const elapsed = ((performance.now() - t0) / 1000).toFixed(2);
+  process.stdout.write(` (${elapsed}s)\n`);
   if (result.error || result.status !== 0) {
     process.stderr.write(result.stdout ?? '');
     process.stderr.write(result.stderr ?? '');
@@ -40,8 +51,33 @@ function run(label: string, command: string, args: string[], extraEnv: NodeJS.Pr
   return result.stdout;
 }
 
+function runAsync(label: string, command: string, args: string[], extraEnv: NodeJS.ProcessEnv = {}): Promise<Buffer> {
+  const t0 = performance.now();
+  return new Promise((resolvePromise, rejectPromise) => {
+    const child = spawn(command, args, { cwd: project, env: buildEnv(extraEnv), stdio: ['ignore', 'pipe', 'pipe'] });
+    const outChunks: Buffer[] = [];
+    const errChunks: Buffer[] = [];
+    child.stdout.on('data', chunk => outChunks.push(Buffer.from(chunk)));
+    child.stderr.on('data', chunk => errChunks.push(Buffer.from(chunk)));
+    child.on('error', err => rejectPromise(new Error(`${label} failed: ${err.message}`)));
+    child.on('close', (code, signal) => {
+      const elapsed = ((performance.now() - t0) / 1000).toFixed(2);
+      process.stdout.write(`${label} (${elapsed}s)\n`);
+      const stdout = Buffer.concat(outChunks);
+      const stderr = Buffer.concat(errChunks);
+      if (code !== 0) {
+        process.stderr.write(stdout);
+        process.stderr.write(stderr);
+        rejectPromise(new Error(`${label} failed: ${signal ?? code}`));
+        return;
+      }
+      resolvePromise(stdout);
+    });
+  });
+}
+
 function compileC(source: string, binary: string): void {
-  run(`Build ${basename(binary)}`, 'cc', ['-std=c11', '-Wall', '-Wextra', '-Werror', source, '-o', binary]);
+  run(`Build ${basename(binary)}`, 'cc', ['-std=c11', '-O1', '-Wall', '-Wextra', '-Werror', source, '-o', binary]);
 }
 
 try {
@@ -94,13 +130,17 @@ try {
     sampleOutput = bytes;
   }
 
-  const nativeTestC = join(project, 'dist/test-native.c');
-  const nativeTest = join(project, 'dist/test-native');
-  run('Emit native test driver', 'node', [seed, '--target', 'c', join(project, 'tools/test.mini'), nativeTestC]);
-  compileC(nativeTestC, nativeTest);
-  const jsResults = run('Run JS test driver and workers', 'node', [join(project, 'dist/test.js'), '--verbose']);
-  const cResults = run('Run C test driver and workers', nativeTest, ['--verbose'], { MINI_TEST_WORKER: nativeTest });
-  equal('test scenario results', jsResults, cResults);
+  if (!fastOnly) {
+    const nativeTestC = join(project, 'dist/test-native.c');
+    const nativeTest = join(project, 'dist/test-native');
+    run('Emit native test driver', 'node', [seed, '--target', 'c', join(project, 'tools/test.mini'), nativeTestC]);
+    compileC(nativeTestC, nativeTest);
+    const [jsResults, cResults] = await Promise.all([
+      runAsync('Run JS test driver and workers', 'node', [join(project, 'dist/test.js'), '--verbose']),
+      runAsync('Run C test driver and workers', nativeTest, ['--verbose'], { MINI_TEST_WORKER: nativeTest }),
+    ]);
+    equal('test scenario results', jsResults, cResults);
+  }
 
   const nativeBootstrapC = join(project, 'dist/bootstrap.c');
   const nativeBootstrap = join(project, 'dist/bootstrap-native');
@@ -110,7 +150,9 @@ try {
   run('Run native bootstrap', nativeBootstrap, []);
   equal('native bootstrap compiler', expectedSeed, readFileSync(seed));
   run('Verify JS bootstrap', join(project, 'bin/mini'), ['verify']);
+  const totalSec = ((performance.now() - startedAt) / 1000).toFixed(2);
   process.stdout.write(`C compiler SHA-256: ${createHash('sha256').update(readFileSync(firstC)).digest('hex')}\n`);
+  process.stdout.write(`Total time: ${totalSec}s${fastOnly ? ' (--fast)' : ''}\n`);
   success = true;
 } finally {
   if (success) rmSync(work, { recursive: true, force: true });
