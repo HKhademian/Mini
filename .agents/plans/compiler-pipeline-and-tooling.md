@@ -168,7 +168,7 @@ Every stage exposes pure, non-exiting library APIs (returning
   `emit_c_from_mir(mir, header_name, options)`
 - `MiniCode` & `MiniVM` (`compiler/v2/bytecode`, `compiler/v2/vm`):
   `minicode_compile(mir)`, `minicode_encode(code)`, `minicode_decode(bytes)`,
-  `minivm_run(code, host_adapter)`
+  `minicode_format(code)`, `minivm_run(code, host_adapter)`
 - `Tooling Engines` (`libs/tools/format.mini`, `libs/tools/lang-server.mini`,
   `libs/tools/check-source.mini`): importable library functions
   (`format_source(text, name)`, `lsp_analyze_document(uri, text, workspace_cache)`,
@@ -555,6 +555,8 @@ compiler across three footprint tiers (superseding the runner design in
   using fast `MiniRT` integer ops) since Mini has no bitwise operators.
 - Reachable `MiniSTD` functions are already compiled into `.mbc`, so `.mbc` is
   completely self-contained.
+- Expose `--dump-code` (via `minicode_format(code)`) alongside `--dump-tokens`,
+  `--dump-ast`, and `--dump-ir` for readable `MiniCode` bytecode disassembly.
 
 ### 7.2 `MiniVM` Engine (`libs/compiler/vm.mini`)
 - Compact stack-machine interpreter written in Mini executing `MiniCode` over
