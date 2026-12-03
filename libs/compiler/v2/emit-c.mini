@@ -25,6 +25,7 @@ import "./emit-c/process-spawn";
 import "./emit-c/hash";
 import "./emit-c/operators";
 import "./emit-c/number";
+import "./emit-c/freestanding";
 
 /// Normalize trailing newlines in a list of C source lines.
 fn emit_c_join_lines(lines, trailing_newlines) {
@@ -151,7 +152,7 @@ fn emit_c_header(name) {
             "#define " + guard,
             "#include <stddef.h>",
             "#include <stdint.h>",
-            "#include <stdlib.h>",
+            "#include <limits.h>",
             "#include <float.h>",
             "",
             "#ifndef MINI_ID",
@@ -208,7 +209,6 @@ fn emit_c_header(name) {
             "int MINI_ID(text_buffer_append)(MINI_ID(text_buffer) *buffer, const unsigned char *data, size_t length);",
             "void MINI_ID(text_buffer_free)(MINI_ID(text_buffer) *buffer);",
             "MINI_ID(value) MINI_ID(value_text)(MINI_ID(text_buffer) *buffer, size_t offset, size_t length);",
-            "static int MINI_ID(text_scalar_length)(MINI_ID(text) text, size_t *scalars);",
             "int MINI_ID(run_program)(int argc, char **argv);",
             "",
             "#endif"
@@ -223,18 +223,18 @@ fn emit_c_vec_runtime() {
         list_of(
             "void MINI_ID(vec_init)(MINI_ID(vec) *vec, size_t item_size) {",
             "    if (!vec || !item_size || (vec->item_size && vec->item_size != item_size)) {",
-            "        abort();",
+            "        MINI_ID(trap)();",
             "    }",
             "    vec->item_size = item_size;",
             "}",
             "",
             "void MINI_ID(vec_reserve)(MINI_ID(vec) *vec, size_t expected_count) {",
             "    if (!vec || !vec->item_size) {",
-            "        abort();",
+            "        MINI_ID(trap)();",
             "    }",
             "    size_t maximum = SIZE_MAX / vec->item_size;",
             "    if (expected_count > maximum) {",
-            "        abort();",
+            "        MINI_ID(trap)();",
             "    }",
             "    if (expected_count <= vec->capacity) {",
             "        return;",
@@ -247,9 +247,9 @@ fn emit_c_vec_runtime() {
             "        }",
             "        capacity *= 2;",
             "    }",
-            "    unsigned char *grown = realloc(vec->items, capacity * vec->item_size);",
+            "    unsigned char *grown = MINI_ID(realloc)(vec->items, capacity * vec->item_size);",
             "    if (!grown) {",
-            "        abort();",
+            "        MINI_ID(trap)();",
             "    }",
             "    vec->items = grown;",
             "    vec->capacity = capacity;",
@@ -257,17 +257,17 @@ fn emit_c_vec_runtime() {
             "",
             "void MINI_ID(vec_append)(MINI_ID(vec) *vec, const void *items, size_t count) {",
             "    if (!vec || !vec->item_size || (count && !items) || count > SIZE_MAX - vec->count) {",
-            "        abort();",
+            "        MINI_ID(trap)();",
             "    }",
             "    if (count > SIZE_MAX / vec->item_size) {",
-            "        abort();",
+            "        MINI_ID(trap)();",
             "    }",
             "    size_t bytes = count * vec->item_size;",
             "    uintptr_t source = (uintptr_t)items, base = (uintptr_t)vec->items;",
             "    int aliases = bytes && vec->items && source >= base && source - base < vec->count * vec->item_size;",
             "    size_t source_offset = aliases ? (size_t)(source - base) : 0;",
             "    if (aliases && bytes > vec->count * vec->item_size - source_offset) {",
-            "        abort();",
+            "        MINI_ID(trap)();",
             "    }",
             "    size_t old_count = vec->count;",
             "    MINI_ID(vec_reserve)(vec, old_count + count);",
@@ -275,7 +275,7 @@ fn emit_c_vec_runtime() {
             "        items = vec->items + source_offset;",
             "    }",
             "    if (bytes) {",
-            "        memmove(vec->items + old_count * vec->item_size, items, bytes);",
+            "        MINI_ID(memmove)(vec->items + old_count * vec->item_size, items, bytes);",
             "    }",
             "    vec->count = old_count + count;",
             "}",
@@ -284,7 +284,7 @@ fn emit_c_vec_runtime() {
             "    if (!vec) {",
             "        return;",
             "    }",
-            "    free(vec->items);",
+            "    MINI_ID(free)(vec->items);",
             "    *vec = (MINI_ID(vec)){0};",
             "}"
         ),
@@ -326,6 +326,7 @@ fn emit_c_value_constructor() {
             "    MINI_ID(vec_free)(buffer);",
             "}",
             "",
+            "static int MINI_ID(text_scalar_length)(MINI_ID(text) text, size_t *scalars);",
             "MINI_ID(value) MINI_ID(value_text)(MINI_ID(text_buffer) *buffer, size_t offset, size_t length) {",
             "    MINI_ID(value) value = (MINI_ID(value)) MINI_VALUE_TEXT(buffer, offset, length);",
             "    size_t scalars = 0;",
@@ -756,14 +757,19 @@ fn emit_c_from_mir(mir_program, header_name, options) {
 
     lines := list_new();
     emit_c_collect_lines(lines, "// Generated by the mini C target.");
+    emit_c_collect_lines(lines, "#if !defined(MINI_FREESTANDING)");
     emit_c_collect_lines(lines, emit_c_host_preambles());
+    emit_c_collect_lines(lines, "#endif");
     emit_c_collect_lines(lines, "#include \"" + header_name + "\"");
-    emit_c_collect_lines(lines, "#include <stdio.h>");
     emit_c_collect_lines(lines, "#include <stdint.h>");
+    emit_c_collect_lines(lines, "#if !defined(MINI_FREESTANDING)");
+    emit_c_collect_lines(lines, "#include <stdio.h>");
     emit_c_collect_lines(lines, "#include <stdlib.h>");
     emit_c_collect_lines(lines, "#include <string.h>");
     emit_c_collect_lines(lines, emit_c_host_includes());
+    emit_c_collect_lines(lines, "#endif");
     list_push_back(lines, "");
+    emit_c_collect_lines(lines, emit_c_freestanding_core());
     emit_c_collect_lines(lines, emit_c_vec_runtime());
     emit_c_collect_lines(lines, emit_c_value_constructor());
     emit_c_collect_fragments(lines, emit_c_host_runtime_definitions());
@@ -787,7 +793,10 @@ fn emit_c_from_mir(mir_program, header_name, options) {
     emit_c_collect_lines(lines, "    MINI_ID(context) context = {0};");
     emit_c_collect_lines(lines, "    int status = 0;");
     emit_c_collect_lines(lines, "    const char *script = argc > 0 && argv && argv[0] ? argv[0] : \"\";");
-    emit_c_collect_lines(lines, "    size_t script_offset = context.buffer.count, script_length = strlen(script);");
+    emit_c_collect_lines(
+        lines,
+        "    size_t script_offset = context.buffer.count, script_length = MINI_ID(strlen)(script);"
+    );
     emit_c_collect_lines(
         lines,
         "    if (MINI_ID(text_buffer_append)(&context.buffer, (const unsigned char *)script, script_length) != 0) { status = 1; goto cleanup; }"
@@ -798,7 +807,10 @@ fn emit_c_from_mir(mir_program, header_name, options) {
     );
     emit_c_collect_lines(lines, "    context.arguments = MINI_ID(list_new)(&context);");
     emit_c_collect_lines(lines, "    for (int argument = 1; argument < argc; ++argument) {");
-    emit_c_collect_lines(lines, "        size_t offset = context.buffer.count, length = strlen(argv[argument]);");
+    emit_c_collect_lines(
+        lines,
+        "        size_t offset = context.buffer.count, length = MINI_ID(strlen)(argv[argument]);"
+    );
     emit_c_collect_lines(
         lines,
         "        if (MINI_ID(text_buffer_append)(&context.buffer, (const unsigned char *)argv[argument], length) != 0) { status = 1; goto cleanup; }"
@@ -819,8 +831,22 @@ fn emit_c_from_mir(mir_program, header_name, options) {
         "    (void)MINI_ID(list_copy); (void)MINI_ID(list_join); (void)MINI_ID(text_buffer_append_view);"
     );
     emit_c_collect_lines(lines, "    (void)MINI_ID(num_trunc); (void)MINI_ID(num_floor);");
+    emit_c_collect_lines(
+        lines,
+        "    (void)MINI_ID(alloc); (void)MINI_ID(calloc); (void)MINI_ID(realloc); (void)MINI_ID(free); (void)MINI_ID(trap);"
+    );
+    emit_c_collect_lines(
+        lines,
+        "    (void)MINI_ID(memcpy); (void)MINI_ID(memmove); (void)MINI_ID(memset); (void)MINI_ID(memcmp); (void)MINI_ID(strlen);"
+    );
+    emit_c_collect_lines(
+        lines,
+        "    (void)MINI_ID(i64_to_str); (void)MINI_ID(str_to_i64); (void)mini_host_write; (void)mini_host_read; (void)mini_host_exit; (void)mini_host_mem_grow;"
+    );
     emit_c_collect_lines(lines, init_calls);
+    emit_c_collect_lines(lines, "#if !defined(MINI_FREESTANDING)");
     emit_c_collect_lines(lines, "    if (fflush(stdout) != 0) { status = 1; }");
+    emit_c_collect_lines(lines, "#endif");
     emit_c_collect_lines(lines, "    goto cleanup;");
     emit_c_collect_lines(lines, "cleanup:");
     emit_c_collect_lines(lines, "    MINI_ID(map_cleanup)(&context);");
