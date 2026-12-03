@@ -60,8 +60,9 @@ so that:
 
 1. **Zero breaking language changes (one additive `#intrinsic` v1 release, then
    zero syntax changes across Stages 1–7):** Stage 0.5 adds `#intrinsic fn ...;`
-   and `#intrinsic(fast) fn ... { ... }` in v1 as a clean, additive tooling
-   release (retiring dummy `process_panic` stubs in `libs/core/`). From Stage 1
+   (hard primitive) and `#intrinsic fn ... { ... }` (soft fast override with
+   pure-Mini fallback body) in v1 as a clean, additive tooling release
+   (retiring dummy `process_panic` stubs in `libs/core/`). From Stage 1
    onward, every existing `.mini` program, case fixture under `cases/`, sample,
    playground example, and VS Code grammar keeps identical syntax and runtime
    semantics. (The 29 byte-for-byte `.expected.js` emission snapshots are
@@ -135,7 +136,7 @@ MiniAST        libs/compiler/v2/ast.mini        (pure syntactic AST, per-file)
   │
   ▼
 MiniModules    libs/compiler/v2/modules.mini    (import graph, DeclIndex, postorder init,
-  │                                              #intrinsic / #intrinsic(fast) index)
+  │                                              #intrinsic hard/soft index)
   ▼
 MiniCheck      libs/compiler/v2/check.mini      (scopes, callee/fn_args checks,
   │                                              read-before-init, condition-paren warnings,
@@ -220,30 +221,32 @@ measured objectively before retiring v1.
 
 ---
 
-## Stage 0.5 — `#intrinsic` & `#intrinsic(fast)` in v1 + v1 Tooling Release
+## Stage 0.5 — `#intrinsic` Declarations in v1 + v1 Tooling Release
 
-Land explicit, co-located intrinsic declarations in v1 first so both v1 and v2
-share the exact same syntax with zero comment-bridge hacks and zero dummy
-`process_panic("... requires a host implementation")` bodies in `libs/core/`.
+Land explicit, co-located `#intrinsic` declarations in v1 first so both v1 and
+v2 share the exact same minimal syntax with zero comment-bridge hacks and zero
+dummy `process_panic("... requires a host implementation")` bodies in
+`libs/core/`.
 
 ### 0.5.1 Syntax & Semantics (Additive, Non-Breaking)
-- **Hard primitive (bodyless — must be supplied by `MiniRT`/host; cannot run
-  pure Mini under `--reference`):**
+One marker (`#intrinsic`), with presence or absence of a body distinguishing
+hard primitives from soft fast-path overrides:
+- **Hard primitive (`;`, bodyless — must be supplied by `MiniRT`/host; cannot
+  run pure Mini under `--reference`):**
   ```mini
   /// Read all standard input as UTF-8 text.
   #intrinsic fn io_read_all();
   ```
-- **Soft fast-path override (real pure-Mini body — used under `--reference`,
-  eligible for backend fast-path replacement otherwise):**
+- **Soft fast-path override (`{ ... }`, real pure-Mini fallback body — used
+  under `--reference`, eligible for backend fast-path replacement otherwise):**
   ```mini
   /// Total numeric multiply by repeated addition.
-  #intrinsic(fast) fn number_mul(a, b) {
+  #intrinsic fn number_mul(a, b) {
       ...
   }
   ```
 - **Rejections:** `#intrinsic` inside blocks (must be top-level), `#intrinsic`
-  with a `{ ... }` body, `#intrinsic(fast)` without a `{ ... }` body, or
-  unknown `#intrinsic(...)` mode arguments.
+  not followed by `fn`, or a bodyless `fn ...;` without `#intrinsic`.
 
 ### 0.5.2 Indexed Cases, v1 Compiler/Tooling Support & Core Migration
 - Add indexed `cases/` covering valid forms, rejections, and `--reference`
@@ -252,7 +255,7 @@ share the exact same syntax with zero comment-bridge hacks and zero dummy
   `emit-js.mini`, `emit-c.mini`, `libs/tools/format.mini`,
   `libs/tools/lang-server.mini`, and VS Code syntax (`editors/vscode/`).
 - Migrate `libs/core/*.mini` declarations to `#intrinsic fn ...;` (hard
-  primitives) and `#intrinsic(fast) fn ... { ... }` (soft fast-path overrides).
+  primitives) and `#intrinsic fn ... { ... }` (soft fast-path overrides).
 
 ### Stage 0.5 Verification Gate
 - `./bin/mini check`, `./bin/mini test`, `./bin/mini test native`, and 4-way
@@ -276,9 +279,10 @@ Build the separated frontend in `libs/compiler/v2/` while keeping v1 untouched.
 - Parse one file's token stream into a pure syntactic `MiniAST` with zero scope
   maps, zero shallow `value_kind` checks, zero `fn_args()` capture tracking,
   zero file-order sorting, and zero raw-token pre-scanning.
-- Parse `#intrinsic fn name(params);` and `#intrinsic(fast) fn name(params) { ... }`
+- Parse `#intrinsic fn name(params);` (hard, bodyless) and
+  `#intrinsic fn name(params) { ... }` (soft fast override with fallback body)
   as first-class `AST_FUNCTION` declaration forms (with `intrinsic_kind`:
-  `"none" | "hard" | "fast"`), attaching leading `///` doc-comment blocks
+  `"none" | "hard" | "soft"`), attaching leading `///` doc-comment blocks
   directly as clean prose for LSP.
 - Parse `import "path";` contextually as a top-level AST item (supporting
   interleaved imports between top-level statements and rejecting block-level
@@ -525,8 +529,8 @@ runtime.
   `MiniSTD` inside `MiniVM`.
 - Verify that every `#intrinsic fn ...;` in `libs/core/*.mini` maps to a
   freestanding `MiniRT` intrinsic or Layer-1 host hook (keyed by
-  `(canonical_module, name)`), and every `#intrinsic(fast) fn ... { ... }`
-  runs its pure-Mini body under `--reference` and its fast override otherwise.
+  `(canonical_module, name)`), and every `#intrinsic fn ... { ... }` runs its
+  pure-Mini body under `--reference` and its fast override otherwise.
 
 ### Stage 5 Verification Gate
 - Core `MiniRT` compiles cleanly with `-std=c11 -Wall -Wextra -Werror` and
