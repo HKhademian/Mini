@@ -1,0 +1,115 @@
+/// Verify Stage 1 pure library-first v2 frontend: MiniLex, MiniAST, MiniModules, MiniCheck.
+
+import "core/io";
+import "core/list";
+import "core/map";
+import "core/process";
+import "core/text";
+import "compiler/v2/ast";
+import "compiler/v2/diagnostic";
+import "compiler/v2/lexer";
+import "compiler/v2/parser";
+import "compiler/v2/modules";
+import "compiler/v2/check";
+
+fn fail_test(message) {
+    io_write_error("FAIL: " + message + "\n");
+    process_exit(1);
+    return 0;
+}
+
+fn assert_true(cond, message) {
+    if !cond {
+        fail_test(message);
+    }
+    return 0;
+}
+
+fn assert_eq(actual, expected, message) {
+    if actual != expected {
+        fail_test(message + " (got '" + actual + "', expected '" + expected + "')");
+    }
+    return 0;
+}
+
+fn main() {
+    // 1. Pure non-exiting lexer collects multiple diagnostics without crashing.
+    bad_lex := lex_tokenize_result("x := @;\ny := $;\n", "bad.mini", false);
+    assert_true(!map_get(bad_lex, "ok"), "bad lex should fail");
+    assert_true(list_length(map_get(bad_lex, "diagnostics")) == 2, "lexer collects both bad characters");
+
+    // 2. Pure in-memory module loading with zero disk access (browser/LSP VFS).
+    sources := map_new();
+    map_set(
+        sources,
+        "libs/demo/math.mini",
+        "/// Math helpers.\n/// Add two numbers.\n#intrinsic fn demo_add(a, b) {\n    return a + b;\n}\n/// Hard intrinsic.\n#intrinsic fn demo_hard(x);\n"
+    );
+    map_set(
+        sources,
+        "app/main.mini",
+        "/// App header.\nimport \"demo/math\";\n\n/// Entry helper.\nfn run(v) {\n    return demo_add(v, 1);\n}\nres := run(2);\n"
+    );
+    opts := map_new();
+    map_set(opts, "read_disk", false);
+    map_set(opts, "libs_root", "libs");
+    map_set(opts, "display_name", "main.mini");
+
+    loaded := modules_load("app/main.mini", sources, opts);
+    assert_true(map_get(loaded, "ok"), "in-memory modules_load succeeds");
+    program := map_get(loaded, "program");
+    order := map_get(program, "order");
+    assert_true(list_length(order) == 2, "two modules in postorder");
+    assert_eq(list_get(order, 0), "libs/demo/math.mini", "dependency comes first");
+    assert_eq(list_get(order, 1), "app/main.mini", "entry comes second");
+
+    decl_index := map_get(program, "decl_index");
+    fns := map_get(decl_index, "functions");
+    assert_eq(map_get(map_get(fns, "demo_add"), "intrinsic_kind"), "soft", "soft intrinsic kind");
+    assert_eq(map_get(map_get(fns, "demo_hard"), "intrinsic_kind"), "hard", "hard intrinsic kind");
+    assert_eq(map_get(map_get(fns, "run"), "intrinsic_kind"), "none", "ordinary fn kind");
+    assert_eq(map_get(map_get(fns, "demo_add"), "logical_module"), "demo/math", "logical module path");
+    assert_eq(
+        list_get(map_get(map_get(fns, "demo_add"), "doc"), 0),
+        "Math helpers.",
+        "attached doc prose"
+    );
+
+    // 3. Semantic checker & symbol/definition/hover queries.
+    checked_res := check_program(program, map_new());
+    assert_true(map_get(checked_res, "ok"), "valid program checks cleanly");
+    checked := map_get(checked_res, "checked");
+    main_symbols := check_symbols(checked, "app/main.mini");
+    assert_true(list_length(main_symbols) == 2, "two top-level symbols in app/main.mini");
+
+    main_src := map_get(sources, "app/main.mini");
+    call_offset := text_find(main_src, "demo_add(v");
+    def := check_definition_at(checked, "app/main.mini", call_offset);
+    assert_true(def != 0, "definition resolves across modules");
+    assert_eq(map_get(def, "canonical_module"), "libs/demo/math.mini", "definition module");
+    hover := check_hover_at(checked, "app/main.mini", call_offset);
+    assert_true(hover != 0, "hover resolves across modules");
+    assert_eq(map_get(hover, "signature"), "#intrinsic fn demo_add(a, b)", "hover signature");
+
+    // 4. Multi-diagnostics & condition parentheses warning.
+    err_sources := map_new();
+    map_set(
+        err_sources,
+        "err.mini",
+        "if (true) {\n    x := 1 + \"a\";\n    y := !1;\n}\n"
+    );
+    err_loaded := modules_load("err.mini", err_sources, opts);
+    assert_true(map_get(err_loaded, "ok"), "syntax parses cleanly");
+    err_checked := check_program(map_get(err_loaded, "program"), map_new());
+    assert_true(!map_get(err_checked, "ok"), "checker catches semantic errors");
+    diags := map_get(err_checked, "diagnostics");
+    assert_true(list_length(diags) == 3, "checker collects 1 warning + 2 errors in one pass");
+    assert_eq(map_get(list_get(diags, 0), "severity"), DIAG_WARNING, "first diagnostic is warning");
+    assert_eq(map_get(list_get(diags, 0), "message"), "unnecessary condition parentheses", "paren warning");
+    assert_eq(map_get(list_get(diags, 1), "message"), "+ needs two numbers or two texts", "mixed plus error");
+    assert_eq(map_get(list_get(diags, 2), "message"), "! needs a boolean", "boolean not error");
+
+    return 0;
+}
+
+main();
