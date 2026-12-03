@@ -164,7 +164,8 @@ Every stage exposes pure, non-exiting library APIs (returning
   `mir_validate(mir)`, `mir_serialize(mir)`, `mir_deserialize(text)`,
   `mir_format(mir)`
 - `Backends` (`compiler/v2/emit-js`, `compiler/v2/emit-c`): `emit_js_from_mir(mir)`,
-  `emit_js_program_only(ast)`, `emit_c_from_mir(mir, header_name, options)`
+  `emit_js_program_only_ast(ast)`, `emit_js_program_only_mir(mir)`,
+  `emit_c_from_mir(mir, header_name, options)`
 - `MiniCode` & `MiniVM` (`compiler/v2/bytecode`, `compiler/v2/vm`):
   `minicode_compile(mir)`, `minicode_encode(code)`, `minicode_decode(bytes)`,
   `minivm_run(code, host_adapter)`
@@ -402,8 +403,12 @@ Mini) that owns all target-neutral lowering once.
 - Emit readable JavaScript directly from `MiniIR` (Selective ANF keeps pure
   expressions nested; emit clean `while (cond)` when `cond_prelude_stmts` is
   empty; support `--reference` mode and safe single-evaluation inline lowering).
-- Keep `--program-only` for the browser playground emitting clean source-shape
-  JS directly from `MiniAST` (no `$mini_file_0` wrappers, no ANF temps).
+- Support **both** `--program-only` output modes via flags for CLI and browser
+  playground inspection:
+  - `--program-only` / `--program-only=ast`: emits clean source-shape JS
+    directly from `MiniAST` (no `$mini_file_0` wrappers, no ANF temps).
+  - `--program-only=ir`: emits the lowered entry-file JS from `MiniIR` (showing
+    ANF flattening, short-circuit lowering, and kind-hinted ops).
 
 ### Stage 4 Verification Gate
 - `minic v2` passes 100% of `cases/` (JS + native C11, including
