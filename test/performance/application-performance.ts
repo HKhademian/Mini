@@ -139,7 +139,7 @@ async function main(): Promise<void> {
       commit: revision.trim(),
       versions: versions(root), compilerEntry: selected, compilerHash: override ? sha256(readFileSync(selected)) : compilerHash(),
       compilerHashScope: override ? 'entry file only' : 'configured compiler source set',
-      harness: ['tools/application-performance.ts', 'test/performance/application-worker.ts', 'tools/application-fixtures.ts']
+      harness: ['test/performance/application-performance.ts', 'test/performance/application-worker.ts', 'test/performance/application-fixtures.ts']
         .map(path => ({ path, sha256: sha256(readFileSync(join(root, path))) })),
       method: { scales: [1, 4, 16], coldSamples: 3, warmups: 3, warmSamples: 7,
         gc: 'natural; no forced GC', order: 'rotating cold order and warm starting variant; sequential workers',

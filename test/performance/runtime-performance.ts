@@ -36,17 +36,17 @@ function compilerProbes(selected: string, directory: string) {
     for (const count of name === 'statements' ? [1000, 4000, 16000]
       : name === 'long-text' ? [10000, 40000, 160000] : [100, 1000, 4000]) {
       const source = name === 'statements'
-        ? 'value := 0;\n' + 'value = value + 1;\n'.repeat(count)
-          + `if (value != ${count}) { process_exit(1); }\nwrite("ok\\n");\n`
+        ? 'import "core/io";\nimport "core/process";\nvalue := 0;\n' + 'value = value + 1;\n'.repeat(count)
+          + `if value != ${count} { process_exit(1); }\nio_write("ok\\n");\n`
         : name === 'long-text'
-          ? `value := "${'a'.repeat(count)}";\nif (text_length(value) != ${count}) { process_exit(1); }\nwrite("ok\\n");\n`
-          : 'value := ' + Array<string>(count).fill('1').join(' + ')
-            + `;\nif (value != ${count}) { process_exit(1); }\nwrite("ok\\n");\n`;
+          ? `import "core/io";\nimport "core/process";\nimport "core/text";\nvalue := "${'a'.repeat(count)}";\nif text_length(value) != ${count} { process_exit(1); }\nio_write("ok\\n");\n`
+          : 'import "core/io";\nimport "core/process";\nvalue := ' + Array<string>(count).fill('1').join(' + ')
+            + `;\nif value != ${count} { process_exit(1); }\nio_write("ok\\n");\n`;
       const input = join(directory, 'compiler-probe.mini');
       const output = join(directory, 'compiler-probe.js');
       writeFileSync(input, source);
       const compilations = Array.from({ length: 3 }, () => {
-        const result = processResult([selected, 'compile', input, output]);
+        const result = processResult([selected, input, output]);
         assert.equal(result.status, 0, result.stderr);
         assert.equal(result.stdout, '');
         assert.equal(result.stderr, '');
@@ -243,7 +243,7 @@ async function audit(): Promise<void> {
   try {
     writeFileSync(join(directory, 'package.json'), '{"type":"module"}\n');
     const generatedPath = join(directory, 'workloads.js');
-    const compilation = spawnSync(process.execPath, [selected, 'compile', sourcePath, generatedPath],
+    const compilation = spawnSync(process.execPath, [selected, sourcePath, generatedPath],
       { encoding: 'utf8', timeout: 120_000 });
     assert.ifError(compilation.error);
     assert.equal(compilation.status, 0, compilation.stderr);
