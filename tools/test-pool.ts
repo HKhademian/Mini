@@ -30,27 +30,31 @@ const appliedJobs = runnableCount === 0 ? 0 : Math.max(1, Math.min(requestedJobs
 const concurrency = Math.max(1, appliedJobs);
 const progressInterval = Math.max(3, Math.ceil(runnableCount / 12));
 const outcomes: Outcome[] = new Array(request.tasks.length);
-// Schedule heavy isolated tool tasks first (LPT) and serial tasks last to avoid idle-core tails,
-// while still storing every outcome at its original index for deterministic reporting.
-const heavyParallel: number[] = [];
-const normalParallel: number[] = [];
-const serialIndices: number[] = [];
+// Schedule heavy release tasks with bounded concurrency alongside normal parallel tasks
+// so heavy clones never stampede disk/CPU past the 30s per-process timeout while keeping
+// every worker busy and preserving deterministic index-ordered outcomes.
+const heavyQueue: number[] = [];
+const normalQueue: number[] = [];
+const serialQueue: number[] = [];
 for (let i = 0; i < request.tasks.length; i++) {
   const task = request.tasks[i]!;
   if (task.kind === 'pending') {
     outcomes[i] = { status: 2, signal: '', stdout: '', stderr: '', error: '' };
   } else if (task.serial === true) {
-    serialIndices.push(i);
-  } else if (typeof task.label === 'string' && (task.label.startsWith('tooling.release/') || task.label.startsWith('tooling.verify/'))) {
-    heavyParallel.push(i);
+    serialQueue.push(i);
+  } else if (typeof task.label === 'string' && task.label.startsWith('tooling.release/')) {
+    heavyQueue.push(i);
   } else {
-    normalParallel.push(i);
+    normalQueue.push(i);
   }
 }
-const order = [...heavyParallel, ...normalParallel, ...serialIndices];
-let next = 0;
+const maxHeavy = Math.max(1, Math.min(3, Math.ceil(concurrency / 2)));
+let heavyNext = 0;
+let normalNext = 0;
+let serialNext = 0;
+let activeHeavy = 0;
 let active = 0;
-let settled = request.tasks.length - order.length;
+let settled = request.tasks.length - (heavyQueue.length + normalQueue.length + serialQueue.length);
 let completed = 0;
 let wroteResults = false;
 
@@ -66,7 +70,7 @@ function finish(): void {
   writeFileSync(resultsPath!, JSON.stringify(outcomes));
 }
 
-function runTask(index: number): void {
+function runTask(index: number, isHeavy: boolean): void {
   const task = request.tasks[index]!;
   const script = resolve(request.script);
   const command = script.endsWith('.js') ? process.execPath : script;
@@ -109,6 +113,7 @@ function runTask(index: number): void {
       }
     }
     active--;
+    if (isHeavy) activeHeavy--;
     settled++;
     completed++;
     if (request.progress && (completed % progressInterval === 0 || completed === runnableCount)) {
@@ -119,15 +124,32 @@ function runTask(index: number): void {
 }
 
 function schedule(): void {
-  while (active < concurrency && next < order.length) {
-    const index = order[next]!;
-    const task = request.tasks[index]!;
-    const serial = task.serial === true;
-    if (serial && active > 0) return;
-    next++;
-    active++;
-    runTask(index);
-    if (serial) return;
+  while (active < concurrency) {
+    if (heavyNext < heavyQueue.length && activeHeavy < maxHeavy) {
+      const index = heavyQueue[heavyNext++]!;
+      active++;
+      activeHeavy++;
+      runTask(index, true);
+      continue;
+    }
+    if (normalNext < normalQueue.length) {
+      const index = normalQueue[normalNext++]!;
+      active++;
+      runTask(index, false);
+      continue;
+    }
+    if (heavyNext < heavyQueue.length) {
+      // Waiting for a heavy slot to free up before starting serial tasks.
+      return;
+    }
+    if (serialNext < serialQueue.length) {
+      if (active > 0) return;
+      const index = serialQueue[serialNext++]!;
+      active++;
+      runTask(index, false);
+      return;
+    }
+    break;
   }
   if (settled === request.tasks.length) finish();
 }

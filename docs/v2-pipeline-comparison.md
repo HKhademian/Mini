@@ -95,7 +95,34 @@ Compiler stress probes (median of 3 fresh runs): `statements/16000` **221.8 ms**
 | **Tier 2 — `MiniIR` Runner** (`tools/mini-ir-run.mini`) | 610,239 B | 226,656 B | 4,612 B (`.mir`) | **4.3 ms** |
 | **Tier 1 — `MiniEval`** (`tools/mini-eval.mini`) | 1,443,944 B | 546,328 B | source (`.mini`) | **13.9 ms** |
 
-## 8. Self-Hosting & Verification
+## 8. Stages P0–P4 — C11 Runtime, Static String Pool, Native Text & Test Parallelism
 
-- **4-way JS + C11 self-hosting fixed point (`node tools/c-bootstrap.ts`)**: passed in **194.0 s** (`JS->JS`, `JS->C`, `C->JS`, `C->C`, 602/602 JS tests, 602/602 C11 tests, native bootstrap, JS bootstrap — identical SHA-256).
-- **Unit & Node suites**: 11/11 Mini unit tests (`./bin/mini test --unit`), plus `test/lang-server.test.ts`, `test/release.test.ts`, `test/site-links.test.ts`, `test/site-groups.test.ts`, `test/browser-proof.test.ts`, `test/freestanding.test.ts` (including `mini_arena_reset()`), and `test/tiers.test.ts` (5-way parity across 25+ `cases/language/` programs + freestanding Tier 3).
+Measured on macOS arm64 (Node.js v26.14.0, `cc -std=c11`) comparing the pre-`P0` baseline (`2148883`) against the completed `P0–P4` pipeline (`1a2a88d` + bounded heavy test-pool scheduling):
+
+| Metric | Pre-`P0` Baseline (`2148883`) | After `P0–P4` | Delta |
+|---|---:|---:|---:|
+| Native C11 `-O1` `compiler` → JS (wall / user) | 2.63 s / 2.29 s | **0.42–0.48 s / 0.26 s** | **5.5–6.3× faster** |
+| Native C11 `-O1` `compiler` → C11 (wall / user) | 2.47 s / 2.34 s | **0.31–0.37 s / 0.28 s** | **6.6–8.0× faster** |
+| Native C11 `-O2` `compiler` → JS (wall / user) | 2.49 s / 2.21 s | **0.42 s / 0.22 s** | **6.0× faster** (matches V8 `0.21 s`) |
+| Native C11 `-O2` `compiler` → C11 (wall / user) | 2.27 s / 2.19 s | **0.28 s / 0.23 s** | **8.1× faster** (matches V8 `0.23 s`) |
+| Native C11 `compiler` binary (`-O1` / `-O2`) | 1,278 KB / 1,312 KB | **1,015 KB / 1,015 KB** | **−21% / −23% smaller** |
+| Native C11 self-compile RSS (`context.buffer` / peak RSS) | ~150+ MB / 332.8 MiB | **4.2 MB / 276.7 MiB** | **−56 MiB peak RSS** (string arena eliminated; remaining RSS is AST/MIR `map`/`list` struct tables) |
+| `Run native bootstrap` (`c-bootstrap.ts`) | 4.61 s | **2.09–2.41 s** | **~2.0× faster** |
+| `samples/programs/fibonacci.mini` (C11 `-O2` median 5) | 2.81 ms | **1.73 ms** | **38% faster** |
+| `samples/programs/tokenizer.mini` (C11 `-O2` median 5) | 2.86 ms | **1.56 ms** | **45% faster** |
+| `samples/programs/eml-play.mini` (C11 `-O2` median 5) | 170.41 ms | **167.16 ms** | **2% faster** |
+| `tooling.release` (11 scenarios) | 40.15 s | **18.17 s** | **2.2× faster** |
+| `tooling.verify` (11 scenarios) | 8.91 s | **3.52 s** | **2.5× faster** |
+| Standalone `./bin/mini test` (602 scenarios) | ~75 s | **36.24 s** | **2.1× faster** |
+| `node tools/c-bootstrap.ts --fast` | 27.06 s | **21.87 s** | **−5.2 s (19% faster)** |
+| Full `node tools/c-bootstrap.ts` (1,204 scenarios) | 143.13 s (194.0 s at `18bf45d`) | **83.43 s** | **−59.7 s (42% faster; 2.3× vs. `18bf45d`)** |
+
+Key engineering changes behind the `P0–P4` gains:
+- **Test parallelism (`P1.1–P1.2`):** Isolated `kind == "tool"` scenarios now run in parallel (keeping `serial: true` only for nested `tooling.test`), heavy `tooling.release/` clones use bounded concurrency (`maxHeavy`) to avoid 30 s I/O stampedes, and `c-bootstrap.ts` balances `MINI_TEST_JOBS` across parallel JS and C drivers.
+- **C11 memory & string pool (`P2.1–P2.3`):** Hosted builds delegate `MINI_ID(mem*)` to `<string.h>` SIMD/libc while freestanding builds use 64-bit aligned word-at-a-time loops + SWAR `memchr`/`memmem`; `MIR_CONST` strings intern into a single deduplicated read-only static pool (`MINI_ID(str_pool)`); `MINI_ID(value_text)` uses a single-pass 64-bit SWAR ASCII fast path.
+- **Native C11 text primitives & UTF-8 cursor (`P3.1–P3.3`):** Freestanding C11 overrides for `text_find`, `text_find_from`, and `text_split` plus a per-`context` 16-entry + MRU non-ASCII UTF-8 cursor cache eliminate ~30M redundant `text_scalar_offset` scans during self-compilation.
+
+## 9. Self-Hosting & Verification
+
+- **4-way JS + C11 self-hosting fixed point (`node tools/c-bootstrap.ts`)**: passed in **83.43 s** (`JS->JS`, `JS->C`, `C->JS`, `C->C`, 602/602 JS tests, 602/602 C11 tests, native bootstrap, JS bootstrap — identical SHA-256).
+- **Unit & Node suites**: 11/11 Mini unit tests (`./bin/mini test --unit`), plus 29/29 Node tests across `test/lang-server.test.ts`, `test/release.test.ts`, `test/site-links.test.ts`, `test/site-groups.test.ts`, `test/browser-proof.test.ts`, `test/freestanding.test.ts` (including `mini_arena_reset()` and `P0.2` hosted/freestanding stress parity), and `test/tiers.test.ts` (5-way parity across 25+ `cases/language/` programs + freestanding Tier 3).
