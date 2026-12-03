@@ -397,14 +397,29 @@ function browserCompilerSource(): string {
     if (!source.includes("    main(process.argv.slice(2));\n")) {
         throw new Error("compiler entry shape changed; update the playground build");
     }
-    for (const name of ["function lex_tokenize(", "function lex_expand_imports(", "function emit_js_compile(", "function emit_js_compile_program_only(", "function emit_js_set_reference_mode("]) {
+    const required = [
+        "function lex_tokenize_opts(",
+        "function modules_load(",
+        "function check_program(",
+        "function diag_format_all(",
+        "function diag_has_errors(",
+        "function lower_program(",
+        "function mir_format(",
+        "function emit_js_host_overrides(",
+        "function emit_js_from_mir(",
+        "function emit_c_host_overrides(",
+        "function emit_c_from_mir(",
+        "function emit_c_header(",
+    ];
+    for (const name of required) {
         if (!source.includes(name)) {
             throw new Error(`compiler entry is missing ${name}; update the playground build`);
         }
     }
     return source
         .replace("    main(process.argv.slice(2));\n", "")
-        + "\nexport { lex_tokenize, lex_expand_imports, emit_js_compile, emit_js_compile_program_only, emit_js_set_reference_mode };\n";
+        + "\nfunction lex_tokenize(source, name, comments) { return lex_tokenize_opts(source, name, comments, false).tokens; }\n"
+        + "export { lex_tokenize, lex_tokenize_opts, modules_load, check_program, diag_format_all, diag_has_errors, lower_program, mir_format, emit_js_host_overrides, emit_js_from_mir, emit_c_host_overrides, emit_c_from_mir, emit_c_header };\n";
 }
 
 /// Return the generated compiler as a browser module.
@@ -445,16 +460,7 @@ function buildBrowserImports(): string {
 /// browser copy swaps in the shim separately.
 function browserCompilerModule(): string {
     const path = join(tmpdir(), "mini-highlight-" + String(process.pid) + ".mjs");
-    const safeSource = browserCompilerSource()
-        .replace(
-            "function process_exit(status) {\n  process.exit(status);\n  return 0;\n}",
-            'function process_exit(status) {\n  throw new Error("mini compiler exited with status " + String(status));\n}',
-        )
-        .replace(
-            "function io_write_error(...values) {",
-            "function io_write_error(...values) {\n  return 0;",
-        );
-    writeFileSync(path, safeSource);
+    writeFileSync(path, browserCompilerSource());
     return path;
 }
 

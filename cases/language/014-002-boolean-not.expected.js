@@ -2,12 +2,13 @@
 let ready;
 let done;
 let twice;
-function $mini_file_0() {
+function $file_init_0() {
     ready = (!false);
     done = (!true);
     twice = (!(!true));
+    return 0;
 }
 function $mini_main() {
-    $mini_file_0();
+    $file_init_0();
 }
 $mini_main();

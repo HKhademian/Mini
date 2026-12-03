@@ -86,28 +86,55 @@ function loadCompiler() {
   return compiler;
 }
 
-/// Compile one source string and return its code or diagnostic text.
-/// Return the expanded program tokens.
-function buildTokens(lexTokenize, lexExpandImports, source) {
-  const tokens = lexTokenize(source, "playground.mini", false);
-  return lexExpandImports(tokens, "playground.mini", Object.create(null));
-}
-
-/// Convert the compiler's line-list output into JavaScript source text.
-function sourceText(value) {
-  return Array.isArray(value) ? value.join("\n") : value;
-}
-
-/// Compile one variant and return both the runnable and user-source code.
+/// Compile one variant using the v2 in-memory VFS pipeline and return runnable + program-only code.
 async function compileSource(source, portable) {
-  const { lex_tokenize, lex_expand_imports, emit_js_compile, emit_js_compile_program_only, emit_js_set_reference_mode } = await loadCompiler();
-  let diagnostic = "";
-  globalThis.__miniSink = (fd, text) => {
-    if (fd === 2) diagnostic += text;
-  };
+  const {
+    modules_load,
+    check_program,
+    diag_format_all,
+    diag_has_errors,
+    lower_program,
+    emit_js_host_overrides,
+    emit_js_from_mir,
+  } = await loadCompiler();
   try {
-    emit_js_set_reference_mode(portable);
-    const prepared = buildTokens(lex_tokenize, lex_expand_imports, source);
+    const vfs = Object.assign(Object.create(null), globalThis.__miniFiles ?? {}, {
+      "playground.mini": source,
+    });
+    const loaded = modules_load("playground.mini", vfs, {
+      read_disk: false,
+      libs_root: "libs",
+      display_name: "playground.mini",
+    });
+    const allDiags = Array.isArray(loaded.diagnostics) ? loaded.diagnostics.slice() : [];
+    let checkedVal = null;
+    if (loaded.ok) {
+      const checked = check_program(loaded.program, { warn: true });
+      checkedVal = checked.checked;
+      if (Array.isArray(checked.diagnostics)) {
+        for (const d of checked.diagnostics) allDiags.push(d);
+      }
+    }
+    if (diag_has_errors(allDiags) || !checkedVal) {
+      return {
+        code: "",
+        program: "",
+        diagnostic: diag_format_all(allDiags),
+        diagnostics: allDiags,
+      };
+    }
+    const mirFull = lower_program(checkedVal, {
+      reference: Boolean(portable),
+      host_overrides: emit_js_host_overrides(Boolean(portable)),
+      keep_all_functions: false,
+    });
+    const mirProg = lower_program(checkedVal, {
+      reference: Boolean(portable),
+      host_overrides: emit_js_host_overrides(Boolean(portable)),
+      keep_all_functions: true,
+    });
+    const code = emit_js_from_mir(mirFull, { reference: Boolean(portable), program_only: false });
+    const program = emit_js_from_mir(mirProg, { reference: Boolean(portable), program_only: true });
     const play = source.includes('import "extra/canvas";')
       && /\bcanvas_play\s*\(/.test(source);
     const still = !play
@@ -115,20 +142,17 @@ async function compileSource(source, portable) {
       && /^canvas_draw\s*\(/m.test(source);
     const audio = source.includes('import "extra/audio";');
     return {
-      code: sourceText(emit_js_compile(prepared)),
-      program: sourceText(emit_js_compile_program_only(prepared)),
+      code,
+      program,
       play,
       still,
       audio,
       diagnostic: "",
+      diagnostics: allDiags,
     };
   } catch (error) {
     const message = error && error.message ? error.message : String(error);
-    return { code: "", program: "", diagnostic: diagnostic || message };
-  } finally {
-    const compiler = await loadCompiler();
-    compiler.emit_js_set_reference_mode(false);
-    globalThis.__miniSink = null;
+    return { code: "", program: "", diagnostic: message, diagnostics: [] };
   }
 }
 

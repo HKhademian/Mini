@@ -1,12 +1,13 @@
 "use strict";
 let source;
 let output;
-function $mini_file_0() {
+function $file_init_0() {
     source = "mini";
     output = source;
     source = "";
+    return 0;
 }
 function $mini_main() {
-    $mini_file_0();
+    $file_init_0();
 }
 $mini_main();

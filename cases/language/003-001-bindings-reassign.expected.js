@@ -1,11 +1,12 @@
 "use strict";
 let position;
-function $mini_file_0() {
+function $file_init_0() {
     position = 0;
     position = (position + 1);
     position = (position + 1);
+    return 0;
 }
 function $mini_main() {
-    $mini_file_0();
+    $file_init_0();
 }
 $mini_main();

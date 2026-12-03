@@ -1,17 +1,16 @@
 "use strict";
 let output;
-function join(left, right) {
-
+function join(left = 0, right = 0) {
     return (left + right);
 }
-function twice(value) {
-
+function twice(value = 0) {
     return join(value, value);
 }
-function $mini_file_0() {
+function $file_init_0() {
     output = twice("mini");
+    return 0;
 }
 function $mini_main() {
-    $mini_file_0();
+    $file_init_0();
 }
 $mini_main();

@@ -1,20 +1,28 @@
 #!/usr/bin/env node
-/// Compose the mini compiler from its source files.
+/// Compose the mini compiler from its v2 pipeline modules.
 
+import "core/file";
+import "core/io";
 import "core/json";
-import "core/number";
 import "core/list";
 import "core/map";
-import "core/io";
-import "core/file";
-import "util/path";
-import "core/text";
-import "util/native";
-import "compiler/lexer";
-import "compiler/parser";
-import "compiler/emit-js";
-import "compiler/emit-c";
+import "core/number";
 import "core/process";
+import "core/text";
+import "util/io";
+import "util/native";
+import "util/path";
+import "util/project";
+import "compiler/v2/diagnostic";
+import "compiler/v2/lexer";
+import "compiler/v2/modules";
+import "compiler/v2/check";
+import "compiler/v2/mir";
+import "compiler/v2/lower";
+import "compiler/v2/emit-js/registry";
+import "compiler/v2/emit-js";
+import "compiler/v2/emit-c/registry";
+import "compiler/v2/emit-c";
 
 /// Return token JSON with two-space indentation and a final newline.
 fn token_json(tokens) {
@@ -50,113 +58,318 @@ fn token_json(tokens) {
     return list_join("\n", lines);
 }
 
-/// Return a list without its first item.
-fn compiler_tail(items) {
-    result := list_new();
-    position := 1;
-    while position < list_length(items) {
-        list_set(result, list_length(result), list_get(items, position));
-        position = position + 1;
+/// Strip circular/verbose token back-references before JSON serialization of AST output.
+fn compiler_clean_program(program) {
+    out := map_new();
+    map_set(out, "node_kind", map_get(program, "node_kind"));
+    map_set(out, "ast_schema_version", map_get(program, "ast_schema_version"));
+    map_set(out, "entry", map_get(program, "entry"));
+    map_set(out, "main_source", map_get(program, "main_source"));
+    map_set(out, "has_shebang", map_get(program, "has_shebang"));
+    map_set(out, "order", map_get(program, "order"));
+    mods := list_new();
+    order := map_get(program, "order");
+    modules_map := map_get(program, "modules");
+    i := 0;
+    while i < list_length(order) {
+        canonical := list_get(order, i);
+        rec := map_get(modules_map, canonical);
+        m := map_new();
+        map_set(m, "canonical_path", map_get(rec, "canonical_path"));
+        map_set(m, "logical_path", map_get(rec, "logical_path"));
+        map_set(m, "imports", map_get(rec, "imports"));
+        map_set(m, "doc", map_get(rec, "doc"));
+        map_set(m, "body", map_get(map_get(rec, "ast"), "body"));
+        list_push_back(mods, m);
+        i = i + 1;
     }
-    return result;
+    map_set(out, "modules", mods);
+    return out;
 }
 
-/// Append tokens, dropping their end marker.
-fn compiler_append_body(output, tokens) {
-    position := 0;
-    while position < list_length(tokens) && map_get(list_get(tokens, position), "kind") != "eof" {
-        list_set(output, list_length(output), list_get(tokens, position));
-        position = position + 1;
+/// Return the standard library root directory.
+fn compiler_libs_root() {
+    if path_is_directory("libs") {
+        return "libs";
     }
-    return output;
+    candidate := path_join(project_root(), "libs");
+    if path_is_directory(candidate) {
+        return candidate;
+    }
+    return "libs";
 }
 
 /// Return the compiler command usage text.
 fn compiler_usage() {
-    return "usage: mini [--target js|c] [--reference | --program-only] SOURCE.mini [OUTPUT] | tokens [--comments] SOURCE.mini\n";
+    return "usage: mini [--target js|c] [--reference | --program-only | --library] SOURCE.mini [OUTPUT] | tokens [--comments] SOURCE.mini\n";
+}
+
+/// Load and check a program from disk, printing diagnostics and exiting on error.
+fn compiler_load_and_check(source_path, warn, first_error_only) {
+    opts := map_new();
+    map_set(opts, "read_disk", true);
+    map_set(opts, "libs_root", compiler_libs_root());
+    map_set(opts, "display_name", path_basename(source_path));
+    loaded := modules_load(source_path, map_new(), opts);
+    all_diags := list_copy(map_get(loaded, "diagnostics"));
+    program := map_get(loaded, "program");
+    checked_val := 0;
+    if map_get(loaded, "ok") {
+        check_opts := map_new();
+        map_set(check_opts, "warn", warn);
+        checked := check_program(program, check_opts);
+        checked_val = map_get(checked, "checked");
+        check_diags := map_get(checked, "diagnostics");
+        j := 0;
+        while j < list_length(check_diags) {
+            list_push_back(all_diags, list_get(check_diags, j));
+            j = j + 1;
+        }
+    }
+    if list_length(all_diags) > 0 {
+        if first_error_only && diag_has_errors(all_diags) {
+            shown := list_new();
+            seen_err := false;
+            k := 0;
+            while k < list_length(all_diags) {
+                d := list_get(all_diags, k);
+                if map_get(d, "severity") == DIAG_ERROR {
+                    if !seen_err {
+                        list_push_back(shown, d);
+                        seen_err = true;
+                    }
+                } else {
+                    list_push_back(shown, d);
+                }
+                k = k + 1;
+            }
+            io_write_error(diag_format_all(shown));
+        } else {
+            io_write_error(diag_format_all(all_diags));
+        }
+    }
+    if diag_has_errors(all_diags) {
+        process_exit(1);
+    }
+    res := map_new();
+    map_set(res, "program", program);
+    map_set(res, "checked", checked_val);
+    return res;
 }
 
 /// Run the mini compiler command interface.
 fn main(args) {
-    reference_mode = false;
-    program_only := false;
-    target_name := "js";
-    if list_length(args) > 0 && list_get(args, 0) == "--target" {
-        target_name = list_get(args, 1);
-        if target_name != "js" && target_name != "c" {
+    if list_length(args) == 0 {
+        io_write_error(compiler_usage());
+        process_exit(1);
+    }
+    first := list_get(args, 0);
+
+    if first == "--export-docs" {
+        root := project_root();
+        if list_length(args) >= 3 && list_get(args, 1) == "--root" {
+            root = list_get(args, 2);
+        }
+        io_write_line(json_text(modules_export_library_docs(root)));
+        return 0;
+    }
+
+    if first == "--dump-tokens" {
+        include_comments := false;
+        source_path := "";
+        i := 1;
+        while i < list_length(args) {
+            arg := list_get(args, i);
+            if arg == "--comments" {
+                include_comments = true;
+            } else {
+                source_path = arg;
+            }
+            i = i + 1;
+        }
+        if source_path == "" || !path_is_exists(source_path) {
             io_write_error(compiler_usage());
             process_exit(1);
         }
-        args = compiler_tail(compiler_tail(args));
+        lexed := lex_tokenize_opts(file_read(source_path), path_basename(source_path), include_comments, false);
+        if !map_get(lexed, "ok") {
+            io_write_error(diag_format_all(map_get(lexed, "diagnostics")));
+            process_exit(1);
+        }
+        io_write_line(json_text(map_get(lexed, "tokens")));
+        return 0;
     }
-    if list_length(args) > 0 && list_get(args, 0) == "--reference" {
-        reference_mode = true;
-        args = compiler_tail(args);
+
+    if first == "--dump-ast" || first == "--check" || first == "--dump-ir" {
+        warn := true;
+        as_json := false;
+        reference_mode := false;
+        source_path := "";
+        i := 1;
+        while i < list_length(args) {
+            arg := list_get(args, i);
+            if arg == "--no-warn" {
+                warn = false;
+            } else {
+                if arg == "--json" {
+                    as_json = true;
+                } else {
+                    if arg == "--reference" {
+                        reference_mode = true;
+                    } else {
+                        source_path = arg;
+                    }
+                }
+            }
+            i = i + 1;
+        }
+        if source_path == "" {
+            io_write_error(compiler_usage());
+            process_exit(1);
+        }
+        res := compiler_load_and_check(source_path, warn, false);
+        if first == "--dump-ast" {
+            io_write_line(json_text(compiler_clean_program(map_get(res, "program"))));
+        }
+        if first == "--dump-ir" {
+            lower_opts := map_new();
+            map_set(lower_opts, "reference", reference_mode);
+            mir_prog := lower_program(map_get(res, "checked"), lower_opts);
+            validated := mir_validate(mir_prog);
+            if !map_get(validated, "ok") {
+                io_write_error("MIR validation failed: " + list_join("; ", map_get(validated, "errors")) + "\n");
+                process_exit(1);
+            }
+            if as_json {
+                io_write_line(mir_serialize(mir_prog));
+            } else {
+                io_write(mir_format(mir_prog));
+            }
+        }
+        return 0;
     }
-    if list_length(args) > 0 && list_get(args, 0) == "--program-only" {
-        program_only = true;
-        args = compiler_tail(args);
+
+    target_name := "js";
+    reference_mode := false;
+    program_only := false;
+    is_library := false;
+    positional := list_new();
+    i := 0;
+    while i < list_length(args) {
+        arg := list_get(args, i);
+        if arg == "--target" && i + 1 < list_length(args) {
+            target_name = list_get(args, i + 1);
+            if target_name != "js" && target_name != "c" {
+                io_write_error(compiler_usage());
+                process_exit(1);
+            }
+            i = i + 2;
+        } else {
+            if arg == "--reference" {
+                reference_mode = true;
+                i = i + 1;
+            } else {
+                if arg == "--program-only" || arg == "--program-only=ir" {
+                    program_only = true;
+                    i = i + 1;
+                } else {
+                    if arg == "--library" {
+                        is_library = true;
+                        i = i + 1;
+                    } else {
+                        list_push_back(positional, arg);
+                        i = i + 1;
+                    }
+                }
+            }
+        }
     }
+
     if target_name == "c" && (reference_mode || program_only) {
         io_write_error("C target does not support --reference or --program-only\n");
         process_exit(1);
     }
-    command := list_get(args, 0);
-    if target_name == "c" && command == "tokens" {
-        io_write_error(compiler_usage());
-        process_exit(1);
-    }
-    include_comments := false;
-    offset := 0;
-    if command == "tokens" && list_get(args, 1) == "--comments" {
-        include_comments = true;
-        offset = 1;
-    }
-    if command == "tokens" {
-        count := list_length(args) - offset;
-        token_source := list_get(args, 1 + offset);
+
+    if list_length(positional) > 0 && list_get(positional, 0) == "tokens" {
+        if target_name == "c" {
+            io_write_error(compiler_usage());
+            process_exit(1);
+        }
+        include_comments := false;
+        offset := 0;
+        if list_length(positional) > 1 && list_get(positional, 1) == "--comments" {
+            include_comments = true;
+            offset = 1;
+        }
+        count := list_length(positional) - offset;
+        token_source := list_get(positional, 1 + offset);
         if count < 2 || count > 3 || !text_ends_with(token_source, ".mini") {
             io_write_error(compiler_usage());
             process_exit(1);
         }
-        tokens := lex_tokenize(file_read(token_source), path_basename(token_source), include_comments);
-        io_write(token_json(tokens));
+        lexed := lex_tokenize_opts(file_read(token_source), path_basename(token_source), include_comments, false);
+        if !map_get(lexed, "ok") {
+            io_write_error(diag_format_all(map_get(lexed, "diagnostics")));
+            process_exit(1);
+        }
+        io_write(token_json(map_get(lexed, "tokens")));
         return 0;
     }
-    // The dispatcher owns the `compile` command word, so this entry takes one
-    // source and an optional output only.
-    source := command;
-    output := list_get(args, 1);
-    if list_length(args) > 2 {
+
+    if list_length(positional) < 1 || list_length(positional) > 2 {
         io_write_error(compiler_usage());
         process_exit(1);
     }
-    if source == 0 || !text_ends_with(source, ".mini") {
+    source := list_get(positional, 0);
+    if !text_ends_with(source, ".mini") {
         io_write_error(compiler_usage());
         process_exit(1);
     }
-    tokens := lex_tokenize(file_read(source), path_basename(source), false);
     target := source + ".js";
     if target_name == "c" {
         target = source + ".c";
     }
-    if output != 0 {
-        target = output;
+    if list_length(positional) == 2 {
+        target = list_get(positional, 1);
     }
-    seen := map_new();
-    expanded := lex_expand_imports(tokens, source, seen);
+
+    res := compiler_load_and_check(source, true, true);
+    if target_name == "c" {
+        c_diags := emit_c_validate_checked(map_get(res, "checked"));
+        if diag_has_errors(c_diags) {
+            io_write_error(diag_format(list_get(c_diags, 0)));
+            process_exit(1);
+        }
+    }
+    lower_opts := map_new();
+    map_set(lower_opts, "reference", reference_mode);
+    if target_name == "c" {
+        map_set(lower_opts, "host_overrides", emit_c_host_overrides());
+    } else {
+        map_set(lower_opts, "host_overrides", emit_js_host_overrides(reference_mode));
+    }
+    map_set(lower_opts, "keep_all_functions", program_only);
+    mir_prog := lower_program(map_get(res, "checked"), lower_opts);
+    validated := mir_validate(mir_prog);
+    if !map_get(validated, "ok") {
+        io_write_error("MIR validation failed: " + list_join("; ", map_get(validated, "errors")) + "\n");
+        process_exit(1);
+    }
+
     if target_name == "c" {
         header := native_artifact_path(target, ".h");
-        code := emit_c_compile(expanded, path_basename(header));
+        c_opts := map_new();
+        map_set(c_opts, "library", is_library);
+        code := emit_c_from_mir(mir_prog, path_basename(header), c_opts);
         file_write(header, list_join("\n", emit_c_header(path_basename(header))));
         file_write(target, list_join("\n", code));
         return 0;
     }
-    if program_only {
-        file_write(target, list_join("\n", emit_js_compile_program_only(expanded)));
-        return 0;
-    }
-    file_write(target, list_join("\n", emit_js_compile(expanded)));
+
+    emit_opts := map_new();
+    map_set(emit_opts, "reference", reference_mode);
+    map_set(emit_opts, "program_only", program_only);
+    file_write(target, emit_js_from_mir(mir_prog, emit_opts));
     return 0;
 }
 

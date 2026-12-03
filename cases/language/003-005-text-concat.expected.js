@@ -1,9 +1,10 @@
 "use strict";
 let output;
-function $mini_file_0() {
+function $file_init_0() {
     output = (("m" + "i") + "ni");
+    return 0;
 }
 function $mini_main() {
-    $mini_file_0();
+    $file_init_0();
 }
 $mini_main();

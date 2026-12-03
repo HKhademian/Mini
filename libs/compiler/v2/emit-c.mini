@@ -8,6 +8,8 @@ import "core/number";
 import "core/text";
 import "core/value";
 import "./text";
+import "./ast";
+import "./diagnostic";
 import "./mir";
 import "./emit-c/registry";
 import "./emit-c/io";
@@ -118,18 +120,23 @@ fn emit_c_escape_bytes(bytes) {
                             list_push_back(parts, "\\\\");
                             prev_hex = false;
                         } else {
-                            if b >= 32 && b <= 126 {
-                                ch := text_from_code(b);
-                                if prev_hex && text_find("0123456789abcdefABCDEF", ch) >= 0 {
-                                    list_push_back(parts, "\"\"");
-                                }
-                                list_push_back(parts, ch);
+                            if b == 63 {
+                                list_push_back(parts, "\\?");
                                 prev_hex = false;
                             } else {
-                                hi := number_div(b, 16);
-                                lo := number_mod(b, 16);
-                                list_push_back(parts, "\\x" + text_get(hex, hi) + text_get(hex, lo));
-                                prev_hex = true;
+                                if b >= 32 && b <= 126 {
+                                    ch := text_from_code(b);
+                                    if prev_hex && text_find("0123456789abcdefABCDEF", ch) >= 0 {
+                                        list_push_back(parts, "\"\"");
+                                    }
+                                    list_push_back(parts, ch);
+                                    prev_hex = false;
+                                } else {
+                                    hi := number_div(b, 16);
+                                    lo := number_mod(b, 16);
+                                    list_push_back(parts, "\\x" + text_get(hex, hi) + text_get(hex, lo));
+                                    prev_hex = true;
+                                }
                             }
                         }
                     }
@@ -140,6 +147,246 @@ fn emit_c_escape_bytes(bytes) {
     }
     list_push_back(parts, "\"");
     return list_join("", parts);
+}
+
+/// Return whether a numeric literal string fits within IEEE-754 safe integers.
+fn emit_c_is_safe_int_text(raw) {
+    s := raw;
+    if text_starts_with(s, "-") {
+        s = text_slice(s, 1, text_length(s));
+    }
+    i := 0;
+    while i + 1 < text_length(s) && text_get(s, i) == "0" {
+        i = i + 1;
+    }
+    digits := text_slice(s, i, text_length(s));
+    if text_length(digits) > 16 {
+        return false;
+    }
+    if text_length(digits) == 16 {
+        limit := "9007199254740991";
+        k := 0;
+        while k < 16 {
+            da := text_to_code(digits, k);
+            db := text_to_code(limit, k);
+            if da > db {
+                return false;
+            }
+            if da < db {
+                return true;
+            }
+            k = k + 1;
+        }
+    }
+    return true;
+}
+
+/// Walk an AST node for C-target compile-time restrictions (safe integers and top-level init order).
+fn emit_c_validate_node(node, in_top_level, mod_idx, global_mod_idx, assigned_globals, diags) {
+    if node == 0 || !value_is_map(node) {
+        return 0;
+    }
+    kind := map_get(node, "node_kind");
+    if kind == AST_LITERAL {
+        if map_get(node, "literal_kind") == "number" {
+            raw := map_get(node, "raw");
+            if value_is_text(raw) && !emit_c_is_safe_int_text(raw) {
+                list_push_back(diags, diag_error("emit-c", node, "C target supports only safe integer literals"));
+            }
+        }
+        return 0;
+    }
+    if kind == AST_NAME {
+        if in_top_level {
+            name := map_get(node, "name");
+            if map_has(global_mod_idx, name) && map_get(global_mod_idx, name) > mod_idx
+                && !map_has(assigned_globals, name) {
+                list_push_back(diags, diag_error("emit-c", node, "C target cannot read a binding before its file runs"));
+            }
+        }
+        return 0;
+    }
+    if kind == AST_FUNCTION {
+        body := map_get(node, "body");
+        if body != 0 {
+            emit_c_validate_node(body, false, mod_idx, global_mod_idx, assigned_globals, diags);
+        }
+        return 0;
+    }
+    if kind == AST_BLOCK {
+        stmts := map_get(node, "statements");
+        i := 0;
+        while i < list_length(stmts) {
+            emit_c_validate_node(list_get(stmts, i), in_top_level, mod_idx, global_mod_idx, assigned_globals, diags);
+            i = i + 1;
+        }
+        return 0;
+    }
+    if kind == AST_BINDING {
+        emit_c_validate_node(
+            map_get(node, "initializer"),
+            in_top_level,
+            mod_idx,
+            global_mod_idx,
+            assigned_globals,
+            diags
+        );
+        if in_top_level {
+            map_set(assigned_globals, map_get(node, "name"), true);
+        }
+        return 0;
+    }
+    if kind == AST_ASSIGNMENT {
+        emit_c_validate_node(
+            map_get(node, "value"),
+            in_top_level,
+            mod_idx,
+            global_mod_idx,
+            assigned_globals,
+            diags
+        );
+        if in_top_level {
+            map_set(assigned_globals, map_get(node, "name"), true);
+        }
+        return 0;
+    }
+    if kind == AST_RETURN {
+        emit_c_validate_node(
+            map_get(node, "value"),
+            in_top_level,
+            mod_idx,
+            global_mod_idx,
+            assigned_globals,
+            diags
+        );
+        return 0;
+    }
+    if kind == AST_CALL_STATEMENT {
+        emit_c_validate_node(
+            map_get(node, "expression"),
+            in_top_level,
+            mod_idx,
+            global_mod_idx,
+            assigned_globals,
+            diags
+        );
+        return 0;
+    }
+    if kind == AST_GROUP {
+        emit_c_validate_node(
+            map_get(node, "expression"),
+            in_top_level,
+            mod_idx,
+            global_mod_idx,
+            assigned_globals,
+            diags
+        );
+        return 0;
+    }
+    if kind == AST_IF {
+        emit_c_validate_node(
+            map_get(node, "condition"),
+            in_top_level,
+            mod_idx,
+            global_mod_idx,
+            assigned_globals,
+            diags
+        );
+        emit_c_validate_node(map_get(node, "consequent"), false, mod_idx, global_mod_idx, assigned_globals, diags);
+        if map_has(node, "alternate") {
+            emit_c_validate_node(map_get(node, "alternate"), false, mod_idx, global_mod_idx, assigned_globals, diags);
+        }
+        return 0;
+    }
+    if kind == AST_WHILE {
+        emit_c_validate_node(
+            map_get(node, "condition"),
+            in_top_level,
+            mod_idx,
+            global_mod_idx,
+            assigned_globals,
+            diags
+        );
+        emit_c_validate_node(map_get(node, "body"), false, mod_idx, global_mod_idx, assigned_globals, diags);
+        return 0;
+    }
+    if kind == AST_UNARY {
+        emit_c_validate_node(
+            map_get(node, "operand"),
+            in_top_level,
+            mod_idx,
+            global_mod_idx,
+            assigned_globals,
+            diags
+        );
+        return 0;
+    }
+    if kind == AST_BINARY {
+        op := map_get(node, "operator");
+        emit_c_validate_node(map_get(node, "left"), in_top_level, mod_idx, global_mod_idx, assigned_globals, diags);
+        rhs_unguarded := in_top_level;
+        if op == "&&" || op == "||" {
+            rhs_unguarded = false;
+        }
+        emit_c_validate_node(
+            map_get(node, "right"),
+            rhs_unguarded,
+            mod_idx,
+            global_mod_idx,
+            assigned_globals,
+            diags
+        );
+        return 0;
+    }
+    if kind == AST_CALL {
+        args := map_get(node, "arguments");
+        i := 0;
+        while i < list_length(args) {
+            emit_c_validate_node(list_get(args, i), in_top_level, mod_idx, global_mod_idx, assigned_globals, diags);
+            i = i + 1;
+        }
+        return 0;
+    }
+    return 0;
+}
+
+/// Validate C-target compile-time restrictions on a checked program.
+fn emit_c_validate_checked(checked) {
+    diags := list_new();
+    program := map_get(checked, "program");
+    order := map_get(program, "order");
+    modules_map := map_get(program, "modules");
+    global_mod_idx := map_new();
+    m := 0;
+    while m < list_length(order) {
+        mod_rec := map_get(modules_map, list_get(order, m));
+        body := map_get(map_get(mod_rec, "ast"), "body");
+        i := 0;
+        while i < list_length(body) {
+            stmt := list_get(body, i);
+            if map_get(stmt, "node_kind") == AST_BINDING {
+                gname := map_get(stmt, "name");
+                if !map_has(global_mod_idx, gname) {
+                    map_set(global_mod_idx, gname, m);
+                }
+            }
+            i = i + 1;
+        }
+        m = m + 1;
+    }
+    assigned_globals := map_new();
+    m = 0;
+    while m < list_length(order) {
+        mod_rec := map_get(modules_map, list_get(order, m));
+        body := map_get(map_get(mod_rec, "ast"), "body");
+        i := 0;
+        while i < list_length(body) {
+            emit_c_validate_node(list_get(body, i), true, m, global_mod_idx, assigned_globals, diags);
+            i = i + 1;
+        }
+        m = m + 1;
+    }
+    return diags;
 }
 
 /// Emit the companion C11 header (.h) for a compiled Mini program or library.

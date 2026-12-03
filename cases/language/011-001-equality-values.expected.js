@@ -2,12 +2,13 @@
 let equal;
 let different;
 let flag;
-function $mini_file_0() {
+function $file_init_0() {
     equal = ("mi" === "mi");
     different = (1 !== 2);
     flag = (true === false);
+    return 0;
 }
 function $mini_main() {
-    $mini_file_0();
+    $file_init_0();
 }
 $mini_main();

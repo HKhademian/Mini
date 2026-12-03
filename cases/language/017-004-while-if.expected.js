@@ -1,7 +1,7 @@
 "use strict";
 let position;
 let output;
-function $mini_file_0() {
+function $file_init_0() {
     position = 0;
     output = "";
     while ((position < 3)) {
@@ -12,8 +12,9 @@ function $mini_file_0() {
         }
         position = (position + 1);
     }
+    return 0;
 }
 function $mini_main() {
-    $mini_file_0();
+    $file_init_0();
 }
 $mini_main();

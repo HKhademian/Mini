@@ -10,9 +10,13 @@ import "core/file";
 import "core/hash";
 import "util/result";
 import "util/process";
-import "compiler/lexer";
-import "compiler/parser";
-import "compiler/emit-js";
+import "compiler/v2/diagnostic";
+import "compiler/v2/modules";
+import "compiler/v2/check";
+import "compiler/v2/mir";
+import "compiler/v2/lower";
+import "compiler/v2/emit-js/registry";
+import "compiler/v2/emit-js";
 import "util/io";
 
 /// Report a bootstrap failure.
@@ -22,11 +26,39 @@ fn bootstrap_fail(message) {
     return 0;
 }
 
-/// Compile one source in-process and return generated source lines.
-fn bootstrap_compile_lines(source) {
-    tokens := lex_tokenize(file_read(source), path_basename(source), false);
-    expanded := lex_expand_imports(tokens, source, map_new());
-    return emit_js_compile(expanded);
+/// Compile one source in-process and return generated source text.
+fn bootstrap_compile_text(source) {
+    opts := map_new();
+    map_set(opts, "read_disk", true);
+    map_set(opts, "libs_root", "libs");
+    map_set(opts, "display_name", path_basename(source));
+    loaded := modules_load(source, map_new(), opts);
+    all_diags := list_copy(map_get(loaded, "diagnostics"));
+    program := map_get(loaded, "program");
+    checked_val := 0;
+    if map_get(loaded, "ok") {
+        check_opts := map_new();
+        map_set(check_opts, "warn", true);
+        checked := check_program(program, check_opts);
+        checked_val = map_get(checked, "checked");
+        check_diags := map_get(checked, "diagnostics");
+        j := 0;
+        while j < list_length(check_diags) {
+            list_push_back(all_diags, list_get(check_diags, j));
+            j = j + 1;
+        }
+    }
+    if diag_has_errors(all_diags) {
+        bootstrap_fail(diag_format_all(all_diags));
+    }
+    lower_opts := map_new();
+    map_set(lower_opts, "reference", false);
+    map_set(lower_opts, "host_overrides", emit_js_host_overrides(false));
+    mir_prog := lower_program(checked_val, lower_opts);
+    emit_opts := map_new();
+    map_set(emit_opts, "reference", false);
+    map_set(emit_opts, "program_only", false);
+    return emit_js_from_mir(mir_prog, emit_opts);
 }
 
 /// Compile one source with a generated compiler.
@@ -145,7 +177,7 @@ fn bootstrap_all(root) {
     source := path_join(root, "tools/compiler.mini");
     first := path_join(work, "compiler1.js");
     second := path_join(work, "compiler2.js");
-    file_write(first, list_join("\n", bootstrap_compile_lines(source)));
+    file_write(first, bootstrap_compile_text(source));
     bootstrap_executable(root, first);
     bootstrap_compile_with(root, first, source, second);
     if hash_sha256(file_read_bytes(first)) != hash_sha256(file_read_bytes(second)) {

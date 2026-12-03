@@ -149,16 +149,16 @@ export function loadResourceIndex(root: string): ResourceIndex {
 
     const modules = new Map<string, IndexedModule>();
     const moduleOrder: string[] = [];
-    const v2Tool = join(root, "dist", "compile-v2.js");
-    if (existsSync(v2Tool)) {
-        const modRes = spawnSync(process.execPath, [v2Tool, "--export-docs", "--root", root], {
+    const compilerTool = join(root, "dist", "compile.js");
+    if (existsSync(compilerTool)) {
+        const modRes = spawnSync(process.execPath, [compilerTool, "--export-docs", "--root", root], {
             cwd: root,
             encoding: "utf8",
             maxBuffer: 16 * 1024 * 1024,
         });
         if (modRes.error !== undefined) throw modRes.error;
         if (modRes.status !== 0) {
-            throw new Error(`dist/compile-v2.js --export-docs failed: ${modRes.stderr.trim()}`);
+            throw new Error(`dist/compile.js --export-docs failed: ${modRes.stderr.trim()}`);
         }
         const exported = JSON.parse(modRes.stdout) as RawModuleExport;
         for (const mod of exported.modules) {

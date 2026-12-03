@@ -1,7 +1,7 @@
 "use strict";
 let row;
 let column;
-function $mini_file_0() {
+function $file_init_0() {
     row = 0;
     column = 0;
     while ((row < 2)) {
@@ -11,8 +11,9 @@ function $mini_file_0() {
         }
         row = (row + 1);
     }
+    return 0;
 }
 function $mini_main() {
-    $mini_file_0();
+    $file_init_0();
 }
 $mini_main();
