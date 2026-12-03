@@ -9,8 +9,9 @@ created: 2026-12-03
 ## Mission
 
 Refactor Mini's compiler and developer tooling onto a clean, textbook, staged
-pipeline — **without changing Mini's language syntax or runtime semantics** —
-so that:
+pipeline — with one small additive `#intrinsic` v1 release in Stage 0.5 and
+**zero language syntax or runtime semantic changes across Stages 1–7** — so
+that:
 
 1. **Compiler code size and complexity decrease** by removing duplicated
    lowering, reachability, temp plumbing, and subprocess glue.
@@ -245,17 +246,24 @@ hard primitives from soft fast-path overrides:
       ...
   }
   ```
+- **Lexing rule:** Lex `#intrinsic` as a single token only when `#` is
+  immediately followed by the identifier `intrinsic` (never make bare `#` a
+  punctuation token, so non-offset-0 `#!` and bare `#` continue rejecting with
+  `unexpected character "#"`).
 - **Rejections:** `#intrinsic` inside blocks (must be top-level), `#intrinsic`
   not followed by `fn`, or a bodyless `fn ...;` without `#intrinsic`.
 
-### 0.5.2 Indexed Cases, v1 Compiler/Tooling Support & Core Migration
+### 0.5.2 Indexed Cases, Two-Step Bootstrap & Core Migration
 - Add indexed `cases/` covering valid forms, rejections, and `--reference`
   interactions before compiler edits.
-- Update v1 `libs/compiler/lexer.mini`, `ast.mini`, `parser.mini`,
-  `emit-js.mini`, `emit-c.mini`, `libs/tools/format.mini`,
-  `libs/tools/lang-server.mini`, and VS Code syntax (`editors/vscode/`).
-- Migrate `libs/core/*.mini` declarations to `#intrinsic fn ...;` (hard
-  primitives) and `#intrinsic fn ... { ... }` (soft fast-path overrides).
+- **Step A (support before adoption):** Update v1 `libs/compiler/lexer.mini`,
+  `ast.mini`, `parser.mini`, `emit-js.mini`, `emit-c.mini`,
+  `libs/tools/format.mini`, `libs/tools/lang-server.mini`, `docs/language.md`,
+  `site/highlight.js`, and VS Code syntax (`editors/vscode/`), then promote
+  `#intrinsic`-capable `dist/compile.js` and verify fixed points.
+- **Step B (adopt in `libs/core/`):** Migrate `libs/core/*.mini` declarations
+  to `#intrinsic fn ...;` (hard primitives) and `#intrinsic fn ... { ... }`
+  (soft fast-path overrides), then re-verify self-hosting fixed points.
 
 ### Stage 0.5 Verification Gate
 - `./bin/mini check`, `./bin/mini test`, `./bin/mini test native`, and 4-way
