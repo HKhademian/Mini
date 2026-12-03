@@ -30,9 +30,27 @@ const appliedJobs = runnableCount === 0 ? 0 : Math.max(1, Math.min(requestedJobs
 const concurrency = Math.max(1, appliedJobs);
 const progressInterval = Math.max(3, Math.ceil(runnableCount / 12));
 const outcomes: Outcome[] = new Array(request.tasks.length);
+// Schedule heavy isolated tool tasks first (LPT) and serial tasks last to avoid idle-core tails,
+// while still storing every outcome at its original index for deterministic reporting.
+const heavyParallel: number[] = [];
+const normalParallel: number[] = [];
+const serialIndices: number[] = [];
+for (let i = 0; i < request.tasks.length; i++) {
+  const task = request.tasks[i]!;
+  if (task.kind === 'pending') {
+    outcomes[i] = { status: 2, signal: '', stdout: '', stderr: '', error: '' };
+  } else if (task.serial === true) {
+    serialIndices.push(i);
+  } else if (typeof task.label === 'string' && (task.label.startsWith('tooling.release/') || task.label.startsWith('tooling.verify/'))) {
+    heavyParallel.push(i);
+  } else {
+    normalParallel.push(i);
+  }
+}
+const order = [...heavyParallel, ...normalParallel, ...serialIndices];
 let next = 0;
 let active = 0;
-let settled = 0;
+let settled = request.tasks.length - order.length;
 let completed = 0;
 let wroteResults = false;
 
@@ -101,15 +119,9 @@ function runTask(index: number): void {
 }
 
 function schedule(): void {
-  while (active < concurrency && next < request.tasks.length) {
-    const index = next;
+  while (active < concurrency && next < order.length) {
+    const index = order[next]!;
     const task = request.tasks[index]!;
-    if (task.kind === 'pending') {
-      outcomes[index] = { status: 2, signal: '', stdout: '', stderr: '', error: '' };
-      next++;
-      settled++;
-      continue;
-    }
     const serial = task.serial === true;
     if (serial && active > 0) return;
     next++;
