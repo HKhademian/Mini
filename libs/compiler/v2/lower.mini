@@ -1,0 +1,648 @@
+/// Single target-neutral AST -> MiniIR lowering pass with reachability pruning,
+/// Selective Structured ANF, short-circuit desugaring, and global init-guard elision.
+
+import "core/list";
+import "core/map";
+import "core/number";
+import "core/value";
+import "./ast";
+import "./mir";
+import "./text";
+
+/// Convert MiniCheck value_kind into a compact MiniIR specialization hint.
+fn lower_kind_hint(node) {
+    if node == 0 || !value_is_map(node) || !map_has(node, "value_kind") {
+        return "dyn";
+    }
+    vk := map_get(node, "value_kind");
+    if vk == "number" {
+        return "num";
+    }
+    if vk == "text" {
+        return "text";
+    }
+    if vk == "boolean" {
+        return "bool";
+    }
+    return "dyn";
+}
+
+/// Return the canonical host override key for a module + function name.
+fn lower_host_key(logical_module, name) {
+    return logical_module + "::" + name;
+}
+
+/// Return whether a function declaration resolves to a host implementation under options.
+fn lower_is_host_function(fn_info, reference_mode, host_overrides) {
+    ikind := map_get(fn_info, "intrinsic_kind");
+    if ikind == "hard" {
+        return true;
+    }
+    if ikind == "soft" && !reference_mode && value_is_map(host_overrides) {
+        key := lower_host_key(map_get(fn_info, "logical_module"), map_get(fn_info, "name"));
+        if map_has(host_overrides, key) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Return whether a MIR expression is a pure leaf that can remain inline safely.
+fn lower_is_leaf(expr) {
+    op := map_get(expr, "op");
+    if op == MIR_CONST || op == MIR_LOCAL || op == MIR_FN_ARGS {
+        return true;
+    }
+    if op == MIR_GLOBAL {
+        return !map_get(expr, "check_init");
+    }
+    return false;
+}
+
+/// Allocate a fresh local slot in the current function lowering context.
+fn lower_alloc_local(fn_ctx, name) {
+    slot := map_get(fn_ctx, "local_count");
+    map_set(fn_ctx, "local_count", slot + 1);
+    list_push_back(map_get(fn_ctx, "local_names"), name);
+    return slot;
+}
+
+/// Hoist a non-leaf expression into a fresh temp local and return its MIR_LOCAL leaf.
+fn lower_hoist_temp(fn_ctx, expr, out_stmts) {
+    if lower_is_leaf(expr) {
+        return expr;
+    }
+    slot := lower_alloc_local(fn_ctx, "$t" + number_to_text(map_get(fn_ctx, "local_count")));
+    list_push_back(out_stmts, mir_decl_local(slot, list_get(map_get(fn_ctx, "local_names"), slot), expr));
+    return mir_local(slot);
+}
+
+/// Walk an AST expression during reachability discovery.
+fn lower_mark_expr(reach, node) {
+    if node == 0 || !value_is_map(node) {
+        return 0;
+    }
+    kind := map_get(node, "node_kind");
+    if kind == AST_GROUP {
+        lower_mark_expr(reach, map_get(node, "expression"));
+        return 0;
+    }
+    if kind == AST_UNARY {
+        lower_mark_expr(reach, map_get(node, "operand"));
+        return 0;
+    }
+    if kind == AST_BINARY {
+        lower_mark_expr(reach, map_get(node, "left"));
+        lower_mark_expr(reach, map_get(node, "right"));
+        return 0;
+    }
+    if kind == AST_CALL {
+        callee := map_get(node, "callee");
+        lower_mark_function(reach, callee);
+        args := map_get(node, "arguments");
+        i := 0;
+        while i < list_length(args) {
+            lower_mark_expr(reach, list_get(args, i));
+            i = i + 1;
+        }
+        return 0;
+    }
+    return 0;
+}
+
+/// Walk an AST statement or block during reachability discovery.
+fn lower_mark_stmt(reach, stmt) {
+    if stmt == 0 || !value_is_map(stmt) {
+        return 0;
+    }
+    kind := map_get(stmt, "node_kind");
+    if kind == AST_BLOCK {
+        stmts := map_get(stmt, "statements");
+        i := 0;
+        while i < list_length(stmts) {
+            lower_mark_stmt(reach, list_get(stmts, i));
+            i = i + 1;
+        }
+        return 0;
+    }
+    if kind == AST_BINDING {
+        lower_mark_expr(reach, map_get(stmt, "initializer"));
+        return 0;
+    }
+    if kind == AST_ASSIGNMENT {
+        lower_mark_expr(reach, map_get(stmt, "value"));
+        return 0;
+    }
+    if kind == AST_CALL_STATEMENT {
+        lower_mark_expr(reach, map_get(stmt, "expression"));
+        return 0;
+    }
+    if kind == AST_RETURN {
+        lower_mark_expr(reach, map_get(stmt, "value"));
+        return 0;
+    }
+    if kind == AST_IF {
+        lower_mark_expr(reach, map_get(stmt, "condition"));
+        lower_mark_stmt(reach, map_get(stmt, "consequent"));
+        if map_has(stmt, "alternate") {
+            lower_mark_stmt(reach, map_get(stmt, "alternate"));
+        }
+        return 0;
+    }
+    if kind == AST_WHILE {
+        lower_mark_expr(reach, map_get(stmt, "condition"));
+        lower_mark_stmt(reach, map_get(stmt, "body"));
+        return 0;
+    }
+    return 0;
+}
+
+/// Mark a function name reachable, recording host calls or walking its Mini body.
+fn lower_mark_function(reach, name) {
+    functions := map_get(reach, "functions");
+    if !map_has(functions, name) {
+        return 0;
+    }
+    fn_info := map_get(functions, name);
+    is_host := lower_is_host_function(fn_info, map_get(reach, "reference"), map_get(reach, "host_overrides"));
+    if is_host {
+        host_set := map_get(reach, "host_set");
+        hkey := lower_host_key(map_get(fn_info, "canonical_module"), name);
+        if !map_has(host_set, hkey) {
+            map_set(host_set, hkey, true);
+            hrec := map_new();
+            map_set(hrec, "name", name);
+            map_set(hrec, "canonical_module", map_get(fn_info, "canonical_module"));
+            map_set(hrec, "logical_module", map_get(fn_info, "logical_module"));
+            map_set(hrec, "intrinsic_kind", map_get(fn_info, "intrinsic_kind"));
+            map_set(hrec, "arity", map_get(fn_info, "arity"));
+            list_push_back(map_get(reach, "host_calls"), hrec);
+        }
+        return 0;
+    }
+    visited := map_get(reach, "reachable");
+    if map_has(visited, name) {
+        return 0;
+    }
+    map_set(visited, name, true);
+    node := map_get(fn_info, "node");
+    body := map_get(node, "body");
+    if body != 0 {
+        lower_mark_stmt(reach, body);
+    }
+    return 0;
+}
+
+/// Lower one AST expression into Selective Structured ANF, appending prelude stmts to out_stmts.
+fn lower_expr(ctx, fn_ctx, node, out_stmts) {
+    kind := map_get(node, "node_kind");
+    if kind == AST_GROUP {
+        return lower_expr(ctx, fn_ctx, map_get(node, "expression"), out_stmts);
+    }
+    if kind == AST_LITERAL {
+        lk := map_get(node, "literal_kind");
+        if lk == "text" {
+            return mir_const("text", text_unescape_literal(map_get(node, "raw")));
+        }
+        return mir_const(lk, map_get(node, "value"));
+    }
+    if kind == AST_FN_ARGS {
+        return mir_fn_args(map_get(node, "captures"));
+    }
+    if kind == AST_NAME {
+        name := map_get(node, "name");
+        locals := map_get(fn_ctx, "locals");
+        if map_has(locals, name) {
+            return mir_local(map_get(locals, name));
+        }
+        global_ids := map_get(ctx, "global_ids");
+        gid := map_get(global_ids, name);
+        check_init := true;
+        if map_get(fn_ctx, "is_init") && map_has(map_get(ctx, "initialized_globals"), number_to_text(gid)) {
+            check_init = false;
+        }
+        if check_init {
+            g_desc := list_get(map_get(ctx, "globals"), gid);
+            map_set(g_desc, "needs_init_guard", true);
+        }
+        return mir_global(gid, check_init);
+    }
+    if kind == AST_UNARY {
+        operand_node := map_get(node, "operand");
+        operand := lower_expr(ctx, fn_ctx, operand_node, out_stmts);
+        return mir_unary(map_get(node, "operator"), operand, lower_kind_hint(operand_node));
+    }
+    if kind == AST_BINARY {
+        op := map_get(node, "operator");
+        left_node := map_get(node, "left");
+        right_node := map_get(node, "right");
+        if op == "&&" || op == "||" {
+            lhs_expr := lower_expr(ctx, fn_ctx, left_node, out_stmts);
+            lhs_hint := lower_kind_hint(left_node);
+            res_slot := lower_alloc_local(fn_ctx, "$sc" + number_to_text(map_get(fn_ctx, "local_count")));
+            res_name := list_get(map_get(fn_ctx, "local_names"), res_slot);
+            rhs_stmts := list_new();
+            rhs_expr := lower_expr(ctx, fn_ctx, right_node, rhs_stmts);
+            if lower_kind_hint(right_node) != "bool" {
+                rhs_expr = mir_check_bool(rhs_expr);
+            }
+            list_push_back(rhs_stmts, mir_set_local(res_slot, rhs_expr));
+            if op == "&&" {
+                list_push_back(out_stmts, mir_decl_local(res_slot, res_name, mir_const("boolean", false)));
+                list_push_back(out_stmts, mir_if(lhs_expr, lhs_hint, rhs_stmts, list_new()));
+            } else {
+                list_push_back(out_stmts, mir_decl_local(res_slot, res_name, mir_const("boolean", true)));
+                list_push_back(out_stmts, mir_if(lhs_expr, lhs_hint, list_new(), rhs_stmts));
+            }
+            return mir_local(res_slot);
+        }
+        left_stmts := list_new();
+        left_expr := lower_expr(ctx, fn_ctx, left_node, left_stmts);
+        right_stmts := list_new();
+        right_expr := lower_expr(ctx, fn_ctx, right_node, right_stmts);
+        i := 0;
+        while i < list_length(left_stmts) {
+            list_push_back(out_stmts, list_get(left_stmts, i));
+            i = i + 1;
+        }
+        if list_length(right_stmts) > 0 || !lower_is_leaf(right_expr) {
+            left_expr = lower_hoist_temp(fn_ctx, left_expr, out_stmts);
+        }
+        i = 0;
+        while i < list_length(right_stmts) {
+            list_push_back(out_stmts, list_get(right_stmts, i));
+            i = i + 1;
+        }
+        return mir_binary(
+            op,
+            left_expr,
+            right_expr,
+            lower_kind_hint(left_node),
+            lower_kind_hint(right_node),
+            lower_kind_hint(node)
+        );
+    }
+    if kind == AST_CALL {
+        callee := map_get(node, "callee");
+        functions := map_get(ctx, "functions");
+        fn_info := map_get(functions, callee);
+        is_host := lower_is_host_function(fn_info, map_get(ctx, "reference"), map_get(ctx, "host_overrides"));
+        args := map_get(node, "arguments");
+        arg_count := list_length(args);
+        arg_stmts_list := list_new();
+        arg_exprs := list_new();
+        last_impure := -1;
+        i := 0;
+        while i < arg_count {
+            a_stmts := list_new();
+            a_expr := lower_expr(ctx, fn_ctx, list_get(args, i), a_stmts);
+            if list_length(a_stmts) > 0 || !lower_is_leaf(a_expr) {
+                last_impure = i;
+            }
+            list_push_back(arg_stmts_list, a_stmts);
+            list_push_back(arg_exprs, a_expr);
+            i = i + 1;
+        }
+        final_args := list_new();
+        i = 0;
+        while i < arg_count {
+            a_stmts := list_get(arg_stmts_list, i);
+            s := 0;
+            while s < list_length(a_stmts) {
+                list_push_back(out_stmts, list_get(a_stmts, s));
+                s = s + 1;
+            }
+            a_expr := list_get(arg_exprs, i);
+            if i < last_impure && !lower_is_leaf(a_expr) {
+                a_expr = lower_hoist_temp(fn_ctx, a_expr, out_stmts);
+            }
+            list_push_back(final_args, a_expr);
+            i = i + 1;
+        }
+        return mir_call(callee, map_get(fn_info, "logical_module"), final_args, is_host);
+    }
+    return mir_const("number", "0");
+}
+
+/// Lower one AST block into a list of structured MIR statements with lexical slot shadowing.
+fn lower_block(ctx, fn_ctx, block) {
+    outer_locals := map_get(fn_ctx, "locals");
+    map_set(fn_ctx, "locals", map_copy(outer_locals));
+    out := list_new();
+    stmts := map_get(block, "statements");
+    i := 0;
+    while i < list_length(stmts) {
+        lower_stmt(ctx, fn_ctx, list_get(stmts, i), out, false);
+        i = i + 1;
+    }
+    map_set(fn_ctx, "locals", outer_locals);
+    return out;
+}
+
+/// Lower one AST statement into structured MIR statements appended to out_stmts.
+fn lower_stmt(ctx, fn_ctx, stmt, out_stmts, at_top_level) {
+    kind := map_get(stmt, "node_kind");
+    if kind == AST_IMPORT || kind == AST_FUNCTION {
+        return 0;
+    }
+    if kind == AST_BINDING {
+        name := map_get(stmt, "name");
+        init_expr := lower_expr(ctx, fn_ctx, map_get(stmt, "initializer"), out_stmts);
+        if at_top_level && map_get(stmt, "top_level") {
+            gid := map_get(map_get(ctx, "global_ids"), name);
+            list_push_back(out_stmts, mir_set_global(gid, init_expr));
+            map_set(map_get(ctx, "initialized_globals"), number_to_text(gid), true);
+            return 0;
+        }
+        slot := lower_alloc_local(fn_ctx, name);
+        map_set(map_get(fn_ctx, "locals"), name, slot);
+        list_push_back(out_stmts, mir_decl_local(slot, name, init_expr));
+        return 0;
+    }
+    if kind == AST_ASSIGNMENT {
+        name := map_get(stmt, "name");
+        val_expr := lower_expr(ctx, fn_ctx, map_get(stmt, "value"), out_stmts);
+        locals := map_get(fn_ctx, "locals");
+        if map_has(locals, name) {
+            list_push_back(out_stmts, mir_set_local(map_get(locals, name), val_expr));
+        } else {
+            gid := map_get(map_get(ctx, "global_ids"), name);
+            list_push_back(out_stmts, mir_set_global(gid, val_expr));
+            if at_top_level {
+                map_set(map_get(ctx, "initialized_globals"), number_to_text(gid), true);
+            }
+        }
+        return 0;
+    }
+    if kind == AST_CALL_STATEMENT {
+        call_expr := lower_expr(ctx, fn_ctx, map_get(stmt, "expression"), out_stmts);
+        list_push_back(out_stmts, mir_expr_stmt(call_expr));
+        return 0;
+    }
+    if kind == AST_RETURN {
+        val_expr := lower_expr(ctx, fn_ctx, map_get(stmt, "value"), out_stmts);
+        list_push_back(out_stmts, mir_return(val_expr));
+        return 0;
+    }
+    if kind == AST_IF {
+        cond_node := map_get(stmt, "condition");
+        cond_expr := lower_expr(ctx, fn_ctx, cond_node, out_stmts);
+        cond_hint := lower_kind_hint(cond_node);
+        then_body := lower_block(ctx, fn_ctx, map_get(stmt, "consequent"));
+        else_body := list_new();
+        if map_has(stmt, "alternate") {
+            alt := map_get(stmt, "alternate");
+            if value_is_map(alt) {
+                if map_get(alt, "node_kind") == AST_IF {
+                    lower_stmt(ctx, fn_ctx, alt, else_body, false);
+                } else {
+                    else_body = lower_block(ctx, fn_ctx, alt);
+                }
+            }
+        }
+        list_push_back(out_stmts, mir_if(cond_expr, cond_hint, then_body, else_body));
+        return 0;
+    }
+    if kind == AST_WHILE {
+        cond_node := map_get(stmt, "condition");
+        cond_prelude := list_new();
+        cond_expr := lower_expr(ctx, fn_ctx, cond_node, cond_prelude);
+        cond_hint := lower_kind_hint(cond_node);
+        body := lower_block(ctx, fn_ctx, map_get(stmt, "body"));
+        list_push_back(out_stmts, mir_while(cond_prelude, cond_expr, cond_hint, body));
+        return 0;
+    }
+    return 0;
+}
+
+/// Lower one reachable user or MiniSTD function declaration into a MIR function record.
+fn lower_function(ctx, fn_info) {
+    node := map_get(fn_info, "node");
+    params := map_get(fn_info, "parameters");
+    fn_ctx := map_new();
+    map_set(fn_ctx, "local_count", 0);
+    map_set(fn_ctx, "local_names", list_new());
+    map_set(fn_ctx, "locals", map_new());
+    map_set(fn_ctx, "is_init", false);
+
+    i := 0;
+    while i < list_length(params) {
+        pname := list_get(params, i);
+        slot := lower_alloc_local(fn_ctx, pname);
+        map_set(map_get(fn_ctx, "locals"), pname, slot);
+        i = i + 1;
+    }
+
+    body := lower_block(ctx, fn_ctx, map_get(node, "body"));
+    if list_length(body) == 0 || map_get(list_get(body, list_length(body) - 1), "op") != MIR_RETURN {
+        list_push_back(body, mir_return(mir_const("number", "0")));
+    }
+
+    out := map_new();
+    map_set(out, "name", map_get(fn_info, "name"));
+    map_set(out, "canonical_module", map_get(fn_info, "canonical_module"));
+    map_set(out, "logical_module", map_get(fn_info, "logical_module"));
+    map_set(out, "intrinsic_kind", map_get(fn_info, "intrinsic_kind"));
+    map_set(out, "params", params);
+    map_set(out, "param_count", list_length(params));
+    map_set(out, "local_count", map_get(fn_ctx, "local_count"));
+    map_set(out, "local_names", map_get(fn_ctx, "local_names"));
+    map_set(out, "captures_args", map_get(node, "captures_arguments"));
+    map_set(out, "is_init", false);
+    map_set(out, "body", body);
+    return out;
+}
+
+/// Lower a checked MiniModules program into a validated MiniIR program.
+/// options: {reference?: bool, host_overrides?: map, keep_all_functions?: bool}
+fn lower_program(checked, options) {
+    reference_mode := false;
+    host_overrides := map_new();
+    keep_all := false;
+    if value_is_map(options) {
+        if map_has(options, "reference") {
+            reference_mode = map_get(options, "reference");
+        }
+        if map_has(options, "host_overrides") && value_is_map(map_get(options, "host_overrides")) {
+            host_overrides = map_get(options, "host_overrides");
+        }
+        if map_has(options, "keep_all_functions") {
+            keep_all = map_get(options, "keep_all_functions");
+        }
+    }
+
+    program := map_get(checked, "program");
+    decl_index := map_get(checked, "decl_index");
+    functions := map_get(decl_index, "functions");
+    modules_map := map_get(program, "modules");
+    order := map_get(program, "order");
+
+    // 1. Collect depth-0 global descriptors in deterministic module order.
+    globals := list_new();
+    global_ids := map_new();
+    m := 0;
+    while m < list_length(order) {
+        canonical := list_get(order, m);
+        rec := map_get(modules_map, canonical);
+        body := map_get(map_get(rec, "ast"), "body");
+        s := 0;
+        while s < list_length(body) {
+            stmt := list_get(body, s);
+            if map_get(stmt, "node_kind") == AST_BINDING && map_get(stmt, "top_level") {
+                gname := map_get(stmt, "name");
+                if !map_has(global_ids, gname) {
+                    gid := list_length(globals);
+                    g := map_new();
+                    map_set(g, "id", gid);
+                    map_set(g, "name", gname);
+                    map_set(g, "file_order", m);
+                    map_set(g, "canonical_module", canonical);
+                    map_set(g, "needs_init_guard", false);
+                    list_push_back(globals, g);
+                    map_set(global_ids, gname, gid);
+                }
+            }
+            s = s + 1;
+        }
+        m = m + 1;
+    }
+
+    // 2. Reachability pass starting from top-level init statements and Play host hooks.
+    reach := map_new();
+    map_set(reach, "functions", functions);
+    map_set(reach, "reference", reference_mode);
+    map_set(reach, "host_overrides", host_overrides);
+    map_set(reach, "reachable", map_new());
+    map_set(reach, "host_set", map_new());
+    map_set(reach, "host_calls", list_new());
+
+    m = 0;
+    while m < list_length(order) {
+        canonical := list_get(order, m);
+        rec := map_get(modules_map, canonical);
+        body := map_get(map_get(rec, "ast"), "body");
+        s := 0;
+        while s < list_length(body) {
+            stmt := list_get(body, s);
+            kind := map_get(stmt, "node_kind");
+            if kind != AST_FUNCTION && kind != AST_IMPORT {
+                lower_mark_stmt(reach, stmt);
+            }
+            s = s + 1;
+        }
+        m = m + 1;
+    }
+
+    // Preserve well-known Play host entry callbacks and canvas/audio getters when declared.
+    play_hooks := list_of(
+        "update",
+        "on_key",
+        "on_key_up",
+        "on_pointer",
+        "on_pointer_down",
+        "on_pointer_up",
+        "canvas_get_width",
+        "canvas_get_height",
+        "canvas_get_title",
+        "canvas_get_pixels",
+        "audio_tone_drain"
+    );
+    h_i := 0;
+    while h_i < list_length(play_hooks) {
+        hook := list_get(play_hooks, h_i);
+        if map_has(functions, hook) {
+            lower_mark_function(reach, hook);
+        }
+        h_i = h_i + 1;
+    }
+    if keep_all {
+        all_decls := map_get(decl_index, "declarations");
+        d_i := 0;
+        while d_i < list_length(all_decls) {
+            d := list_get(all_decls, d_i);
+            if map_get(d, "kind") == "function" {
+                lower_mark_function(reach, map_get(d, "name"));
+            }
+            d_i = d_i + 1;
+        }
+    }
+
+    // 3. Lower reachable functions in deterministic declaration order.
+    ctx := map_new();
+    map_set(ctx, "functions", functions);
+    map_set(ctx, "globals", globals);
+    map_set(ctx, "global_ids", global_ids);
+    map_set(ctx, "initialized_globals", map_new());
+    map_set(ctx, "reference", reference_mode);
+    map_set(ctx, "host_overrides", host_overrides);
+
+    mir_functions := list_new();
+    reachable_map := map_get(reach, "reachable");
+    emitted_fns := map_new();
+    all_decls := map_get(decl_index, "declarations");
+    d_i := 0;
+    while d_i < list_length(all_decls) {
+        decl := list_get(all_decls, d_i);
+        if map_get(decl, "kind") == "function" {
+            fname := map_get(decl, "name");
+            if map_has(reachable_map, fname) && !map_has(emitted_fns, fname) {
+                map_set(emitted_fns, fname, true);
+                list_push_back(mir_functions, lower_function(ctx, map_get(functions, fname)));
+            }
+        }
+        d_i = d_i + 1;
+    }
+
+    // 4. Lower per-file top-level statements into $file_init_N functions in postorder.
+    init_order := list_new();
+    m = 0;
+    while m < list_length(order) {
+        canonical := list_get(order, m);
+        rec := map_get(modules_map, canonical);
+        body := map_get(map_get(rec, "ast"), "body");
+        fn_ctx := map_new();
+        map_set(fn_ctx, "local_count", 0);
+        map_set(fn_ctx, "local_names", list_new());
+        map_set(fn_ctx, "locals", map_new());
+        map_set(fn_ctx, "is_init", true);
+        init_stmts := list_new();
+        s := 0;
+        while s < list_length(body) {
+            stmt := list_get(body, s);
+            kind := map_get(stmt, "node_kind");
+            if kind != AST_FUNCTION && kind != AST_IMPORT {
+                lower_stmt(ctx, fn_ctx, stmt, init_stmts, true);
+            }
+            s = s + 1;
+        }
+        if list_length(init_stmts) > 0 {
+            init_name := "$file_init_" + number_to_text(m);
+            list_push_back(init_stmts, mir_return(mir_const("number", "0")));
+            init_fn := map_new();
+            map_set(init_fn, "name", init_name);
+            map_set(init_fn, "canonical_module", canonical);
+            map_set(init_fn, "logical_module", map_get(rec, "logical_path"));
+            map_set(init_fn, "intrinsic_kind", "none");
+            map_set(init_fn, "params", list_new());
+            map_set(init_fn, "param_count", 0);
+            map_set(init_fn, "local_count", map_get(fn_ctx, "local_count"));
+            map_set(init_fn, "local_names", map_get(fn_ctx, "local_names"));
+            map_set(init_fn, "captures_args", false);
+            map_set(init_fn, "is_init", true);
+            map_set(init_fn, "body", init_stmts);
+            list_push_back(mir_functions, init_fn);
+            list_push_back(init_order, init_name);
+        }
+        m = m + 1;
+    }
+
+    mir_prog := map_new();
+    map_set(mir_prog, "schema_version", MIR_SCHEMA_VERSION);
+    map_set(mir_prog, "main_source", map_get(program, "main_source"));
+    map_set(mir_prog, "has_shebang", map_get(program, "has_shebang"));
+    map_set(mir_prog, "globals", globals);
+    map_set(mir_prog, "functions", mir_functions);
+    map_set(mir_prog, "init_order", init_order);
+    map_set(mir_prog, "host_calls", map_get(reach, "host_calls"));
+    return mir_prog;
+}

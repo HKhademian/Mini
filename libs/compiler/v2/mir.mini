@@ -1,0 +1,580 @@
+/// Tiny structured mid-level IR schema, validator, serializer, and formatter (MiniIR).
+/// Strictly structured control flow (If / While only — zero flat CFG / zero goto).
+
+import "core/json";
+import "core/list";
+import "core/map";
+import "core/number";
+import "core/text";
+import "core/value";
+import "util/result";
+
+MIR_SCHEMA_VERSION := "0.1.0-alpha.1";
+
+// Statement opcodes
+MIR_DECL_LOCAL := "decl_local";
+MIR_SET_LOCAL := "set_local";
+MIR_SET_GLOBAL := "set_global";
+MIR_EXPR := "expr";
+MIR_IF := "if";
+MIR_WHILE := "while";
+MIR_RETURN := "return";
+
+// Expression opcodes
+MIR_CONST := "const";
+MIR_LOCAL := "local";
+MIR_GLOBAL := "global";
+MIR_FN_ARGS := "fn_args";
+MIR_UNARY := "unary";
+MIR_BINARY := "binary";
+MIR_CHECK_BOOL := "check_bool";
+MIR_CALL := "call";
+
+/// Construct a MIR_CONST expression node.
+fn mir_const(kind, value) {
+    node := map_new();
+    map_set(node, "op", MIR_CONST);
+    map_set(node, "kind", kind);
+    map_set(node, "value", value);
+    return node;
+}
+
+/// Construct a MIR_LOCAL expression node.
+fn mir_local(slot) {
+    node := map_new();
+    map_set(node, "op", MIR_LOCAL);
+    map_set(node, "slot", slot);
+    return node;
+}
+
+/// Construct a MIR_GLOBAL expression node.
+fn mir_global(global_id, check_init) {
+    node := map_new();
+    map_set(node, "op", MIR_GLOBAL);
+    map_set(node, "global_id", global_id);
+    map_set(node, "check_init", check_init);
+    return node;
+}
+
+/// Construct a MIR_FN_ARGS expression node.
+fn mir_fn_args(captures) {
+    node := map_new();
+    map_set(node, "op", MIR_FN_ARGS);
+    map_set(node, "captures", captures);
+    return node;
+}
+
+/// Construct a MIR_UNARY expression node.
+fn mir_unary(operator, operand, kind_hint) {
+    node := map_new();
+    map_set(node, "op", MIR_UNARY);
+    map_set(node, "operator", operator);
+    map_set(node, "operand", operand);
+    map_set(node, "kind_hint", kind_hint);
+    return node;
+}
+
+/// Construct a MIR_BINARY expression node.
+fn mir_binary(operator, left, right, left_hint, right_hint, result_hint) {
+    node := map_new();
+    map_set(node, "op", MIR_BINARY);
+    map_set(node, "operator", operator);
+    map_set(node, "left", left);
+    map_set(node, "right", right);
+    map_set(node, "left_hint", left_hint);
+    map_set(node, "right_hint", right_hint);
+    map_set(node, "result_hint", result_hint);
+    return node;
+}
+
+/// Construct a MIR_CHECK_BOOL expression node.
+fn mir_check_bool(expr) {
+    node := map_new();
+    map_set(node, "op", MIR_CHECK_BOOL);
+    map_set(node, "expr", expr);
+    return node;
+}
+
+/// Construct a MIR_CALL expression node.
+fn mir_call(callee, module_path, args, is_host) {
+    node := map_new();
+    map_set(node, "op", MIR_CALL);
+    map_set(node, "callee", callee);
+    map_set(node, "module", module_path);
+    map_set(node, "args", args);
+    map_set(node, "is_host", is_host);
+    return node;
+}
+
+/// Construct a MIR_DECL_LOCAL statement node.
+fn mir_decl_local(slot, name, init) {
+    stmt := map_new();
+    map_set(stmt, "op", MIR_DECL_LOCAL);
+    map_set(stmt, "slot", slot);
+    map_set(stmt, "name", name);
+    map_set(stmt, "init", init);
+    return stmt;
+}
+
+/// Construct a MIR_SET_LOCAL statement node.
+fn mir_set_local(slot, value) {
+    stmt := map_new();
+    map_set(stmt, "op", MIR_SET_LOCAL);
+    map_set(stmt, "slot", slot);
+    map_set(stmt, "value", value);
+    return stmt;
+}
+
+/// Construct a MIR_SET_GLOBAL statement node.
+fn mir_set_global(global_id, value) {
+    stmt := map_new();
+    map_set(stmt, "op", MIR_SET_GLOBAL);
+    map_set(stmt, "global_id", global_id);
+    map_set(stmt, "value", value);
+    return stmt;
+}
+
+/// Construct a MIR_EXPR statement node.
+fn mir_expr_stmt(expr) {
+    stmt := map_new();
+    map_set(stmt, "op", MIR_EXPR);
+    map_set(stmt, "expr", expr);
+    return stmt;
+}
+
+/// Construct a MIR_IF statement node.
+fn mir_if(cond, cond_hint, then_body, else_body) {
+    stmt := map_new();
+    map_set(stmt, "op", MIR_IF);
+    map_set(stmt, "cond", cond);
+    map_set(stmt, "cond_hint", cond_hint);
+    map_set(stmt, "then_body", then_body);
+    map_set(stmt, "else_body", else_body);
+    return stmt;
+}
+
+/// Construct a MIR_WHILE statement node.
+fn mir_while(cond_prelude, cond, cond_hint, body) {
+    stmt := map_new();
+    map_set(stmt, "op", MIR_WHILE);
+    map_set(stmt, "cond_prelude", cond_prelude);
+    map_set(stmt, "cond", cond);
+    map_set(stmt, "cond_hint", cond_hint);
+    map_set(stmt, "body", body);
+    return stmt;
+}
+
+/// Construct a MIR_RETURN statement node.
+fn mir_return(value) {
+    stmt := map_new();
+    map_set(stmt, "op", MIR_RETURN);
+    map_set(stmt, "value", value);
+    return stmt;
+}
+
+/// Serialize a MiniIR program into portable deterministic JSON (.mir).
+fn mir_serialize(program) {
+    return json_text(program);
+}
+
+/// Deserialize a portable .mir JSON string into {ok, program, error}.
+fn mir_deserialize(raw) {
+    parsed := json_value(raw);
+    out := map_new();
+    if result_is_fail(parsed) {
+        map_set(out, "ok", false);
+        map_set(out, "program", 0);
+        map_set(out, "error", result_get_message(parsed));
+        return out;
+    }
+    value := result_get_value(parsed);
+    if !value_is_map(value) {
+        map_set(out, "ok", false);
+        map_set(out, "program", 0);
+        map_set(out, "error", "MIR root must be a JSON object");
+        return out;
+    }
+    map_set(out, "ok", true);
+    map_set(out, "program", value);
+    map_set(out, "error", "");
+    return out;
+}
+
+/// Validate one MIR expression node recursively.
+fn mir_validate_expr(expr, local_count, global_count, errors, fn_name) {
+    if !value_is_map(expr) {
+        list_push_back(errors, fn_name + ": expression must be a map");
+        return 0;
+    }
+    op := map_get(expr, "op");
+    if op == MIR_CONST {
+        k := map_get(expr, "kind");
+        if k != "number" && k != "text" && k != "boolean" {
+            list_push_back(errors, fn_name + ": invalid const kind " + k);
+        }
+        return 0;
+    }
+    if op == MIR_LOCAL {
+        slot := map_get(expr, "slot");
+        if slot < 0 || slot >= local_count {
+            list_push_back(errors, fn_name + ": local slot out of range " + number_to_text(slot));
+        }
+        return 0;
+    }
+    if op == MIR_GLOBAL {
+        gid := map_get(expr, "global_id");
+        if gid < 0 || gid >= global_count {
+            list_push_back(errors, fn_name + ": global id out of range " + number_to_text(gid));
+        }
+        return 0;
+    }
+    if op == MIR_FN_ARGS {
+        return 0;
+    }
+    if op == MIR_UNARY {
+        mir_validate_expr(map_get(expr, "operand"), local_count, global_count, errors, fn_name);
+        return 0;
+    }
+    if op == MIR_CHECK_BOOL {
+        mir_validate_expr(map_get(expr, "expr"), local_count, global_count, errors, fn_name);
+        return 0;
+    }
+    if op == MIR_BINARY {
+        bop := map_get(expr, "operator");
+        if bop != "+" && bop != "-" && bop != "==" && bop != "!=" && bop != "<" && bop != "<=" && bop != ">"
+            && bop != ">=" {
+            list_push_back(errors, fn_name + ": invalid binary operator " + bop);
+        }
+        mir_validate_expr(map_get(expr, "left"), local_count, global_count, errors, fn_name);
+        mir_validate_expr(map_get(expr, "right"), local_count, global_count, errors, fn_name);
+        return 0;
+    }
+    if op == MIR_CALL {
+        args := map_get(expr, "args");
+        i := 0;
+        while i < list_length(args) {
+            mir_validate_expr(list_get(args, i), local_count, global_count, errors, fn_name);
+            i = i + 1;
+        }
+        return 0;
+    }
+    list_push_back(errors, fn_name + ": unknown expression op " + op);
+    return 0;
+}
+
+/// Validate a list of structured MIR statements.
+fn mir_validate_stmts(stmts, local_count, global_count, errors, fn_name) {
+    i := 0;
+    while i < list_length(stmts) {
+        stmt := list_get(stmts, i);
+        if !value_is_map(stmt) {
+            list_push_back(errors, fn_name + ": statement must be a map");
+        } else {
+            op := map_get(stmt, "op");
+            if op == MIR_DECL_LOCAL {
+                slot := map_get(stmt, "slot");
+                if slot < 0 || slot >= local_count {
+                    list_push_back(errors, fn_name + ": decl_local slot out of range " + number_to_text(slot));
+                }
+                mir_validate_expr(map_get(stmt, "init"), local_count, global_count, errors, fn_name);
+            } else {
+                if op == MIR_SET_LOCAL {
+                    slot := map_get(stmt, "slot");
+                    if slot < 0 || slot >= local_count {
+                        list_push_back(errors, fn_name + ": set_local slot out of range " + number_to_text(slot));
+                    }
+                    mir_validate_expr(map_get(stmt, "value"), local_count, global_count, errors, fn_name);
+                } else {
+                    if op == MIR_SET_GLOBAL {
+                        gid := map_get(stmt, "global_id");
+                        if gid < 0 || gid >= global_count {
+                            list_push_back(errors, fn_name + ": set_global id out of range " + number_to_text(gid));
+                        }
+                        mir_validate_expr(map_get(stmt, "value"), local_count, global_count, errors, fn_name);
+                    } else {
+                        if op == MIR_EXPR {
+                            mir_validate_expr(map_get(stmt, "expr"), local_count, global_count, errors, fn_name);
+                        } else {
+                            if op == MIR_IF {
+                                mir_validate_expr(map_get(stmt, "cond"), local_count, global_count, errors, fn_name);
+                                mir_validate_stmts(map_get(stmt, "then_body"), local_count, global_count, errors,
+                                    fn_name);
+                                mir_validate_stmts(map_get(stmt, "else_body"), local_count, global_count, errors,
+                                    fn_name);
+                            } else {
+                                if op == MIR_WHILE {
+                                    mir_validate_stmts(
+                                        map_get(stmt, "cond_prelude"),
+                                        local_count,
+                                        global_count,
+                                        errors,
+                                        fn_name
+                                    );
+                                    mir_validate_expr(map_get(stmt, "cond"), local_count, global_count, errors, fn_name);
+                                    mir_validate_stmts(map_get(stmt, "body"), local_count, global_count, errors, fn_name);
+                                } else {
+                                    if op == MIR_RETURN {
+                                        mir_validate_expr(
+                                            map_get(stmt, "value"),
+                                            local_count,
+                                            global_count,
+                                            errors,
+                                            fn_name
+                                        );
+                                    } else {
+                                        list_push_back(errors, fn_name + ": unknown statement op " + op);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+/// Validate a complete MiniIR program and return {ok, errors}.
+fn mir_validate(program) {
+    errors := list_new();
+    if !value_is_map(program) {
+        list_push_back(errors, "MIR program must be a map");
+    } else {
+        if map_get(program, "schema_version") != MIR_SCHEMA_VERSION {
+            list_push_back(errors, "unexpected MIR schema_version");
+        }
+        globals := map_get(program, "globals");
+        global_count := list_length(globals);
+        functions := map_get(program, "functions");
+        i := 0;
+        while i < list_length(functions) {
+            f := list_get(functions, i);
+            fn_name := map_get(f, "name");
+            local_count := map_get(f, "local_count");
+            if local_count < map_get(f, "param_count") {
+                list_push_back(errors, fn_name + ": local_count < param_count");
+            }
+            mir_validate_stmts(map_get(f, "body"), local_count, global_count, errors, fn_name);
+            i = i + 1;
+        }
+    }
+    out := map_new();
+    map_set(out, "ok", list_length(errors) == 0);
+    map_set(out, "errors", errors);
+    return out;
+}
+
+/// Return indentation spaces for mir_format.
+fn mir_indent(depth) {
+    parts := list_new();
+    i := 0;
+    while i < depth {
+        list_push_back(parts, "  ");
+        i = i + 1;
+    }
+    return list_join("", parts);
+}
+
+/// Format one MIR expression into readable text.
+fn mir_format_expr(expr, local_names, globals) {
+    op := map_get(expr, "op");
+    if op == MIR_CONST {
+        k := map_get(expr, "kind");
+        v := map_get(expr, "value");
+        if k == "number" {
+            return v;
+        }
+        if k == "boolean" {
+            if v {
+                return "true";
+            }
+            return "false";
+        }
+        return json_text(v);
+    }
+    if op == MIR_LOCAL {
+        slot := map_get(expr, "slot");
+        label := "$" + number_to_text(slot);
+        if slot < list_length(local_names) {
+            label = list_get(local_names, slot) + "#" + number_to_text(slot);
+        }
+        return label;
+    }
+    if op == MIR_GLOBAL {
+        gid := map_get(expr, "global_id");
+        gname := "@" + map_get(list_get(globals, gid), "name");
+        if map_get(expr, "check_init") {
+            return "checked(" + gname + ")";
+        }
+        return gname;
+    }
+    if op == MIR_FN_ARGS {
+        if map_get(expr, "captures") {
+            return "fn_args(local)";
+        }
+        return "fn_args(process)";
+    }
+    if op == MIR_UNARY {
+        return map_get(expr, "operator") + "(" + mir_format_expr(map_get(expr, "operand"), local_names, globals) + ")";
+    }
+    if op == MIR_CHECK_BOOL {
+        return "check_bool(" + mir_format_expr(map_get(expr, "expr"), local_names, globals) + ")";
+    }
+    if op == MIR_BINARY {
+        return "(" + mir_format_expr(map_get(expr, "left"), local_names, globals) + " " + map_get(expr, "operator")
+            + " " + mir_format_expr(map_get(expr, "right"), local_names, globals) + ":" + map_get(expr, "result_hint")
+            + ")";
+    }
+    if op == MIR_CALL {
+        args := map_get(expr, "args");
+        rendered := list_new();
+        i := 0;
+        while i < list_length(args) {
+            list_push_back(rendered, mir_format_expr(list_get(args, i), local_names, globals));
+            i = i + 1;
+        }
+        prefix := "";
+        if map_get(expr, "is_host") {
+            prefix = "host ";
+        }
+        return prefix + map_get(expr, "callee") + "(" + list_join(", ", rendered) + ")";
+    }
+    return "<unknown>";
+}
+
+/// Format a list of structured MIR statements into readable lines.
+fn mir_format_stmts(stmts, local_names, globals, depth, out) {
+    pad := mir_indent(depth);
+    i := 0;
+    while i < list_length(stmts) {
+        stmt := list_get(stmts, i);
+        op := map_get(stmt, "op");
+        if op == MIR_DECL_LOCAL {
+            slot := map_get(stmt, "slot");
+            list_push_back(
+                out,
+                pad + "let " + map_get(stmt, "name") + "#" + number_to_text(slot) + " = "
+                + mir_format_expr(map_get(stmt, "init"), local_names, globals)
+            );
+        } else {
+            if op == MIR_SET_LOCAL {
+                slot := map_get(stmt, "slot");
+                list_push_back(
+                    out,
+                    pad + list_get(local_names, slot) + "#" + number_to_text(slot) + " = "
+                    + mir_format_expr(map_get(stmt, "value"), local_names, globals)
+                );
+            } else {
+                if op == MIR_SET_GLOBAL {
+                    gid := map_get(stmt, "global_id");
+                    list_push_back(
+                        out,
+                        pad + "@" + map_get(list_get(globals, gid), "name") + " = "
+                        + mir_format_expr(map_get(stmt, "value"), local_names, globals)
+                    );
+                } else {
+                    if op == MIR_EXPR {
+                        list_push_back(out, pad + mir_format_expr(map_get(stmt, "expr"), local_names, globals));
+                    } else {
+                        if op == MIR_RETURN {
+                            list_push_back(
+                                out,
+                                pad + "return " + mir_format_expr(map_get(stmt, "value"), local_names, globals)
+                            );
+                        } else {
+                            if op == MIR_IF {
+                                list_push_back(
+                                    out,
+                                    pad + "if " + mir_format_expr(map_get(stmt, "cond"), local_names, globals) + " {"
+                                );
+                                mir_format_stmts(map_get(stmt, "then_body"), local_names, globals, depth + 1, out);
+                                else_body := map_get(stmt, "else_body");
+                                if list_length(else_body) > 0 {
+                                    list_push_back(out, pad + "} else {");
+                                    mir_format_stmts(else_body, local_names, globals, depth + 1, out);
+                                }
+                                list_push_back(out, pad + "}");
+                            } else {
+                                if op == MIR_WHILE {
+                                    prelude := map_get(stmt, "cond_prelude");
+                                    if list_length(prelude) == 0 {
+                                        list_push_back(
+                                            out,
+                                            pad + "while "
+                                            + mir_format_expr(map_get(stmt, "cond"), local_names, globals) + " {"
+                                        );
+                                    } else {
+                                        list_push_back(out, pad + "while {");
+                                        mir_format_stmts(prelude, local_names, globals, depth + 1, out);
+                                        list_push_back(
+                                            out,
+                                            pad + "  break_unless "
+                                            + mir_format_expr(map_get(stmt, "cond"), local_names, globals)
+                                        );
+                                        list_push_back(out, pad + "} do {");
+                                    }
+                                    mir_format_stmts(map_get(stmt, "body"), local_names, globals, depth + 1, out);
+                                    list_push_back(out, pad + "}");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+/// Format a complete MiniIR program into human-readable text.
+fn mir_format(program) {
+    out := list_new();
+    list_push_back(
+        out,
+        "; MiniIR " + map_get(program, "schema_version") + " (" + map_get(program, "main_source") + ")"
+    );
+    globals := map_get(program, "globals");
+    if list_length(globals) > 0 {
+        i := 0;
+        while i < list_length(globals) {
+            g := list_get(globals, i);
+            guard := "";
+            if map_get(g, "needs_init_guard") {
+                guard = " [guarded]";
+            }
+            list_push_back(out, "global @" + map_get(g, "name") + " ; id=" + number_to_text(i) + guard);
+            i = i + 1;
+        }
+    }
+    hosts := map_get(program, "host_calls");
+    if list_length(hosts) > 0 {
+        i := 0;
+        while i < list_length(hosts) {
+            h := list_get(hosts, i);
+            list_push_back(
+                out,
+                "host " + map_get(h, "logical_module") + "::" + map_get(h, "name") + "/"
+                + number_to_text(map_get(h, "arity"))
+            );
+            i = i + 1;
+        }
+    }
+    functions := map_get(program, "functions");
+    i := 0;
+    while i < list_length(functions) {
+        f := list_get(functions, i);
+        list_push_back(out, "");
+        header := "fn " + map_get(f, "name") + "(" + list_join(", ", map_get(f, "params")) + ")";
+        if map_get(f, "captures_args") {
+            header = header + " [fn_args]";
+        }
+        list_push_back(out, header + " {");
+        mir_format_stmts(map_get(f, "body"), map_get(f, "local_names"), globals, 1, out);
+        list_push_back(out, "}");
+        i = i + 1;
+    }
+    return list_join("\n", out) + "\n";
+}

@@ -1,0 +1,113 @@
+/// Verify Stage 3 MiniIR lowering, Selective ANF, validation, and .mir serialization.
+
+import "core/io";
+import "core/list";
+import "core/map";
+import "core/process";
+import "core/text";
+import "compiler/v2/modules";
+import "compiler/v2/check";
+import "compiler/v2/mir";
+import "compiler/v2/lower";
+
+fn fail_test(msg) {
+    io_write_error("FAIL: " + msg + "\n");
+    process_exit(1);
+    return 0;
+}
+
+fn assert_true(cond, msg) {
+    if !cond {
+        fail_test(msg);
+    }
+    return 0;
+}
+
+fn main() {
+    sources := map_new();
+    map_set(
+        sources,
+        "libs/core/demo.mini",
+        "#intrinsic fn demo_hard(x);\n#intrinsic fn demo_soft(a, b) {\n    return a + b;\n}\n"
+    );
+    map_set(
+        sources,
+        "app.mini",
+        "import \"core/demo\";\ng := 1;\nfn check_loop(n) {\n    i := 0;\n    while i < n && demo_hard(i) {\n        i = i + 1;\n    }\n    return demo_soft(i, g);\n}\nfn unused_dead() {\n    return 99;\n}\nif true {\n    local_only := 5;\n    demo_hard(local_only);\n}\nres := check_loop(g);\n"
+    );
+    opts := map_new();
+    map_set(opts, "read_disk", false);
+    map_set(opts, "libs_root", "libs");
+    map_set(opts, "display_name", "app.mini");
+    loaded := modules_load("app.mini", sources, opts);
+    assert_true(map_get(loaded, "ok"), "modules_load ok");
+    checked := check_program(map_get(loaded, "program"), map_new());
+    assert_true(map_get(checked, "ok"), "check_program ok");
+
+    // 1. Lower with soft override enabled -> demo_soft is host call, unused_dead pruned.
+    overrides := map_new();
+    map_set(overrides, "core/demo::demo_soft", true);
+    lopts := map_new();
+    map_set(lopts, "reference", false);
+    map_set(lopts, "host_overrides", overrides);
+    ir := lower_program(map_get(checked, "checked"), lopts);
+    val := mir_validate(ir);
+    assert_true(map_get(val, "ok"), "mir_validate ok");
+
+    // Block-scoped local_only must NOT appear in globals (only g and res).
+    globals := map_get(ir, "globals");
+    assert_true(list_length(globals) == 2, "only depth-0 globals in globals list");
+
+    // Dead function unused_dead must be pruned; demo_soft is host so not in functions.
+    fns := map_get(ir, "functions");
+    has_dead := false;
+    has_soft := false;
+    has_check_loop := false;
+    i := 0;
+    while i < list_length(fns) {
+        fname := map_get(list_get(fns, i), "name");
+        if fname == "unused_dead" {
+            has_dead = true;
+        }
+        if fname == "demo_soft" {
+            has_soft = true;
+        }
+        if fname == "check_loop" {
+            has_check_loop = true;
+        }
+        i = i + 1;
+    }
+    assert_true(!has_dead, "dead function pruned");
+    assert_true(!has_soft, "soft override omitted when host override active");
+    assert_true(has_check_loop, "reachable function kept");
+
+    // 2. Lower with --reference -> demo_soft Mini body IS included.
+    map_set(lopts, "reference", true);
+    ir_ref := lower_program(map_get(checked, "checked"), lopts);
+    assert_true(map_get(mir_validate(ir_ref), "ok"), "reference mir_validate ok");
+    ref_fns := map_get(ir_ref, "functions");
+    has_soft_ref := false;
+    i = 0;
+    while i < list_length(ref_fns) {
+        if map_get(list_get(ref_fns, i), "name") == "demo_soft" {
+            has_soft_ref = true;
+        }
+        i = i + 1;
+    }
+    assert_true(has_soft_ref, "reference mode lowers soft intrinsic Mini body");
+
+    // 3. Round-trip .mir serialization & readable mir_format.
+    serialized := mir_serialize(ir);
+    deser := mir_deserialize(serialized);
+    assert_true(map_get(deser, "ok"), "mir_deserialize ok");
+    assert_true(
+        mir_serialize(map_get(deser, "program")) == serialized,
+        "round-trip serialization deterministic"
+    );
+    formatted := mir_format(ir);
+    assert_true(text_find(formatted, "fn check_loop(n)") >= 0, "mir_format renders function");
+    assert_true(text_find(formatted, "break_unless") >= 0, "mir_format renders while prelude");
+    return 0;
+}
+
+main();
