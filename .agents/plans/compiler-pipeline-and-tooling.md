@@ -372,21 +372,32 @@ standard-library functions (`MiniSTD`) and remove `libc` from the core runtime.
   `text_split`, JSON helpers, etc.) as pure Mini compiled through `MiniIR` so
   compiled `.mir` / `.mbc` artifacts are self-contained and require zero
   `MiniSTD` inside `MiniVM`.
-- **Co-located primitive marker (`// #intrinsic` bridge):** Mark required
-  `MiniRT` / host primitive declarations right next to their `fn` definition in
-  `libs/core/*.mini` using a `// #intrinsic` comment directive (preserving
-  `///` doc-comment attachment for LSP).
-  - **v1 compatibility:** Legacy v1 ignores `// #intrinsic` as a normal line
-    comment (zero syntax change during Stages 1–6).
-  - **v2 single source of truth:** `MiniAST` / `MiniModules` reads
-    `// #intrinsic` directly from the declaration's trivia so required
-    primitives live beside their declarations instead of in a drifting central
-    magic-name list, and `MiniIR` / `MiniCode` lower them cleanly to
-    `MIR_CALL(..., is_host)` / `CALL_HOST(id)`.
-  - **Post-v1 promotion (optional follow-up after Stage 6):** Once v1 is
-    retired, `// #intrinsic` can be promoted into the `fn` declaration header
-    syntax itself as a dedicated, versioned language increment following
-    `docs/evolving-language.md`.
+- **Co-located primitive marker (`/// #intrinsic` doc-comment bridge):** Mark
+  required `MiniRT` / host primitive declarations right inside their `///`
+  doc-comment block in `libs/core/*.mini` as a standalone single-line directive
+  (at the start, middle, or end of the `///` block):
+  ```mini
+  /// Read all standard input as UTF-8 text.
+  /// #intrinsic
+  fn io_read_all() {
+      return process_panic("io_read_all requires a host implementation");
+  }
+  ```
+  - **v1 compatibility:** Legacy v1 treats `/// #intrinsic` as part of the
+    ordinary `///` doc comment without breaking doc-comment attachment (zero
+    syntax change during Stages 1–6).
+  - **v2 single source of truth:** `MiniAST` / `MiniModules` extracts
+    standalone `/// #intrinsic` lines from the declaration's doc block (and
+    strips them from LSP hover prose), so required primitives live beside their
+    declarations instead of in a drifting central magic-name list, and
+    `MiniIR` / `MiniCode` lower them cleanly to `MIR_CALL(..., is_host)` /
+    `CALL_HOST(id)`.
+  - **Post-v1 promotion (after Stage 6):** Once v1 is retired, promote it into
+    bodyless function header syntax as a dedicated, versioned language
+    increment following `docs/evolving-language.md`:
+    ```mini
+    #intrinsic fn io_read_all();
+    ```
 
 ### Stage 5 Verification Gate
 - Core `MiniRT` compiles cleanly with `-std=c11 -Wall -Wextra -Werror` and
