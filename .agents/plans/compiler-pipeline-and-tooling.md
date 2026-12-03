@@ -39,9 +39,12 @@ so that:
    - **Layer 2 — Freestanding `MiniRT` Intrinsics:** Zero-`libc` C11 runtime
      substrate (tagged values, arena/freelist allocator, byte/UTF-8/integer
      primitives, core `list_*`/`map_*`/`text_*`, `value_kind`, `hash_sha256`,
-     and fast `number_mul`/`div`/`mod`/`floor`) — marked via `/// #intrinsic`
-     beside their declarations in `libs/core/*.mini` and shared by AOT `emit-c`,
-     embedded `MiniVM`, and future `wasm32`.
+     and optional fast-path overrides for `number_mul`/`div`/`mod`/`floor`).
+     Hard primitives (no Mini fallback) are marked via `/// #intrinsic` beside
+     their declarations in `libs/core/*.mini`; soft fast-path overrides over
+     real `MiniSTD` bodies are registered by `(canonical_module, name)` and
+     bypassed under `--reference`. Shared by AOT `emit-c`, embedded `MiniVM`,
+     and future `wasm32`.
    - **Layer 3 — Pure `MiniSTD` (`libs/core/`, `libs/util/`):** Ordinary Mini
      algorithms (`list_copy`, `list_reverse`, `text_split`, `json_text`, etc.)
      compiled directly into user programs (`MiniIR` / `MiniCode`) — never
@@ -218,13 +221,18 @@ measured objectively before retiring v1.
 Build the separated frontend in `libs/compiler/v2/` while keeping v1 untouched.
 
 ### 1.1 Pure Non-Exiting `MiniLex` (`libs/compiler/v2/lexer.mini`)
-- Tokenize one source string into tokens with spans and optional comment trivia,
+- Tokenize one source string into tokens with spans and comment trivia,
   returning `{ok, tokens, diagnostics}` with zero `process_exit` calls.
+- Preserve `///` doc-comment trivia during normal compilation (not only under
+  `--comments`) so `MiniAST` attaches doc blocks to declarations for both
+  `/// #intrinsic` extraction and LSP hover docs.
 
 ### 1.2 Pure Syntactic `MiniAST` & `parser.mini` (`libs/compiler/v2/ast.mini`, `parser.mini`)
 - Parse one file's token stream into a pure syntactic `MiniAST` with zero scope
   maps, zero shallow `value_kind` checks, zero `fn_args()` capture tracking,
   zero file-order sorting, and zero raw-token pre-scanning.
+- Attach leading `///` doc-comment blocks to top-level `fn` declarations in the
+  AST (ignoring ordinary `//` comments during syntax parsing).
 - Parse `import "path";` contextually as a top-level AST item (supporting
   interleaved imports between top-level statements and rejecting block-level
   imports with `"import must be top-level"`).
@@ -233,14 +241,43 @@ Build the separated frontend in `libs/compiler/v2/` while keeping v1 untouched.
   rescanning tokens.
 - Return `{ok, ast, diagnostics}` with error recovery where practical.
 
-### 1.3 Per-File `MiniModules` (`libs/compiler/v2/modules.mini`)
+### 1.3 Per-File `MiniModules` (`libs/compiler/v2/modules.mini`) & `/// #intrinsic` Marker
 - Replace `lex_expand_imports` token-list splicing with per-file parsing: each
   imported file is lexed and parsed once into its own `MiniAST` by walking
   parsed `AST_IMPORT` items.
 - Accept an in-memory source-map / reader adapter (no hardcoded `file_read`).
 - Build a lightweight `DeclIndex` (canonical module path, top-level `fn`
   declarations, top-level bindings, file order, and extracted `/// #intrinsic`
-  markers) and postorder initialization list without scanning raw tokens.
+  flags) and postorder initialization list without scanning raw tokens.
+- **Co-located hard-primitive marker (`/// #intrinsic` doc-comment bridge):**
+  Hard `MiniRT` / host primitives (functions with no pure-Mini fallback, whose
+  v1 body is `process_panic(...)`) are marked inside their `///` doc-comment
+  block in `libs/core/*.mini` as a standalone single-line directive (at the
+  start, middle, or end of the `///` block):
+  ```mini
+  /// Read all standard input as UTF-8 text.
+  /// #intrinsic
+  fn io_read_all() {
+      return process_panic("io_read_all requires a host implementation");
+  }
+  ```
+  - **v1 compatibility:** Legacy v1 treats `/// #intrinsic` as part of the
+    ordinary `///` doc comment without breaking doc-comment attachment (zero
+    syntax change during Stages 1–6).
+  - **Hard primitives vs. soft overrides:** `/// #intrinsic` marks **hard
+    primitives only** (cannot run pure Mini under `--reference`). Soft
+    fast-path overrides over real `MiniSTD` bodies (`number_mul`/`div`/`mod`/
+    `floor`, `text_find_from`, `text_slice`, `list_copy`, etc.) remain unmarked
+    ordinary Mini functions with optional `(canonical_module, name)` fast
+    overrides bypassed under `--reference`.
+  - **LSP prose:** Strip standalone `/// #intrinsic` lines when rendering hover
+    documentation.
+  - **Post-v1 promotion (after Stage 6):** Once v1 is retired, promote hard
+    primitives into bodyless declaration syntax as a dedicated, versioned
+    language increment following `docs/evolving-language.md`:
+    ```mini
+    #intrinsic fn io_read_all();
+    ```
 
 ### 1.4 Standalone `MiniCheck` (`libs/compiler/v2/check.mini`)
 - Perform all semantic validation over `MiniModules`:
@@ -394,6 +431,10 @@ Mini) that owns all target-neutral lowering once.
   ```
 - Use `MiniIR` kind hints to skip redundant `.kind != MINI_ID(kind_*)` checks
   where statically known.
+- **Callee-prologue `0`-padding in C host wrappers:** Ensure all `MiniRT` / C
+  host intrinsic wrappers read missing arguments (`params.count <= i`) as
+  numeric `0` rather than failing with `return 1` (preserving cases such as
+  `024-002-list-at-missing-index.mini`).
 - **Embeddable C library mode (`--library` / `#ifndef MINI_NO_MAIN`):** Support
   emitting generated C without `int main(int argc, char **argv)` plus a clean
   C-callable entry API in the companion `.h` so Stage 7.3 can produce real
@@ -403,6 +444,9 @@ Mini) that owns all target-neutral lowering once.
 - Emit readable JavaScript directly from `MiniIR` (Selective ANF keeps pure
   expressions nested; emit clean `while (cond)` when `cond_prelude_stmts` is
   empty; support `--reference` mode and safe single-evaluation inline lowering).
+- **Callee-prologue `0`-padding in JS:** Emit JS default parameters
+  (`function f(a = 0, b = 0)`) and default missing arguments to `0` in JS host
+  wrappers — preserving exact `arguments.length` for `fn_args()`.
 - Support **both** `--program-only` output modes via flags for CLI and browser
   playground inspection:
   - `--program-only` / `--program-only=ast`: emits clean source-shape JS
@@ -456,37 +500,16 @@ runtime.
   (avoiding $O(|b|)$ repeated-addition loops in `MiniVM`/`emit-c`, while
   `--reference` retains `libs/core/number.mini`).
 
-### 5.2 Pure `MiniSTD` (`libs/core/`) & `/// #intrinsic` Marker Bridge
+### 5.2 Pure `MiniSTD` (`libs/core/`) & `/// #intrinsic` Audit
 - Keep algorithmic library functions (`list_contains`, `list_reverse`,
   `text_split`, JSON helpers, etc.) as pure Mini compiled through `MiniIR` so
   compiled `.mir` / `.mbc` artifacts are self-contained and require zero
   `MiniSTD` inside `MiniVM`.
-- **Co-located primitive marker (`/// #intrinsic` doc-comment bridge):** Mark
-  required `MiniRT` / host primitive declarations right inside their `///`
-  doc-comment block in `libs/core/*.mini` as a standalone single-line directive
-  (at the start, middle, or end of the `///` block):
-  ```mini
-  /// Read all standard input as UTF-8 text.
-  /// #intrinsic
-  fn io_read_all() {
-      return process_panic("io_read_all requires a host implementation");
-  }
-  ```
-  - **v1 compatibility:** Legacy v1 treats `/// #intrinsic` as part of the
-    ordinary `///` doc comment without breaking doc-comment attachment (zero
-    syntax change during Stages 1–6).
-  - **v2 single source of truth:** `MiniAST` / `MiniModules` extracts
-    standalone `/// #intrinsic` lines from the declaration's doc block (and
-    strips them from LSP hover prose), so required primitives live beside their
-    declarations instead of in a drifting central magic-name list, and
-    `MiniIR` / `MiniCode` lower them cleanly to `MIR_CALL(..., is_host)` /
-    `CALL_HOST(id)`.
-  - **Post-v1 promotion (after Stage 6):** Once v1 is retired, promote it into
-    bodyless function header syntax as a dedicated, versioned language
-    increment following `docs/evolving-language.md`:
-    ```mini
-    #intrinsic fn io_read_all();
-    ```
+- Audit `libs/core/*.mini` so every hard `MiniRT`/host primitive carries the
+  `/// #intrinsic` doc-comment marker defined in Stage 1.3, while all
+  `--reference`-bypassable fast overrides (`number_mul`/`div`/`mod`/`floor`,
+  `text_find_from`, `text_slice`, etc.) retain real pure-Mini bodies and are
+  registered separately by `(canonical_module, name)`.
 
 ### Stage 5 Verification Gate
 - Core `MiniRT` compiles cleanly with `-std=c11 -Wall -Wextra -Werror` and
@@ -547,10 +570,12 @@ compiler across three footprint tiers (superseding the runner design in
 ### 7.1 `MiniCode` Bytecode Compiler (`libs/compiler/bytecode.mini`)
 - One-way lowering (~80–120 lines) from structured `MiniIR` to a compact ~20-opcode
   stack bytecode (`.mbc`):
-  `PUSH_CONST`, `LOAD_LOCAL`, `STORE_LOCAL`, `LOAD_GLOBAL`, `STORE_GLOBAL`,
-  `ADD_NUM`, `ADD_TEXT`, `ADD_DYN`, `SUB`, `EQ`, `LT`, `LE`, `GT`, `GE`, `NOT`,
-  `CHECK_BOOL`, `JMP`, `JMP_IF_FALSE`, `CALL`, `CALL_HOST`, `FN_ARGS`, `POP`,
-  `RET`.
+  `PUSH_CONST`, `LOAD_LOCAL`, `STORE_LOCAL`, `LOAD_GLOBAL`,
+  `LOAD_GLOBAL_CHECKED` (enforcing `check_init` parity with `MiniIR` on
+  conditionally executed global reads), `STORE_GLOBAL`, `ADD_NUM`, `ADD_TEXT`,
+  `ADD_DYN`, `SUB`, `EQ`, `NEQ` (or `EQ` + `NOT`), `LT`, `LE`, `GT`, `GE`,
+  `NOT`, `CHECK_BOOL`, `JMP`, `JMP_IF_FALSE`, `CALL`, `CALL_HOST`, `FN_ARGS`,
+  `POP`, `RET`.
 - Use a bitwise-free binary/byte-list framing format (div/mod varint encoding
   using fast `MiniRT` integer ops) since Mini has no bitwise operators.
 - Reachable `MiniSTD` functions are already compiled into `.mbc`, so `.mbc` is
