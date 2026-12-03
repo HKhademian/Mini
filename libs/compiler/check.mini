@@ -56,56 +56,67 @@ fn check_expression(state, node) {
         return "boolean";
     }
     if kind == AST_BINARY {
-        left_kind := check_expression(state, map_get(node, "left"));
-        right_kind := check_expression(state, map_get(node, "right"));
-        op := map_get(node, "operator");
-        anchor := node;
-        if map_has(node, "operator_token") {
-            anchor = map_get(node, "operator_token");
+        chain := list_new();
+        cur := node;
+        while cur != 0 && value_is_map(cur) && map_get(cur, "node_kind") == AST_BINARY {
+            list_push_back(chain, cur);
+            cur = map_get(cur, "left");
         }
-        if op == "||" || op == "&&" {
-            if (left_kind != "boolean" && left_kind != "unknown") || (right_kind != "boolean" && right_kind != "unknown") {
-                check_error(state, anchor, op + " needs booleans");
+        left_kind := check_expression(state, cur);
+        idx := list_length(chain) - 1;
+        while idx >= 0 {
+            bnode := list_get(chain, idx);
+            right_kind := check_expression(state, map_get(bnode, "right"));
+            op := map_get(bnode, "operator");
+            anchor := bnode;
+            if map_has(bnode, "operator_token") {
+                anchor = map_get(bnode, "operator_token");
             }
-            map_set(node, "value_kind", "boolean");
-            return "boolean";
+            res_kind := "unknown";
+            if op == "||" || op == "&&" {
+                if (left_kind != "boolean" && left_kind != "unknown") || (right_kind != "boolean" && right_kind != "unknown") {
+                    check_error(state, anchor, op + " needs booleans");
+                }
+                res_kind = "boolean";
+            } else {
+                if op == "==" || op == "!=" {
+                    if left_kind == "list" || right_kind == "list" || left_kind == "map" || right_kind == "map"
+                        || (left_kind != "unknown" && right_kind != "unknown" && left_kind != right_kind) {
+                        check_error(state, anchor, "equality needs matching scalar kinds");
+                    }
+                    res_kind = "boolean";
+                } else {
+                    if op == "<" || op == "<=" || op == ">" || op == ">=" {
+                        if (left_kind != "number" && left_kind != "unknown") || (right_kind != "number" && right_kind != "unknown") {
+                            check_error(state, anchor, "comparison needs numbers");
+                        }
+                        res_kind = "boolean";
+                    } else {
+                        if op == "-" {
+                            if (left_kind != "number" && left_kind != "unknown") || (right_kind != "number" && right_kind != "unknown") {
+                                check_error(state, anchor, "- needs two numbers");
+                            }
+                            res_kind = "number";
+                        } else {
+                            if op == "+" {
+                                if !check_additive_kind(left_kind) || !check_additive_kind(right_kind)
+                                    || (left_kind != "unknown" && right_kind != "unknown" && left_kind != right_kind) {
+                                    check_error(state, anchor, "+ needs two numbers or two texts");
+                                }
+                                res_kind = left_kind;
+                                if left_kind == "unknown" {
+                                    res_kind = right_kind;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            map_set(bnode, "value_kind", res_kind);
+            left_kind = res_kind;
+            idx = idx - 1;
         }
-        if op == "==" || op == "!=" {
-            if left_kind == "list" || right_kind == "list" || left_kind == "map" || right_kind == "map"
-                || (left_kind != "unknown" && right_kind != "unknown" && left_kind != right_kind) {
-                check_error(state, anchor, "equality needs matching scalar kinds");
-            }
-            map_set(node, "value_kind", "boolean");
-            return "boolean";
-        }
-        if op == "<" || op == "<=" || op == ">" || op == ">=" {
-            if (left_kind != "number" && left_kind != "unknown") || (right_kind != "number" && right_kind != "unknown") {
-                check_error(state, anchor, "comparison needs numbers");
-            }
-            map_set(node, "value_kind", "boolean");
-            return "boolean";
-        }
-        if op == "-" {
-            if (left_kind != "number" && left_kind != "unknown") || (right_kind != "number" && right_kind != "unknown") {
-                check_error(state, anchor, "- needs two numbers");
-            }
-            map_set(node, "value_kind", "number");
-            return "number";
-        }
-        if op == "+" {
-            if !check_additive_kind(left_kind) || !check_additive_kind(right_kind)
-                || (left_kind != "unknown" && right_kind != "unknown" && left_kind != right_kind) {
-                check_error(state, anchor, "+ needs two numbers or two texts");
-            }
-            result_kind := left_kind;
-            if left_kind == "unknown" {
-                result_kind = right_kind;
-            }
-            map_set(node, "value_kind", result_kind);
-            return result_kind;
-        }
-        map_set(node, "value_kind", "unknown");
-        return "unknown";
+        return left_kind;
     }
     if kind == AST_FN_ARGS {
         in_fn := map_get(state, "in_function");

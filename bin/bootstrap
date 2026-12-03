@@ -99,20 +99,43 @@ function path_temp_directory() {
   const os = process.getBuiltinModule("node:os");
   return fs.mkdtempSync(os.tmpdir() + "/mini-");
 }
+let $mini_tc_s = "", $mini_tc_v = true;
+const $mini_tc = new Map();
+function $mini_text(s) {
+  if (s === $mini_tc_s) return $mini_tc_v;
+  const len = s.length;
+  if (len < 32) {
+    for (let i = 0; i < len; i++) {
+      if ((s.charCodeAt(i) & 0xF800) === 0xD800) return Array.from(s);
+    }
+    return true;
+  }
+  let v = $mini_tc.get(s);
+  if (v === undefined) {
+    v = /[\uD800-\uDFFF]/.test(s) ? Array.from(s) : true;
+    if ($mini_tc.size >= 64) $mini_tc.clear();
+    $mini_tc.set(s, v);
+  }
+  $mini_tc_s = s;
+  $mini_tc_v = v;
+  return v;
+}
 function text_length(source = 0) {
   if (typeof source !== "string") {
     return 0;
   }
-  if (!/[\uD800-\uDFFF]/.test(source)) {
+  if (source.length <= 1) {
     return source.length;
   }
-  return Array.from(source).length;
+  const info = $mini_text(source);
+  return info === true ? source.length : info.length;
 }
 function text_slice(source = 0, start = 0, end = 0) {
   if (typeof source !== "string" || !Number.isInteger(start) || !Number.isInteger(end)) {
     return "";
   }
-  if (!/[\uD800-\uDFFF]/.test(source)) {
+  const info = $mini_text(source);
+  if (info === true) {
     const len = source.length;
     if (start < 0) start = len + start;
     if (end < 0) end = len + end;
@@ -122,14 +145,14 @@ function text_slice(source = 0, start = 0, end = 0) {
     if (end > len) end = len;
     return end <= start ? "" : source.slice(start, end);
   }
-  const characters = Array.from(source);
-  if (start < 0) start = characters.length + start;
-  if (end < 0) end = characters.length + end;
+  const len = info.length;
+  if (start < 0) start = len + start;
+  if (end < 0) end = len + end;
   if (start < 0) start = 0;
   if (end < 0) end = 0;
-  if (start > characters.length) start = characters.length;
-  if (end > characters.length) end = characters.length;
-  return end <= start ? "" : characters.slice(start, end).join("");
+  if (start > len) start = len;
+  if (end > len) end = len;
+  return end <= start ? "" : info.slice(start, end).join("");
 }
 function file_write(path = 0, text = 0) {
   process.getBuiltinModule("node:fs").writeFileSync(path, text, "utf8");
@@ -139,10 +162,14 @@ function text_get(source = 0, index = 0) {
   if (typeof source !== "string" || !Number.isInteger(index) || index < 0) {
     return "";
   }
-  if (!/[\uD800-\uDFFF]/.test(source)) {
+  if (source.length === 1) {
+    return index === 0 ? source : "";
+  }
+  const info = $mini_text(source);
+  if (info === true) {
     return index < source.length ? source[index] : "";
   }
-  return Array.from(source)[index] ?? "";
+  return info[index] ?? "";
 }
 function value_kind(value = 0) {
   if (typeof value === "string") {
@@ -254,8 +281,7 @@ function text_find(source = 0, needle = 0) {
   if (found <= 0) {
     return found;
   }
-  const prefix = source.slice(0, found);
-  return !/[\uD800-\uDFFF]/.test(prefix) ? found : Array.from(prefix).length;
+  return $mini_text(source) === true ? found : Array.from(source.slice(0, found)).length;
 }
 function number_to_text(value = 0) {
   if (typeof value !== "number" || !Number.isSafeInteger(value)) {
@@ -409,17 +435,14 @@ function text_find_from(source = 0, needle = 0, start = 0) {
   if (start < 0) {
     start = 0;
   }
-  if (!/[\uD800-\uDFFF]/.test(source)) {
-    if (start > source.length) {
-      return -1;
-    }
-    return source.indexOf(needle, start);
+  const info = $mini_text(source);
+  if (info === true) {
+    return start > source.length ? -1 : source.indexOf(needle, start);
   }
-  const chars = Array.from(source);
-  if (start > chars.length) {
+  if (start > info.length) {
     return -1;
   }
-  const rest = chars.slice(start).join("");
+  const rest = info.slice(start).join("");
   const found = rest.indexOf(needle);
   if (found < 0) {
     return -1;
@@ -2485,164 +2508,185 @@ function check_expression(state = 0, node = 0) {
         return "boolean";
     }
     if ((kind === $mini_global($init_19, AST_BINARY, "AST_BINARY"))) {
-        let left_kind = check_expression(state, map_get(node, "left"));
-        let right_kind = check_expression(state, map_get(node, "right"));
-        let op$14 = map_get(node, "operator");
-        let anchor = node;
-        if ($mini_bool(map_has(node, "operator_token"))) {
-            anchor = map_get(node, "operator_token");
+        let chain = list_new();
+        let cur = node;
+        for (;;) {
+            let $sc14$14 = false;
+            if ((cur !== 0)) {
+                $sc14$14 = value_is_map(cur);
+            }
+            let $sc15$15 = false;
+            if ($sc14$14) {
+                let $t16$16 = map_get(cur, "node_kind");
+                $sc15$15 = ($t16$16 === $mini_global($init_19, AST_BINARY, "AST_BINARY"));
+            }
+            if (!($sc15$15)) break;
+            list_push_back(chain, cur);
+            cur = map_get(cur, "left");
         }
-        let $sc16$16 = true;
-        if ((op$14 === "||")) {
-        } else {
-            $sc16$16 = (op$14 === "&&");
-        }
-        if ($sc16$16) {
-            let $sc17$17 = false;
-            if ((left_kind !== "boolean")) {
-                $sc17$17 = (left_kind !== "unknown");
+        let left_kind = check_expression(state, cur);
+        let idx = ((chain).length - 1);
+        while ((idx >= 0)) {
+            let bnode = list_get(chain, idx);
+            let right_kind = check_expression(state, map_get(bnode, "right"));
+            let op$21 = map_get(bnode, "operator");
+            let anchor = bnode;
+            if ($mini_bool(map_has(bnode, "operator_token"))) {
+                anchor = map_get(bnode, "operator_token");
             }
-            let $sc18$18 = true;
-            if ($sc17$17) {
-            } else {
-                let $sc19$19 = false;
-                if ((right_kind !== "boolean")) {
-                    $sc19$19 = (right_kind !== "unknown");
-                }
-                $sc18$18 = $sc19$19;
-            }
-            if ($sc18$18) {
-                check_error(state, anchor, (op$14 + " needs booleans"));
-            }
-            map_set(node, "value_kind", "boolean");
-            return "boolean";
-        }
-        let $sc20$20 = true;
-        if ((op$14 === "==")) {
-        } else {
-            $sc20$20 = (op$14 === "!=");
-        }
-        if ($sc20$20) {
-            let $sc21$21 = true;
-            if ((left_kind === "list")) {
-            } else {
-                $sc21$21 = (right_kind === "list");
-            }
-            let $sc22$22 = true;
-            if ($sc21$21) {
-            } else {
-                $sc22$22 = (left_kind === "map");
-            }
-            let $sc23$23 = true;
-            if ($sc22$22) {
-            } else {
-                $sc23$23 = (right_kind === "map");
-            }
+            let res_kind = "unknown";
             let $sc24$24 = true;
-            if ($sc23$23) {
+            if ((op$21 === "||")) {
             } else {
-                let $sc25$25 = false;
-                if ((left_kind !== "unknown")) {
-                    $sc25$25 = (right_kind !== "unknown");
-                }
-                let $sc26$26 = false;
-                if ($sc25$25) {
-                    $sc26$26 = (left_kind !== right_kind);
-                }
-                $sc24$24 = $sc26$26;
+                $sc24$24 = (op$21 === "&&");
             }
             if ($sc24$24) {
-                check_error(state, anchor, "equality needs matching scalar kinds");
-            }
-            map_set(node, "value_kind", "boolean");
-            return "boolean";
-        }
-        let $sc27$27 = true;
-        if ((op$14 === "<")) {
-        } else {
-            $sc27$27 = (op$14 === "<=");
-        }
-        let $sc28$28 = true;
-        if ($sc27$27) {
-        } else {
-            $sc28$28 = (op$14 === ">");
-        }
-        let $sc29$29 = true;
-        if ($sc28$28) {
-        } else {
-            $sc29$29 = (op$14 === ">=");
-        }
-        if ($sc29$29) {
-            let $sc30$30 = false;
-            if ((left_kind !== "number")) {
-                $sc30$30 = (left_kind !== "unknown");
-            }
-            let $sc31$31 = true;
-            if ($sc30$30) {
-            } else {
-                let $sc32$32 = false;
-                if ((right_kind !== "number")) {
-                    $sc32$32 = (right_kind !== "unknown");
+                let $sc25$25 = false;
+                if ((left_kind !== "boolean")) {
+                    $sc25$25 = (left_kind !== "unknown");
                 }
-                $sc31$31 = $sc32$32;
-            }
-            if ($sc31$31) {
-                check_error(state, anchor, "comparison needs numbers");
-            }
-            map_set(node, "value_kind", "boolean");
-            return "boolean";
-        }
-        if ((op$14 === "-")) {
-            let $sc33$33 = false;
-            if ((left_kind !== "number")) {
-                $sc33$33 = (left_kind !== "unknown");
-            }
-            let $sc34$34 = true;
-            if ($sc33$33) {
-            } else {
-                let $sc35$35 = false;
-                if ((right_kind !== "number")) {
-                    $sc35$35 = (right_kind !== "unknown");
+                let $sc26$26 = true;
+                if ($sc25$25) {
+                } else {
+                    let $sc27$27 = false;
+                    if ((right_kind !== "boolean")) {
+                        $sc27$27 = (right_kind !== "unknown");
+                    }
+                    $sc26$26 = $sc27$27;
                 }
-                $sc34$34 = $sc35$35;
-            }
-            if ($sc34$34) {
-                check_error(state, anchor, "- needs two numbers");
-            }
-            map_set(node, "value_kind", "number");
-            return "number";
-        }
-        if ((op$14 === "+")) {
-            let $sc36$36 = true;
-            if ((!check_additive_kind(left_kind))) {
-            } else {
-                $sc36$36 = (!check_additive_kind(right_kind));
-            }
-            let $sc37$37 = true;
-            if ($sc36$36) {
-            } else {
-                let $sc38$38 = false;
-                if ((left_kind !== "unknown")) {
-                    $sc38$38 = (right_kind !== "unknown");
+                if ($sc26$26) {
+                    check_error(state, anchor, (op$21 + " needs booleans"));
                 }
-                let $sc39$39 = false;
-                if ($sc38$38) {
-                    $sc39$39 = (left_kind !== right_kind);
+                res_kind = "boolean";
+            } else {
+                let $sc28$28 = true;
+                if ((op$21 === "==")) {
+                } else {
+                    $sc28$28 = (op$21 === "!=");
                 }
-                $sc37$37 = $sc39$39;
+                if ($sc28$28) {
+                    let $sc29$29 = true;
+                    if ((left_kind === "list")) {
+                    } else {
+                        $sc29$29 = (right_kind === "list");
+                    }
+                    let $sc30$30 = true;
+                    if ($sc29$29) {
+                    } else {
+                        $sc30$30 = (left_kind === "map");
+                    }
+                    let $sc31$31 = true;
+                    if ($sc30$30) {
+                    } else {
+                        $sc31$31 = (right_kind === "map");
+                    }
+                    let $sc32$32 = true;
+                    if ($sc31$31) {
+                    } else {
+                        let $sc33$33 = false;
+                        if ((left_kind !== "unknown")) {
+                            $sc33$33 = (right_kind !== "unknown");
+                        }
+                        let $sc34$34 = false;
+                        if ($sc33$33) {
+                            $sc34$34 = (left_kind !== right_kind);
+                        }
+                        $sc32$32 = $sc34$34;
+                    }
+                    if ($sc32$32) {
+                        check_error(state, anchor, "equality needs matching scalar kinds");
+                    }
+                    res_kind = "boolean";
+                } else {
+                    let $sc35$35 = true;
+                    if ((op$21 === "<")) {
+                    } else {
+                        $sc35$35 = (op$21 === "<=");
+                    }
+                    let $sc36$36 = true;
+                    if ($sc35$35) {
+                    } else {
+                        $sc36$36 = (op$21 === ">");
+                    }
+                    let $sc37$37 = true;
+                    if ($sc36$36) {
+                    } else {
+                        $sc37$37 = (op$21 === ">=");
+                    }
+                    if ($sc37$37) {
+                        let $sc38$38 = false;
+                        if ((left_kind !== "number")) {
+                            $sc38$38 = (left_kind !== "unknown");
+                        }
+                        let $sc39$39 = true;
+                        if ($sc38$38) {
+                        } else {
+                            let $sc40$40 = false;
+                            if ((right_kind !== "number")) {
+                                $sc40$40 = (right_kind !== "unknown");
+                            }
+                            $sc39$39 = $sc40$40;
+                        }
+                        if ($sc39$39) {
+                            check_error(state, anchor, "comparison needs numbers");
+                        }
+                        res_kind = "boolean";
+                    } else {
+                        if ((op$21 === "-")) {
+                            let $sc41$41 = false;
+                            if ((left_kind !== "number")) {
+                                $sc41$41 = (left_kind !== "unknown");
+                            }
+                            let $sc42$42 = true;
+                            if ($sc41$41) {
+                            } else {
+                                let $sc43$43 = false;
+                                if ((right_kind !== "number")) {
+                                    $sc43$43 = (right_kind !== "unknown");
+                                }
+                                $sc42$42 = $sc43$43;
+                            }
+                            if ($sc42$42) {
+                                check_error(state, anchor, "- needs two numbers");
+                            }
+                            res_kind = "number";
+                        } else {
+                            if ((op$21 === "+")) {
+                                let $sc44$44 = true;
+                                if ((!check_additive_kind(left_kind))) {
+                                } else {
+                                    $sc44$44 = (!check_additive_kind(right_kind));
+                                }
+                                let $sc45$45 = true;
+                                if ($sc44$44) {
+                                } else {
+                                    let $sc46$46 = false;
+                                    if ((left_kind !== "unknown")) {
+                                        $sc46$46 = (right_kind !== "unknown");
+                                    }
+                                    let $sc47$47 = false;
+                                    if ($sc46$46) {
+                                        $sc47$47 = (left_kind !== right_kind);
+                                    }
+                                    $sc45$45 = $sc47$47;
+                                }
+                                if ($sc45$45) {
+                                    check_error(state, anchor, "+ needs two numbers or two texts");
+                                }
+                                res_kind = left_kind;
+                                if ((left_kind === "unknown")) {
+                                    res_kind = right_kind;
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            if ($sc37$37) {
-                check_error(state, anchor, "+ needs two numbers or two texts");
-            }
-            let result_kind = left_kind;
-            if ((left_kind === "unknown")) {
-                result_kind = right_kind;
-            }
-            map_set(node, "value_kind", result_kind);
-            return result_kind;
+            map_set(bnode, "value_kind", res_kind);
+            left_kind = res_kind;
+            idx = (idx - 1);
         }
-        map_set(node, "value_kind", "unknown");
-        return "unknown";
+        return left_kind;
     }
     if ((kind === $mini_global($init_17, AST_FN_ARGS, "AST_FN_ARGS"))) {
         let in_fn = map_get(state, "in_function");
@@ -2659,18 +2703,18 @@ function check_expression(state = 0, node = 0) {
     if ((kind === $mini_global($init_16, AST_CALL, "AST_CALL"))) {
         let callee = map_get(node, "callee");
         let functions = map_get(state, "functions");
-        let anchor$45 = node;
+        let anchor$52 = node;
         if ($mini_bool(map_has(node, "callee_token"))) {
-            anchor$45 = map_get(node, "callee_token");
+            anchor$52 = map_get(node, "callee_token");
         }
-        let result_kind$46 = "unknown";
+        let result_kind = "unknown";
         if ((!$mini_bool(map_has(functions, callee)))) {
-            check_error(state, anchor$45, ("unknown function " + callee));
+            check_error(state, anchor$52, ("unknown function " + callee));
         } else {
             let fn_info = map_get(functions, callee);
             map_set(node, "resolved_module", map_get(fn_info, "canonical_module"));
             if ($mini_bool(map_has(fn_info, "result_kind"))) {
-                result_kind$46 = map_get(fn_info, "result_kind");
+                result_kind = map_get(fn_info, "result_kind");
             }
         }
         let args = map_get(node, "arguments");
@@ -2679,8 +2723,8 @@ function check_expression(state = 0, node = 0) {
             check_expression(state, list_get(args, i));
             i = (i + 1);
         }
-        map_set(node, "value_kind", result_kind$46);
-        return result_kind$46;
+        map_set(node, "value_kind", result_kind);
+        return result_kind;
     }
     if ((kind === $mini_global($init_15, AST_NAME, "AST_NAME"))) {
         let name = map_get(node, "name");
@@ -3145,8 +3189,28 @@ function lower_mark_expr(reach = 0, node = 0) {
         return 0;
     }
     if ((kind === $mini_global($init_19, AST_BINARY, "AST_BINARY"))) {
-        lower_mark_expr(reach, map_get(node, "left"));
-        lower_mark_expr(reach, map_get(node, "right"));
+        let chain = list_new();
+        let cur = node;
+        for (;;) {
+            let $sc6$6 = false;
+            if ((cur !== 0)) {
+                $sc6$6 = value_is_map(cur);
+            }
+            let $sc7$7 = false;
+            if ($sc6$6) {
+                let $t8$8 = map_get(cur, "node_kind");
+                $sc7$7 = ($t8$8 === $mini_global($init_19, AST_BINARY, "AST_BINARY"));
+            }
+            if (!($sc7$7)) break;
+            list_push_back(chain, cur);
+            cur = map_get(cur, "left");
+        }
+        lower_mark_expr(reach, cur);
+        let idx = ((chain).length - 1);
+        while ((idx >= 0)) {
+            lower_mark_expr(reach, map_get(list_get(chain, idx), "right"));
+            idx = (idx - 1);
+        }
         return 0;
     }
     if ((kind === $mini_global($init_16, AST_CALL, "AST_CALL"))) {
@@ -3247,6 +3311,36 @@ function lower_mark_function(reach = 0, name = 0) {
     }
     return 0;
 }
+function lower_expr_binary_chain(ctx = 0, fn_ctx = 0, chain = 0, leaf_node = 0, out_stmts = 0) {
+    let acc_expr = lower_expr(ctx, fn_ctx, leaf_node, out_stmts);
+    let idx = ((chain).length - 1);
+    while ((idx >= 0)) {
+        let bnode = list_get(chain, idx);
+        let op = map_get(bnode, "operator");
+        let left_node = map_get(bnode, "left");
+        let right_node = map_get(bnode, "right");
+        let right_stmts = list_new();
+        let right_expr = lower_expr(ctx, fn_ctx, right_node, right_stmts);
+        let $sc13$13 = true;
+        if (((right_stmts).length > 0)) {
+        } else {
+            $sc13$13 = (!lower_is_leaf(right_expr));
+        }
+        if ($sc13$13) {
+            acc_expr = lower_hoist_temp(fn_ctx, acc_expr, out_stmts);
+        }
+        let i = 0;
+        while ((i < (right_stmts).length)) {
+            list_push_back(out_stmts, list_get(right_stmts, i));
+            i = (i + 1);
+        }
+        let $t15$15 = lower_kind_hint(left_node);
+        let $t16$16 = lower_kind_hint(right_node);
+        acc_expr = mir_binary(op, acc_expr, right_expr, $t15$15, $t16$16, lower_kind_hint(bnode));
+        idx = (idx - 1);
+    }
+    return acc_expr;
+}
 function lower_expr(ctx = 0, fn_ctx = 0, node = 0, out_stmts = 0) {
     let kind = map_get(node, "node_kind");
     if ((kind === $mini_global($init_20, AST_GROUP, "AST_GROUP"))) {
@@ -3320,78 +3414,85 @@ function lower_expr(ctx = 0, fn_ctx = 0, node = 0, out_stmts = 0) {
             }
             return mir_local(res_slot);
         }
-        let left_stmts = list_new();
-        let left_expr = lower_expr(ctx, fn_ctx, left_node, left_stmts);
-        let right_stmts = list_new();
-        let right_expr = lower_expr(ctx, fn_ctx, right_node, right_stmts);
-        let i = 0;
-        while ((i < (left_stmts).length)) {
-            list_push_back(out_stmts, list_get(left_stmts, i));
-            i = (i + 1);
+        let chain = list_new();
+        let cur = node;
+        for (;;) {
+            let $sc29$29 = false;
+            if ((cur !== 0)) {
+                $sc29$29 = value_is_map(cur);
+            }
+            let $sc30$30 = false;
+            if ($sc29$29) {
+                let $t31$31 = map_get(cur, "node_kind");
+                $sc30$30 = ($t31$31 === $mini_global($init_19, AST_BINARY, "AST_BINARY"));
+            }
+            if (!($sc30$30)) break;
+            let cop = map_get(cur, "operator");
+            let $sc33$33 = true;
+            if ((cop === "&&")) {
+            } else {
+                $sc33$33 = (cop === "||");
+            }
+            if ($sc33$33) {
+                let cur_stop = true;
+                if (cur_stop) {
+                    let idx_break = (chain).length;
+                    if ((idx_break >= 0)) {
+                        return lower_expr_binary_chain(ctx, fn_ctx, chain, cur, out_stmts);
+                    }
+                }
+            }
+            list_push_back(chain, cur);
+            cur = map_get(cur, "left");
         }
-        let $sc32$32 = true;
-        if (((right_stmts).length > 0)) {
-        } else {
-            $sc32$32 = (!lower_is_leaf(right_expr));
-        }
-        if ($sc32$32) {
-            left_expr = lower_hoist_temp(fn_ctx, left_expr, out_stmts);
-        }
-        i = 0;
-        while ((i < (right_stmts).length)) {
-            list_push_back(out_stmts, list_get(right_stmts, i));
-            i = (i + 1);
-        }
-        let $t33$33 = lower_kind_hint(left_node);
-        let $t34$34 = lower_kind_hint(right_node);
-        return mir_binary(op, left_expr, right_expr, $t33$33, $t34$34, lower_kind_hint(node));
+        return lower_expr_binary_chain(ctx, fn_ctx, chain, cur, out_stmts);
     }
     if ((kind === $mini_global($init_16, AST_CALL, "AST_CALL"))) {
         let callee = map_get(node, "callee");
         let functions = map_get(ctx, "functions");
         let fn_info = map_get(functions, callee);
-        let $t38$38 = map_get(ctx, "reference");
-        let is_host = lower_is_host_function(fn_info, $t38$38, map_get(ctx, "host_overrides"));
+        let $t39$39 = map_get(ctx, "reference");
+        let is_host = lower_is_host_function(fn_info, $t39$39, map_get(ctx, "host_overrides"));
         let args = map_get(node, "arguments");
         let arg_count = (args).length;
         let arg_stmts_list = list_new();
         let arg_exprs = list_new();
         let last_impure = (-1);
-        let i$45 = 0;
-        while ((i$45 < arg_count)) {
+        let i = 0;
+        while ((i < arg_count)) {
             let a_stmts = list_new();
-            let a_expr = lower_expr(ctx, fn_ctx, list_get(args, i$45), a_stmts);
-            let $sc48$48 = true;
+            let a_expr = lower_expr(ctx, fn_ctx, list_get(args, i), a_stmts);
+            let $sc49$49 = true;
             if (((a_stmts).length > 0)) {
             } else {
-                $sc48$48 = (!lower_is_leaf(a_expr));
+                $sc49$49 = (!lower_is_leaf(a_expr));
             }
-            if ($sc48$48) {
-                last_impure = i$45;
+            if ($sc49$49) {
+                last_impure = i;
             }
             list_push_back(arg_stmts_list, a_stmts);
             list_push_back(arg_exprs, a_expr);
-            i$45 = (i$45 + 1);
+            i = (i + 1);
         }
         let final_args = list_new();
-        i$45 = 0;
-        while ((i$45 < arg_count)) {
-            let a_stmts$50 = list_get(arg_stmts_list, i$45);
+        i = 0;
+        while ((i < arg_count)) {
+            let a_stmts$51 = list_get(arg_stmts_list, i);
             let s = 0;
-            while ((s < (a_stmts$50).length)) {
-                list_push_back(out_stmts, list_get(a_stmts$50, s));
+            while ((s < (a_stmts$51).length)) {
+                list_push_back(out_stmts, list_get(a_stmts$51, s));
                 s = (s + 1);
             }
-            let a_expr$52 = list_get(arg_exprs, i$45);
-            let $sc53$53 = false;
-            if ((i$45 < last_impure)) {
-                $sc53$53 = (!lower_is_leaf(a_expr$52));
+            let a_expr$53 = list_get(arg_exprs, i);
+            let $sc54$54 = false;
+            if ((i < last_impure)) {
+                $sc54$54 = (!lower_is_leaf(a_expr$53));
             }
-            if ($sc53$53) {
-                a_expr$52 = lower_hoist_temp(fn_ctx, a_expr$52, out_stmts);
+            if ($sc54$54) {
+                a_expr$53 = lower_hoist_temp(fn_ctx, a_expr$53, out_stmts);
             }
-            list_push_back(final_args, a_expr$52);
-            i$45 = (i$45 + 1);
+            list_push_back(final_args, a_expr$53);
+            i = (i + 1);
         }
         return mir_call(callee, map_get(fn_info, "logical_module"), final_args, is_host);
     }
@@ -3619,6 +3720,24 @@ function lower_program(checked = 0, options = 0) {
         }
         m = (m + 1);
     }
+    let entry_module = map_get(program, "entry");
+    let entry_rec = map_get(modules_map, entry_module);
+    let $sc34$34 = false;
+    if ((entry_rec !== 0)) {
+        $sc34$34 = value_is_map(entry_rec);
+    }
+    if ($sc34$34) {
+        let entry_body = map_get(map_get(entry_rec, "ast"), "body");
+        let e_i = 0;
+        while ((e_i < (entry_body).length)) {
+            let estmt = list_get(entry_body, e_i);
+            let $t38$38 = map_get(estmt, "node_kind");
+            if (($t38$38 === $mini_global($init_7, AST_FUNCTION, "AST_FUNCTION"))) {
+                lower_mark_function(reach, map_get(estmt, "name"));
+            }
+            e_i = (e_i + 1);
+        }
+    }
     let play_hooks = list_of("canvas_on_init", "canvas_on_update", "canvas_on_key_down", "canvas_on_key_up", "canvas_on_pointer_move", "canvas_on_pointer_down", "canvas_on_pointer_up", "canvas_get_width", "canvas_get_height", "canvas_get_title", "canvas_get_pixels", "audio_tone_drain", "app_run");
     let h_i = 0;
     while ((h_i < (play_hooks).length)) {
@@ -3649,55 +3768,55 @@ function lower_program(checked = 0, options = 0) {
     let mir_functions = list_new();
     let reachable_map = map_get(reach, "reachable");
     let emitted_fns = map_new();
-    let all_decls$42 = map_get(decl_index, "declarations");
-    let d_i$43 = 0;
-    while ((d_i$43 < (all_decls$42).length)) {
-        let decl = list_get(all_decls$42, d_i$43);
+    let all_decls$49 = map_get(decl_index, "declarations");
+    let d_i$50 = 0;
+    while ((d_i$50 < (all_decls$49).length)) {
+        let decl = list_get(all_decls$49, d_i$50);
         if ((map_get(decl, "kind") === "function")) {
             let fname = map_get(decl, "name");
-            let $sc46$46 = false;
+            let $sc53$53 = false;
             if ($mini_bool(map_has(reachable_map, fname))) {
-                $sc46$46 = (!$mini_bool(map_has(emitted_fns, fname)));
+                $sc53$53 = (!$mini_bool(map_has(emitted_fns, fname)));
             }
-            if ($sc46$46) {
+            if ($sc53$53) {
                 map_set(emitted_fns, fname, true);
                 list_push_back(mir_functions, lower_function(ctx, map_get(functions, fname)));
             }
         }
-        d_i$43 = (d_i$43 + 1);
+        d_i$50 = (d_i$50 + 1);
     }
     let init_order = list_new();
     m = 0;
     while ((m < (order).length)) {
-        let canonical$48 = list_get(order, m);
-        let rec$49 = map_get(modules_map, canonical$48);
-        let body$50 = map_get(map_get(rec$49, "ast"), "body");
+        let canonical$55 = list_get(order, m);
+        let rec$56 = map_get(modules_map, canonical$55);
+        let body$57 = map_get(map_get(rec$56, "ast"), "body");
         let fn_ctx = map_new();
         map_set(fn_ctx, "local_count", 0);
         map_set(fn_ctx, "local_names", list_new());
         map_set(fn_ctx, "locals", map_new());
         map_set(fn_ctx, "is_init", true);
         let init_stmts = list_new();
-        let s$53 = 0;
-        while ((s$53 < (body$50).length)) {
-            let stmt$54 = list_get(body$50, s$53);
-            let kind$55 = map_get(stmt$54, "node_kind");
-            let $sc56$56 = false;
-            if ((kind$55 !== $mini_global($init_7, AST_FUNCTION, "AST_FUNCTION"))) {
-                $sc56$56 = (kind$55 !== $mini_global($init_5, AST_IMPORT, "AST_IMPORT"));
+        let s$60 = 0;
+        while ((s$60 < (body$57).length)) {
+            let stmt$61 = list_get(body$57, s$60);
+            let kind$62 = map_get(stmt$61, "node_kind");
+            let $sc63$63 = false;
+            if ((kind$62 !== $mini_global($init_7, AST_FUNCTION, "AST_FUNCTION"))) {
+                $sc63$63 = (kind$62 !== $mini_global($init_5, AST_IMPORT, "AST_IMPORT"));
             }
-            if ($sc56$56) {
-                lower_stmt(ctx, fn_ctx, stmt$54, init_stmts, true);
+            if ($sc63$63) {
+                lower_stmt(ctx, fn_ctx, stmt$61, init_stmts, true);
             }
-            s$53 = (s$53 + 1);
+            s$60 = (s$60 + 1);
         }
         if (((init_stmts).length > 0)) {
             let init_name = ("$file_init_" + number_to_text(m));
             list_push_back(init_stmts, mir_return(mir_const("number", "0")));
             let init_fn = map_new();
             map_set(init_fn, "name", init_name);
-            map_set(init_fn, "canonical_module", canonical$48);
-            map_set(init_fn, "logical_module", map_get(rec$49, "logical_path"));
+            map_set(init_fn, "canonical_module", canonical$55);
+            map_set(init_fn, "logical_module", map_get(rec$56, "logical_path"));
             map_set(init_fn, "intrinsic_kind", "none");
             map_set(init_fn, "params", list_new());
             map_set(init_fn, "param_count", 0);
@@ -4049,7 +4168,7 @@ function emit_js_ident(name = 0) {
 }
 function emit_js_build_slot_names(fn_rec = 0, reserved_names = 0) {
     let slot_names = list_new();
-    let used = map_copy(reserved_names);
+    let used = map_new();
     let local_names = map_get(fn_rec, "local_names");
     let param_count = map_get(fn_rec, "param_count");
     let i = 0;
@@ -4058,19 +4177,29 @@ function emit_js_build_slot_names(fn_rec = 0, reserved_names = 0) {
         let base = emit_js_ident(raw);
         let chosen = base;
         if ((i < param_count)) {
-            if ($mini_bool(map_has(used, chosen))) {
-                let $t10$10 = (base + "$");
-                chosen = ($t10$10 + number_to_text(i));
+            let $sc10$10 = true;
+            if ($mini_bool(map_has(reserved_names, chosen))) {
+            } else {
+                $sc10$10 = $mini_bool(map_has(used, chosen));
+            }
+            if ($sc10$10) {
+                let $t11$11 = (base + "$");
+                chosen = ($t11$11 + number_to_text(i));
             }
         } else {
-            let $sc11$11 = true;
+            let $sc12$12 = true;
             if (text_starts_with(raw, "$")) {
             } else {
-                $sc11$11 = $mini_bool(map_has(used, chosen));
+                $sc12$12 = $mini_bool(map_has(reserved_names, chosen));
             }
-            if ($sc11$11) {
-                let $t12$12 = (base + "$");
-                chosen = ($t12$12 + number_to_text(i));
+            let $sc13$13 = true;
+            if ($sc12$12) {
+            } else {
+                $sc13$13 = $mini_bool(map_has(used, chosen));
+            }
+            if ($sc13$13) {
+                let $t14$14 = (base + "$");
+                chosen = ($t14$14 + number_to_text(i));
             }
         }
         map_set(used, chosen, true);
@@ -4188,11 +4317,33 @@ function emit_js_expr(ctx = 0, expr = 0, slot_names = 0) {
         return (("(!" + operand_js) + ")");
     }
     if ((op === $mini_global($init_34, MIR_BINARY, "MIR_BINARY"))) {
-        let bop = map_get(expr, "operator");
-        let left_js = emit_js_expr(ctx, map_get(expr, "left"), slot_names);
-        let right_js = emit_js_expr(ctx, map_get(expr, "right"), slot_names);
-        let $t13$13 = (("(" + left_js) + " ");
-        return (((($t13$13 + emit_js_operator(bop)) + " ") + right_js) + ")");
+        let chain = list_new();
+        let cur = expr;
+        for (;;) {
+            let $sc12$12 = false;
+            if ((cur !== 0)) {
+                $sc12$12 = value_is_map(cur);
+            }
+            let $sc13$13 = false;
+            if ($sc12$12) {
+                let $t14$14 = map_get(cur, "op");
+                $sc13$13 = ($t14$14 === $mini_global($init_34, MIR_BINARY, "MIR_BINARY"));
+            }
+            if (!($sc13$13)) break;
+            list_push_back(chain, cur);
+            cur = map_get(cur, "left");
+        }
+        let acc = emit_js_expr(ctx, cur, slot_names);
+        let idx = ((chain).length - 1);
+        while ((idx >= 0)) {
+            let bnode = list_get(chain, idx);
+            let bop = map_get(bnode, "operator");
+            let right_js = emit_js_expr(ctx, map_get(bnode, "right"), slot_names);
+            let $t20$20 = (("(" + acc) + " ");
+            acc = (((($t20$20 + emit_js_operator(bop)) + " ") + right_js) + ")");
+            idx = (idx - 1);
+        }
+        return acc;
     }
     if ((op === $mini_global($init_36, MIR_CALL, "MIR_CALL"))) {
         let callee = map_get(expr, "callee");
@@ -4206,16 +4357,16 @@ function emit_js_expr(ctx = 0, expr = 0, slot_names = 0) {
         }
         if ($mini_bool(map_get(expr, "is_host"))) {
             let lowering = emit_js_host_lowering(mod_path, callee, map_get(ctx, "reference"));
-            let $sc20$20 = false;
+            let $sc27$27 = false;
             if ((lowering !== "")) {
-                $sc20$20 = emit_js_lowering_safe(lowering, (arg_strs).length);
+                $sc27$27 = emit_js_lowering_safe(lowering, (arg_strs).length);
             }
-            if ($sc20$20) {
+            if ($sc27$27) {
                 return emit_js_apply_lowering(lowering, arg_strs);
             }
         }
-        let $t21$21 = (emit_js_ident(callee) + "(");
-        return (($t21$21 + list_join(", ", arg_strs)) + ")");
+        let $t28$28 = (emit_js_ident(callee) + "(");
+        return (($t28$28 + list_join(", ", arg_strs)) + ")");
     }
     return "0";
 }
@@ -4319,6 +4470,59 @@ function emit_js_append_host(emitted = 0, out = 0, logical_module = 0, name = 0,
     if ($sc6$6) {
         emit_js_append_host(emitted, out, "core/number", "number_to_text", false);
         emit_js_append_host(emitted, out, "core/json", "json_text", false);
+    }
+    let $sc7$7 = true;
+    if ((name === "text_find")) {
+    } else {
+        $sc7$7 = (name === "text_find_from");
+    }
+    let $sc8$8 = true;
+    if ($sc7$7) {
+    } else {
+        $sc8$8 = (name === "text_to_code");
+    }
+    let $sc9$9 = true;
+    if ($sc8$8) {
+    } else {
+        $sc9$9 = (name === "text_get");
+    }
+    let $sc10$10 = true;
+    if ($sc9$9) {
+    } else {
+        $sc10$10 = (name === "text_length");
+    }
+    let $sc11$11 = true;
+    if ($sc10$10) {
+    } else {
+        $sc11$11 = (name === "text_slice");
+    }
+    let $sc12$12 = false;
+    if ($sc11$11) {
+        $sc12$12 = (!$mini_bool(map_has(emitted, "$mini_text")));
+    }
+    if ($sc12$12) {
+        map_set(emitted, "$mini_text", true);
+        list_push_back(out, "let $mini_tc_s = \"\", $mini_tc_v = true;");
+        list_push_back(out, "const $mini_tc = new Map();");
+        list_push_back(out, "function $mini_text(s) {");
+        list_push_back(out, "  if (s === $mini_tc_s) return $mini_tc_v;");
+        list_push_back(out, "  const len = s.length;");
+        list_push_back(out, "  if (len < 32) {");
+        list_push_back(out, "    for (let i = 0; i < len; i++) {");
+        list_push_back(out, "      if ((s.charCodeAt(i) & 0xF800) === 0xD800) return Array.from(s);");
+        list_push_back(out, "    }");
+        list_push_back(out, "    return true;");
+        list_push_back(out, "  }");
+        list_push_back(out, "  let v = $mini_tc.get(s);");
+        list_push_back(out, "  if (v === undefined) {");
+        list_push_back(out, "    v = /[\\uD800-\\uDFFF]/.test(s) ? Array.from(s) : true;");
+        list_push_back(out, "    if ($mini_tc.size >= 64) $mini_tc.clear();");
+        list_push_back(out, "    $mini_tc.set(s, v);");
+        list_push_back(out, "  }");
+        list_push_back(out, "  $mini_tc_s = s;");
+        list_push_back(out, "  $mini_tc_v = v;");
+        list_push_back(out, "  return v;");
+        list_push_back(out, "}");
     }
     map_set(emitted, name, true);
     let lines = emit_js_host_function(logical_module, name, ref_mode);
@@ -4762,14 +4966,14 @@ function $file_init_29() {
     return 0;
 }
 function $file_init_30() {
-    emit_js_host_function_add("text_find", list_of("function text_find(source = 0, needle = 0) {", "  if (typeof source !== \"string\" || typeof needle !== \"string\") {", "    return -1;", "  }", "  const found = source.indexOf(needle);", "  if (found <= 0) {", "    return found;", "  }", "  const prefix = source.slice(0, found);", "  return !/[\\uD800-\\uDFFF]/.test(prefix) ? found : Array.from(prefix).length;", "}", ""), false, "");
-    emit_js_host_function_add("text_find_from", list_of("function text_find_from(source = 0, needle = 0, start = 0) {", "  if (typeof source !== \"string\" || typeof needle !== \"string\" || typeof start !== \"number\" || !Number.isInteger(start)) {", "    return -1;", "  }", "  if (start < 0) {", "    start = 0;", "  }", "  if (!/[\\uD800-\\uDFFF]/.test(source)) {", "    if (start > source.length) {", "      return -1;", "    }", "    return source.indexOf(needle, start);", "  }", "  const chars = Array.from(source);", "  if (start > chars.length) {", "    return -1;", "  }", "  const rest = chars.slice(start).join(\"\");", "  const found = rest.indexOf(needle);", "  if (found < 0) {", "    return -1;", "  }", "  return start + Array.from(rest.slice(0, found)).length;", "}", ""), false, "");
+    emit_js_host_function_add("text_find", list_of("function text_find(source = 0, needle = 0) {", "  if (typeof source !== \"string\" || typeof needle !== \"string\") {", "    return -1;", "  }", "  const found = source.indexOf(needle);", "  if (found <= 0) {", "    return found;", "  }", "  return $mini_text(source) === true ? found : Array.from(source.slice(0, found)).length;", "}", ""), false, "");
+    emit_js_host_function_add("text_find_from", list_of("function text_find_from(source = 0, needle = 0, start = 0) {", "  if (typeof source !== \"string\" || typeof needle !== \"string\" || typeof start !== \"number\" || !Number.isInteger(start)) {", "    return -1;", "  }", "  if (start < 0) {", "    start = 0;", "  }", "  const info = $mini_text(source);", "  if (info === true) {", "    return start > source.length ? -1 : source.indexOf(needle, start);", "  }", "  if (start > info.length) {", "    return -1;", "  }", "  const rest = info.slice(start).join(\"\");", "  const found = rest.indexOf(needle);", "  if (found < 0) {", "    return -1;", "  }", "  return start + Array.from(rest.slice(0, found)).length;", "}", ""), false, "");
     emit_js_host_function_add("text_from_bytes", list_of("function text_from_bytes(bytes = 0) {", "  if (!Array.isArray(bytes)) {", "    return \"\";", "  }", "  return Buffer", "      .from(bytes.map(", "          value => typeof value === \"number\" && Number.isInteger(value) ? value & 255 : 0))", "      .toString(\"utf8\");", "}", ""), false, "");
     emit_js_host_function_add("text_from_code", list_of("function text_from_code(code = 0) {", "  if (typeof code !== \"number\" || !Number.isInteger(code) || code < 0 || code > 0x10FFFF ||", "      (code >= 0xD800 && code <= 0xDFFF)) {", "    return \"\";", "  }", "  return String.fromCodePoint(code);", "}", ""), true, "");
-    emit_js_host_function_add("text_to_code", list_of("function text_to_code(source = 0, index = 0) {", "  if (typeof source !== \"string\" || !Number.isInteger(index) || index < 0) {", "    return 0;", "  }", "  if (!/[\\uD800-\\uDFFF]/.test(source)) {", "    return index < source.length ? source.charCodeAt(index) : 0;", "  }", "  const character = Array.from(source)[index];", "  return character === undefined ? 0 : character.codePointAt(0);", "}", ""), true, "");
-    emit_js_host_function_add("text_get", list_of("function text_get(source = 0, index = 0) {", "  if (typeof source !== \"string\" || !Number.isInteger(index) || index < 0) {", "    return \"\";", "  }", "  if (!/[\\uD800-\\uDFFF]/.test(source)) {", "    return index < source.length ? source[index] : \"\";", "  }", "  return Array.from(source)[index] ?? \"\";", "}", ""), true, "");
-    emit_js_host_function_add("text_length", list_of("function text_length(source = 0) {", "  if (typeof source !== \"string\") {", "    return 0;", "  }", "  if (!/[\\uD800-\\uDFFF]/.test(source)) {", "    return source.length;", "  }", "  return Array.from(source).length;", "}", ""), true, "");
-    emit_js_host_function_add("text_slice", list_of("function text_slice(source = 0, start = 0, end = 0) {", "  if (typeof source !== \"string\" || !Number.isInteger(start) || !Number.isInteger(end)) {", "    return \"\";", "  }", "  if (!/[\\uD800-\\uDFFF]/.test(source)) {", "    const len = source.length;", "    if (start < 0) start = len + start;", "    if (end < 0) end = len + end;", "    if (start < 0) start = 0;", "    if (end < 0) end = 0;", "    if (start > len) start = len;", "    if (end > len) end = len;", "    return end <= start ? \"\" : source.slice(start, end);", "  }", "  const characters = Array.from(source);", "  if (start < 0) start = characters.length + start;", "  if (end < 0) end = characters.length + end;", "  if (start < 0) start = 0;", "  if (end < 0) end = 0;", "  if (start > characters.length) start = characters.length;", "  if (end > characters.length) end = characters.length;", "  return end <= start ? \"\" : characters.slice(start, end).join(\"\");", "}", ""), false, "");
+    emit_js_host_function_add("text_to_code", list_of("function text_to_code(source = 0, index = 0) {", "  if (typeof source !== \"string\" || !Number.isInteger(index) || index < 0) {", "    return 0;", "  }", "  if (source.length === 1) {", "    return index === 0 ? source.charCodeAt(0) : 0;", "  }", "  const info = $mini_text(source);", "  if (info === true) {", "    return index < source.length ? source.charCodeAt(index) : 0;", "  }", "  const character = info[index];", "  return character === undefined ? 0 : character.codePointAt(0);", "}", ""), true, "");
+    emit_js_host_function_add("text_get", list_of("function text_get(source = 0, index = 0) {", "  if (typeof source !== \"string\" || !Number.isInteger(index) || index < 0) {", "    return \"\";", "  }", "  if (source.length === 1) {", "    return index === 0 ? source : \"\";", "  }", "  const info = $mini_text(source);", "  if (info === true) {", "    return index < source.length ? source[index] : \"\";", "  }", "  return info[index] ?? \"\";", "}", ""), true, "");
+    emit_js_host_function_add("text_length", list_of("function text_length(source = 0) {", "  if (typeof source !== \"string\") {", "    return 0;", "  }", "  if (source.length <= 1) {", "    return source.length;", "  }", "  const info = $mini_text(source);", "  return info === true ? source.length : info.length;", "}", ""), true, "");
+    emit_js_host_function_add("text_slice", list_of("function text_slice(source = 0, start = 0, end = 0) {", "  if (typeof source !== \"string\" || !Number.isInteger(start) || !Number.isInteger(end)) {", "    return \"\";", "  }", "  const info = $mini_text(source);", "  if (info === true) {", "    const len = source.length;", "    if (start < 0) start = len + start;", "    if (end < 0) end = len + end;", "    if (start < 0) start = 0;", "    if (end < 0) end = 0;", "    if (start > len) start = len;", "    if (end > len) end = len;", "    return end <= start ? \"\" : source.slice(start, end);", "  }", "  const len = info.length;", "  if (start < 0) start = len + start;", "  if (end < 0) end = len + end;", "  if (start < 0) start = 0;", "  if (end < 0) end = 0;", "  if (start > len) start = len;", "  if (end > len) end = len;", "  return end <= start ? \"\" : info.slice(start, end).join(\"\");", "}", ""), false, "");
     emit_js_host_function_add("text_split", list_of("function text_split(source = 0, divider = 0) {", "  if (typeof source !== \"string\" || typeof divider !== \"string\") {", "    return [];", "  }", "  if (divider === \"\") {", "    return [source];", "  }", "  return source.split(divider);", "}", ""), false, "");
     emit_js_host_function_add("text_to_bytes", list_of("function text_to_bytes(source = 0) {", "  return typeof source === \"string\" ? Array.from(Buffer.from(source, \"utf8\")) : [];", "}", ""), false, "");
     return 0;

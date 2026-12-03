@@ -93,8 +93,18 @@ fn lower_mark_expr(reach, node) {
         return 0;
     }
     if kind == AST_BINARY {
-        lower_mark_expr(reach, map_get(node, "left"));
-        lower_mark_expr(reach, map_get(node, "right"));
+        chain := list_new();
+        cur := node;
+        while cur != 0 && value_is_map(cur) && map_get(cur, "node_kind") == AST_BINARY {
+            list_push_back(chain, cur);
+            cur = map_get(cur, "left");
+        }
+        lower_mark_expr(reach, cur);
+        idx := list_length(chain) - 1;
+        while idx >= 0 {
+            lower_mark_expr(reach, map_get(list_get(chain, idx), "right"));
+            idx = idx - 1;
+        }
         return 0;
     }
     if kind == AST_CALL {
@@ -194,6 +204,38 @@ fn lower_mark_function(reach, name) {
     return 0;
 }
 
+/// Iteratively lower a left-associative chain of non-short-circuit AST_BINARY nodes.
+fn lower_expr_binary_chain(ctx, fn_ctx, chain, leaf_node, out_stmts) {
+    acc_expr := lower_expr(ctx, fn_ctx, leaf_node, out_stmts);
+    idx := list_length(chain) - 1;
+    while idx >= 0 {
+        bnode := list_get(chain, idx);
+        op := map_get(bnode, "operator");
+        left_node := map_get(bnode, "left");
+        right_node := map_get(bnode, "right");
+        right_stmts := list_new();
+        right_expr := lower_expr(ctx, fn_ctx, right_node, right_stmts);
+        if list_length(right_stmts) > 0 || !lower_is_leaf(right_expr) {
+            acc_expr = lower_hoist_temp(fn_ctx, acc_expr, out_stmts);
+        }
+        i := 0;
+        while i < list_length(right_stmts) {
+            list_push_back(out_stmts, list_get(right_stmts, i));
+            i = i + 1;
+        }
+        acc_expr = mir_binary(
+            op,
+            acc_expr,
+            right_expr,
+            lower_kind_hint(left_node),
+            lower_kind_hint(right_node),
+            lower_kind_hint(bnode)
+        );
+        idx = idx - 1;
+    }
+    return acc_expr;
+}
+
 /// Lower one AST expression into Selective Structured ANF, appending prelude stmts to out_stmts.
 fn lower_expr(ctx, fn_ctx, node, out_stmts) {
     kind := map_get(node, "node_kind");
@@ -257,31 +299,24 @@ fn lower_expr(ctx, fn_ctx, node, out_stmts) {
             }
             return mir_local(res_slot);
         }
-        left_stmts := list_new();
-        left_expr := lower_expr(ctx, fn_ctx, left_node, left_stmts);
-        right_stmts := list_new();
-        right_expr := lower_expr(ctx, fn_ctx, right_node, right_stmts);
-        i := 0;
-        while i < list_length(left_stmts) {
-            list_push_back(out_stmts, list_get(left_stmts, i));
-            i = i + 1;
+        chain := list_new();
+        cur := node;
+        while cur != 0 && value_is_map(cur) && map_get(cur, "node_kind") == AST_BINARY {
+            cop := map_get(cur, "operator");
+            if cop == "&&" || cop == "||" {
+                cur_stop := true;
+                if cur_stop {
+                    idx_break := list_length(chain);
+                    if idx_break >= 0 {
+                        // Stop unwinding at short-circuit nodes so they lower normally.
+                        return lower_expr_binary_chain(ctx, fn_ctx, chain, cur, out_stmts);
+                    }
+                }
+            }
+            list_push_back(chain, cur);
+            cur = map_get(cur, "left");
         }
-        if list_length(right_stmts) > 0 || !lower_is_leaf(right_expr) {
-            left_expr = lower_hoist_temp(fn_ctx, left_expr, out_stmts);
-        }
-        i = 0;
-        while i < list_length(right_stmts) {
-            list_push_back(out_stmts, list_get(right_stmts, i));
-            i = i + 1;
-        }
-        return mir_binary(
-            op,
-            left_expr,
-            right_expr,
-            lower_kind_hint(left_node),
-            lower_kind_hint(right_node),
-            lower_kind_hint(node)
-        );
+        return lower_expr_binary_chain(ctx, fn_ctx, chain, cur, out_stmts);
     }
     if kind == AST_CALL {
         callee := map_get(node, "callee");
@@ -532,6 +567,23 @@ fn lower_program(checked, options) {
             s = s + 1;
         }
         m = m + 1;
+    }
+
+    // Preserve top-level functions declared in the entry file (e.g. library exports,
+    // runtime benchmark entry points, and Play callbacks) while still tree-shaking
+    // imported library modules.
+    entry_module := map_get(program, "entry");
+    entry_rec := map_get(modules_map, entry_module);
+    if entry_rec != 0 && value_is_map(entry_rec) {
+        entry_body := map_get(map_get(entry_rec, "ast"), "body");
+        e_i := 0;
+        while e_i < list_length(entry_body) {
+            estmt := list_get(entry_body, e_i);
+            if map_get(estmt, "node_kind") == AST_FUNCTION {
+                lower_mark_function(reach, map_get(estmt, "name"));
+            }
+            e_i = e_i + 1;
+        }
     }
 
     // Preserve well-known Play host entry callbacks and canvas/audio getters when declared.

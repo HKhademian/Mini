@@ -240,13 +240,23 @@ fn mir_validate_expr(expr, local_count, global_count, errors, fn_name) {
         return 0;
     }
     if op == MIR_BINARY {
-        bop := map_get(expr, "operator");
-        if bop != "+" && bop != "-" && bop != "==" && bop != "!=" && bop != "<" && bop != "<=" && bop != ">"
-            && bop != ">=" {
-            list_push_back(errors, fn_name + ": invalid binary operator " + bop);
+        chain := list_new();
+        cur := expr;
+        while value_is_map(cur) && map_get(cur, "op") == MIR_BINARY {
+            bop := map_get(cur, "operator");
+            if bop != "+" && bop != "-" && bop != "==" && bop != "!=" && bop != "<" && bop != "<=" && bop != ">"
+                && bop != ">=" {
+                list_push_back(errors, fn_name + ": invalid binary operator " + bop);
+            }
+            list_push_back(chain, cur);
+            cur = map_get(cur, "left");
         }
-        mir_validate_expr(map_get(expr, "left"), local_count, global_count, errors, fn_name);
-        mir_validate_expr(map_get(expr, "right"), local_count, global_count, errors, fn_name);
+        mir_validate_expr(cur, local_count, global_count, errors, fn_name);
+        idx := list_length(chain) - 1;
+        while idx >= 0 {
+            mir_validate_expr(map_get(list_get(chain, idx), "right"), local_count, global_count, errors, fn_name);
+            idx = idx - 1;
+        }
         return 0;
     }
     if op == MIR_CALL {

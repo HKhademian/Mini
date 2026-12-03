@@ -45,7 +45,7 @@ fn emit_js_ident(name) {
 /// Build a collision-free local slot -> JS identifier table for one MIR function.
 fn emit_js_build_slot_names(fn_rec, reserved_names) {
     slot_names := list_new();
-    used := map_copy(reserved_names);
+    used := map_new();
     local_names := map_get(fn_rec, "local_names");
     param_count := map_get(fn_rec, "param_count");
     i := 0;
@@ -54,11 +54,11 @@ fn emit_js_build_slot_names(fn_rec, reserved_names) {
         base := emit_js_ident(raw);
         chosen := base;
         if i < param_count {
-            if map_has(used, chosen) {
+            if map_has(reserved_names, chosen) || map_has(used, chosen) {
                 chosen = base + "$" + number_to_text(i);
             }
         } else {
-            if text_starts_with(raw, "$") || map_has(used, chosen) {
+            if text_starts_with(raw, "$") || map_has(reserved_names, chosen) || map_has(used, chosen) {
                 chosen = base + "$" + number_to_text(i);
             }
         }
@@ -185,10 +185,22 @@ fn emit_js_expr(ctx, expr, slot_names) {
         return "(!" + operand_js + ")";
     }
     if op == MIR_BINARY {
-        bop := map_get(expr, "operator");
-        left_js := emit_js_expr(ctx, map_get(expr, "left"), slot_names);
-        right_js := emit_js_expr(ctx, map_get(expr, "right"), slot_names);
-        return "(" + left_js + " " + emit_js_operator(bop) + " " + right_js + ")";
+        chain := list_new();
+        cur := expr;
+        while cur != 0 && value_is_map(cur) && map_get(cur, "op") == MIR_BINARY {
+            list_push_back(chain, cur);
+            cur = map_get(cur, "left");
+        }
+        acc := emit_js_expr(ctx, cur, slot_names);
+        idx := list_length(chain) - 1;
+        while idx >= 0 {
+            bnode := list_get(chain, idx);
+            bop := map_get(bnode, "operator");
+            right_js := emit_js_expr(ctx, map_get(bnode, "right"), slot_names);
+            acc = "(" + acc + " " + emit_js_operator(bop) + " " + right_js + ")";
+            idx = idx - 1;
+        }
+        return acc;
     }
     if op == MIR_CALL {
         callee := map_get(expr, "callee");
@@ -303,6 +315,31 @@ fn emit_js_append_host(emitted, out, logical_module, name, ref_mode) {
     if name == "value_to_text" && !ref_mode {
         emit_js_append_host(emitted, out, "core/number", "number_to_text", false);
         emit_js_append_host(emitted, out, "core/json", "json_text", false);
+    }
+    if (name == "text_find" || name == "text_find_from" || name == "text_to_code" || name == "text_get"
+        || name == "text_length" || name == "text_slice") && !map_has(emitted, "$mini_text") {
+        map_set(emitted, "$mini_text", true);
+        list_push_back(out, "let $mini_tc_s = \"\", $mini_tc_v = true;");
+        list_push_back(out, "const $mini_tc = new Map();");
+        list_push_back(out, "function $mini_text(s) {");
+        list_push_back(out, "  if (s === $mini_tc_s) return $mini_tc_v;");
+        list_push_back(out, "  const len = s.length;");
+        list_push_back(out, "  if (len < 32) {");
+        list_push_back(out, "    for (let i = 0; i < len; i++) {");
+        list_push_back(out, "      if ((s.charCodeAt(i) & 0xF800) === 0xD800) return Array.from(s);");
+        list_push_back(out, "    }");
+        list_push_back(out, "    return true;");
+        list_push_back(out, "  }");
+        list_push_back(out, "  let v = $mini_tc.get(s);");
+        list_push_back(out, "  if (v === undefined) {");
+        list_push_back(out, "    v = /[\\uD800-\\uDFFF]/.test(s) ? Array.from(s) : true;");
+        list_push_back(out, "    if ($mini_tc.size >= 64) $mini_tc.clear();");
+        list_push_back(out, "    $mini_tc.set(s, v);");
+        list_push_back(out, "  }");
+        list_push_back(out, "  $mini_tc_s = s;");
+        list_push_back(out, "  $mini_tc_v = v;");
+        list_push_back(out, "  return v;");
+        list_push_back(out, "}");
     }
     map_set(emitted, name, true);
     lines := emit_js_host_function(logical_module, name, ref_mode);
