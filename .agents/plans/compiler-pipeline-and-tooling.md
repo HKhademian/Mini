@@ -42,7 +42,7 @@ so that:
      and fast-path overrides for `number_mul`/`div`/`mod`/`floor`). Hard
      primitives (no Mini fallback) are declared with `#intrinsic fn ...;` and
      soft `--reference`-bypassable fast overrides over real `MiniSTD` bodies
-     are declared with `#intrinsic(fast) fn ... { ... }` right in
+     are declared with `#intrinsic fn ... { ... }` right in
      `libs/core/*.mini` (landed first in Stage 0.5 as a clean v1 release).
      Shared by AOT `emit-c`, embedded `MiniVM`, and future `wasm32`.
    - **Layer 3 — Pure `MiniSTD` (`libs/core/`, `libs/util/`):** Ordinary Mini
