@@ -46,10 +46,9 @@ that:
      are declared with `#intrinsic fn ... { ... }` right in
      `libs/core/*.mini` (landed first in Stage 0.5 as a clean v1 release).
      Shared by AOT `emit-c`, embedded `MiniVM`, and future `wasm32`.
-   - **Layer 3 — Pure `MiniSTD` (`libs/core/`, `libs/util/`):** Ordinary Mini
-     algorithms (`list_copy`, `list_reverse`, `text_split`, `json_text`, etc.)
-     compiled directly into user programs (`MiniIR` / `MiniCode`) — never
-     bundled inside `MiniVM`.
+   - **Layer 3 — Pure `MiniSTD`:** Ordinary Mini algorithms such as
+     `list_copy` and `text_split` compile into user programs
+     (`MiniIR` / `MiniCode`). `MiniVM` executes the resulting code.
 5. **Portable 3-tier execution (`MiniEval` / `MiniIR` / `MiniCode`):**
    Developers get both ahead-of-time native speed (`emit-c`) and instant,
    zero-Node, zero-`cc` portable execution (`MiniVM`) across three tree-shaken
@@ -94,11 +93,11 @@ that:
    must **never** be imported into the same compilation unit. Keep v2 in
    `libs/compiler/v2/` with its own entry point `tools/compiler-v2.mini`
    (dispatched by `libs/tools/mini.mini` when `--v2` is passed) while legacy v1
-   (`libs/compiler/*.mini`, `tools/compiler.mini`, `dist/`, CLI tools, and the
-   browser playground) remains frozen and 100% green. Only after `minic v2`
-   passes all JS + C11 tests and 3-generation self-hosting fixed points do we
-   cut over tooling and the playground, compare benchmarks, and retire v1 with a
-   clean directory move (zero temporary `v2_` symbol prefixes).
+   remains the production compiler for CLI tools and the playground. Website
+   linkage and docs can ship on v1 after the baseline is recorded. Cut over
+   tooling and the playground after `minic v2` passes all JS + C11 tests and
+   3-generation self-hosting fixed points. Compare benchmarks and retire v1 with
+   a clean directory move (zero temporary `v2_` symbol prefixes).
 8. **Fold in open compiler quality backlog from day 1:** Incorporate key fixes
    from `.agents/plans/host-override-and-emitter-issues.md` (key overrides by
    `(canonical_module, name)` instead of bare names; safe single-evaluation
@@ -125,8 +124,13 @@ driven by `tools/compiler-v2.mini` while legacy `libs/compiler/*.mini` and
 promoted to `libs/compiler/` and `tools/compiler.mini`, and legacy v1 is
 removed.
 
+The [website plan](site-docs-linkage-and-playground.md#implementation-order)
+can start on v1 after Stage 0. Stage 1 supplies module reference data and Stage 2
+supplies formatter and hover APIs. Stage 4 proves the browser integration in a
+separate v2 build. Stage 6 switches the production browser compiler and runner.
+
 ```text
-Source (.mini) + MiniSTD (libs/core/, pure Mini)
+Source (.mini) + imported libraries (Mini bodies and intrinsic declarations)
   │
   ▼
 MiniLex        libs/compiler/v2/lexer.mini      (tokens, source spans, trivia/comments)
@@ -262,8 +266,11 @@ hard primitives from soft fast-path overrides:
   `site/highlight.js`, and VS Code syntax (`editors/vscode/`), then promote
   `#intrinsic`-capable `dist/compile.js` and verify fixed points.
 - **Step B (adopt in `libs/core/`):** Migrate `libs/core/*.mini` declarations
-  to `#intrinsic fn ...;` (hard primitives) and `#intrinsic fn ... { ... }`
-  (soft fast-path overrides), then re-verify self-hosting fixed points.
+  with required runtime implementations to `#intrinsic fn ...;`. Use
+  `#intrinsic fn ... { ... }` for existing overrides with a working Mini
+  fallback. Preserve import paths, function signatures, and ordinary call
+  resolution. Re-verify self-hosting fixed points and JS/C11 behavior,
+  including soft overrides under `--reference`.
 
 ### Stage 0.5 Verification Gate
 - `./bin/mini check`, `./bin/mini test`, `./bin/mini test native`, and 4-way
@@ -308,6 +315,9 @@ Build the separated frontend in `libs/compiler/v2/` while keeping v1 untouched.
 - Build a lightweight `DeclIndex` (canonical module path, top-level `fn`
   declarations with `intrinsic_kind`, top-level bindings, and file order) and
   postorder initialization list without scanning raw tokens.
+- Expose declaration names, signatures, source spans, and attached doc comments
+  from `DeclIndex` and `MiniAST` for the website's module index. The website
+  addresses these declarations by logical import path.
 
 ### 1.4 Standalone `MiniCheck` (`libs/compiler/v2/check.mini`)
 - Perform all semantic validation over `MiniModules`:
@@ -483,11 +493,27 @@ Mini) that owns all target-neutral lowering once.
     directly from `MiniAST` (no `$mini_file_0` wrappers, no ANF temps).
   - `--program-only=ir`: emits the lowered entry-file JS from `MiniIR` (showing
     ANF flattening, short-circuit lowering, and kind-hinted ops).
+- Resolve names against the full import graph in both views. Display only
+  entry-file output.
+
+### 4.3 Browser Compiler and Runtime Proof
+
+- Produce an importable browser JS compiler artifact from a dedicated v2
+  library entry. Use `modules_load` with an in-memory source map. Exercise the
+  compiler without patching generated CLI source or installing Node globals.
+- Provide a browser runtime adapter for emitted programs. Specify stdin, args,
+  stdout, stderr, exit status, canvas, and audio. Report unavailable host
+  operations through the same runner interface.
+- Use a separate v2 build to smoke-test compilation, multi-file imports, terminal
+  execution, and Play rendering. The live site continues to use v1 through
+  Stage 5.
 
 ### Stage 4 Verification Gate
 - `minic v2` passes 100% of `cases/` (JS + native C11, including
   `test/reference.test.mini`) and reaches 3-generation self-hosting fixed points
   on both JS and C11.
+- The separate v2 browser build passes the compiler and runner smoke cases
+  from Stage 4.3.
 
 ---
 
@@ -530,7 +556,7 @@ runtime.
   (avoiding $O(|b|)$ repeated-addition loops in `MiniVM`/`emit-c`, while
   `--reference` retains `libs/core/number.mini`).
 
-### 5.2 Pure `MiniSTD` (`libs/core/`) & `#intrinsic` Boundary Verification
+### 5.2 `MiniSTD` and `#intrinsic` Boundary Verification
 - Keep algorithmic library functions (`list_contains`, `list_reverse`,
   `text_split`, JSON helpers, etc.) as pure Mini compiled through `MiniIR` so
   compiled `.mir` / `.mbc` artifacts are self-contained and require zero
@@ -539,6 +565,9 @@ runtime.
   freestanding `MiniRT` intrinsic or Layer-1 host hook (keyed by
   `(canonical_module, name)`), and every `#intrinsic fn ... { ... }` runs its
   pure-Mini body under `--reference` and its fast override otherwise.
+- Check the same observable library behavior on JS and C11, including
+  `--reference` where a fallback exists. Exercise hosted primitives on targets
+  that provide their host hooks.
 
 ### Stage 5 Verification Gate
 - Core `MiniRT` compiles cleanly with `-std=c11 -Wall -Wextra -Werror` and
@@ -557,9 +586,9 @@ reaches 3-generation self-hosting fixed points on both JS and C11.
   - `tools/compiler.mini` and `libs/tools/bootstrap.mini`
   - `libs/tools/lang-server.mini`, `libs/tools/format.mini`,
     `libs/tools/check-source.mini`, and `libs/tools/mini.mini`
-  - `site/build.ts` and `site/playground/worker.js` (using `modules_load`
-    in-memory virtual files, eliminating the `node:fs` monkey-patch and fragile
-    string-check coupling)
+  - `site/build.ts` and `site/playground/worker.js` use the Stage 4 browser
+    compiler artifact, in-memory sources, and browser runtime adapter. Remove
+    the generated-source rewrites and Node shims.
   - `test/ast.test.mini` and `config/versions.json` (`ast` schema version bump)
   - Refresh the 29 `.expected.js` fixtures (and any target-neutralized native
     `.stderr` diagnostics) intentionally as part of cutover.
@@ -575,6 +604,9 @@ reaches 3-generation self-hosting fixed points on both JS and C11.
   side-by-side before/after comparison.
 
 ### 6.3 Retire Legacy v1 Codebase
+- Verify existing browser behavior and published links on the v2 build before
+  removing v1. Website tooling, inspector, and UX upgrades can ship after
+  cutover.
 - Promote `libs/compiler/v2/*` into `libs/compiler/` (updating imports cleanly)
   and remove the entire legacy v1 compiler implementation, `tools/compiler-v2.mini`,
   and temporary `--v2` dispatch flags.
@@ -586,6 +618,10 @@ reaches 3-generation self-hosting fixed points on both JS and C11.
 - `./bin/mini check`, `./bin/mini test`, `./bin/mini test native`, browser
   playground / site tests, and 3-generation JS + C bootstrap fixed points all
   pass.
+- Verify terminal streams and exit status and Play canvas and audio at both
+  the site root and `/Mini/`. Exercise every link mode already shipped at
+  cutover, including docs, module, sample, snippet, and share links where
+  available.
 
 ---
 
@@ -642,6 +678,21 @@ three exact-sized native/embeddable C11 artifacts from the same codebase:
   C11 vs. Tiers 1–3.
 
 ---
+
+## Separate Standard Library Milestone
+
+The compiler stages preserve the existing `core/…`, `util/…`, and `extra/…`
+imports under `libs/`. Here `MiniSTD` describes portable Mini implementations.
+The [standard library release](../../docs/functions.md) has its own `std`
+version, currently unassigned, and its source belongs under `std/`.
+
+Before the first `std` release, select its public modules and functions,
+including the primitives and host capabilities they depend on. Plan how
+existing imports resolve to a single module identity if their source moves.
+Verify that resolution in the CLI, browser, and bootstrap, preserve module
+links by logical import path, and ship the matching library source with each
+compiler and website build that uses it. Keep the relocation and first
+release separate from Stage 6.
 
 ## Future Direction (Out of Scope Today, Enabled by Construction)
 
