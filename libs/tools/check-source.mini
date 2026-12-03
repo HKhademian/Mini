@@ -1,12 +1,51 @@
-import "core/map";
-import "core/text";
-import "core/list";
-import "compiler/lexer";
-import "compiler/parser";
+/// Pure in-process single-file or source-map semantic checker backed by the v2 frontend.
 
-/// Validate one mini source text; diagnostics end the process on failure.
-fn check_source_text(source, name, base) {
-    tokens := lex_tokenize(source, name, false);
-    parser_ast(lex_expand_imports(tokens, base, map_new()));
-    return 0;
+import "core/list";
+import "core/map";
+import "core/value";
+import "util/path";
+import "compiler/v2/diagnostic";
+import "compiler/v2/modules";
+import "compiler/v2/check";
+
+/// Validate Mini source text in-process and return {ok, program, checked, diagnostics}.
+fn check_source_text(source, name, base, sources_map) {
+    sources := map_new();
+    if value_is_map(sources_map) {
+        sources = map_copy(sources_map);
+    }
+    entry_path := base;
+    if entry_path == "" {
+        entry_path = name;
+    }
+    canonical_entry := path_normalize(entry_path);
+    map_set(sources, canonical_entry, source);
+    map_set(sources, entry_path, source);
+
+    opts := map_new();
+    map_set(opts, "read_disk", true);
+    map_set(opts, "libs_root", "libs");
+    map_set(opts, "display_name", name);
+    loaded := modules_load(entry_path, sources, opts);
+    all_diags := list_copy(map_get(loaded, "diagnostics"));
+    program := map_get(loaded, "program");
+    checked := 0;
+    if map_get(loaded, "ok") {
+        check_opts := map_new();
+        map_set(check_opts, "warn", true);
+        checked_res := check_program(program, check_opts);
+        checked = map_get(checked_res, "checked");
+        c_diags := map_get(checked_res, "diagnostics");
+        i := 0;
+        while i < list_length(c_diags) {
+            list_push_back(all_diags, list_get(c_diags, i));
+            i = i + 1;
+        }
+    }
+    out := map_new();
+    map_set(out, "ok", !diag_has_errors(all_diags));
+    map_set(out, "program", program);
+    map_set(out, "checked", checked);
+    map_set(out, "diagnostics", all_diags);
+    return out;
 }

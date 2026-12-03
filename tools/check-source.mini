@@ -1,14 +1,15 @@
 #!/usr/bin/env node
+/// Thin CLI wrapper around libs/tools/check-source.mini.
+
+import "core/file";
 import "core/io";
 import "core/list";
 import "core/map";
-import "core/text";
-import "core/file";
 import "core/path";
-import "tools/check-source";
 import "core/process";
-import "compiler/lexer";
-import "compiler/parser";
+import "core/text";
+import "compiler/v2/diagnostic";
+import "tools/check-source";
 
 /// Report a command error and stop.
 fn check_source_fail(message) {
@@ -17,7 +18,7 @@ fn check_source_fail(message) {
     return 0;
 }
 
-/// Validate arguments and check the selected source.
+/// Validate arguments and check the selected source in-process.
 fn main(args) {
     if list_length(args) != 1 {
         check_source_fail("usage: mini-check [--docs | SOURCE.mini | -]");
@@ -37,12 +38,18 @@ fn main(args) {
         }
         source = file_read(path);
     }
-    tokens := lex_tokenize(source, name, false);
     base := "";
     if path != "-" {
         base = path;
     }
-    parser_ast(lex_expand_imports(tokens, base, map_new()));
+    checked := check_source_text(source, name, base, map_new());
+    diags := map_get(checked, "diagnostics");
+    if list_length(diags) > 0 {
+        io_write_error(diag_format_all(diags));
+    }
+    if !map_get(checked, "ok") {
+        process_exit(1);
+    }
     return 0;
 }
 

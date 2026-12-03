@@ -378,3 +378,23 @@ test('rewrites canonical mini:// links in hover docs to workspace file URIs', as
     assert.ok(hover?.contents?.value?.includes('/docs/language.md#L'));
   });
 });
+
+test('publishes multiple diagnostics (warnings and errors) in one in-process pass', async () => {
+  await session(async client => {
+    const uri = 'file:///multi-diag.mini';
+    const text = 'if (true) {\n    a := 1 + "x";\n    b := !1;\n}\n';
+    client.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
+    await client.next();
+    client.send(open(uri, text, 1));
+    const published = await client.next();
+    assert.equal(published.method, 'textDocument/publishDiagnostics');
+    const diags = published.params.diagnostics as Array<{ severity: number; message: string }>;
+    assert.equal(diags.length, 3);
+    assert.equal(diags[0]?.severity, 2);
+    assert.equal(diags[0]?.message, 'unnecessary condition parentheses');
+    assert.equal(diags[1]?.severity, 1);
+    assert.equal(diags[1]?.message, '+ needs two numbers or two texts');
+    assert.equal(diags[2]?.severity, 1);
+    assert.equal(diags[2]?.message, '! needs a boolean');
+  });
+});

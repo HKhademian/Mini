@@ -8,8 +8,9 @@ import "core/number";
 import "core/map";
 import "core/text";
 import "core/list";
-import "compiler/lexer";
-import "compiler/parser";
+import "compiler/v2/diagnostic";
+import "compiler/v2/lexer";
+import "compiler/v2/parser";
 
 /// Return one line's indentation text for a block depth.
 fn format_indentation(depth) {
@@ -500,9 +501,30 @@ fn format_tokens(tokens) {
     return shebang + "\n" + body;
 }
 
-/// Format one source text; return the canonical text.
-fn format_source(source, name, base) {
-    tokens := lex_tokenize(source, name, true);
-    parser_ast_quiet(lex_expand_imports(lex_tokenize(source, name, false), base, map_new()));
-    return format_tokens(tokens);
+/// Format one source text in-process using single-file syntactic validation.
+/// Returns {ok, text, diagnostics} without reading imports or calling process_exit.
+fn format_source(source, name) {
+    lexed := lex_tokenize_opts(source, name, true, false);
+    all_diags := list_copy(map_get(lexed, "diagnostics"));
+    tokens := map_get(lexed, "tokens");
+    if map_get(lexed, "ok") {
+        parsed := parser_parse_file(tokens, name);
+        p_diags := map_get(parsed, "diagnostics");
+        i := 0;
+        while i < list_length(p_diags) {
+            list_push_back(all_diags, list_get(p_diags, i));
+            i = i + 1;
+        }
+    }
+    result := map_new();
+    if diag_has_errors(all_diags) {
+        map_set(result, "ok", false);
+        map_set(result, "text", "");
+        map_set(result, "diagnostics", all_diags);
+        return result;
+    }
+    map_set(result, "ok", true);
+    map_set(result, "text", format_tokens(tokens));
+    map_set(result, "diagnostics", all_diags);
+    return result;
 }

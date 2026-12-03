@@ -13,10 +13,13 @@ import "util/path";
 import "core/process";
 import "util/project";
 import "core/file";
-import "util/process";
 import "util/list";
-import "compiler/lexer";
+import "compiler/v2/diagnostic";
+import "compiler/v2/lexer";
+import "compiler/v2/modules";
+import "compiler/v2/check";
 import "util/result";
+import "./format";
 import "./links";
 
 /// Write one server log line.
@@ -144,111 +147,40 @@ fn lsp_root() {
     return project_root();
 }
 
-/// Spawn one captured command and return its result.
-fn lsp_run(command, args, directory, input) {
-    return process_capture(command, args, directory, input);
+/// Convert a file:// URI to a local path when possible.
+fn lsp_uri_to_path(uri) {
+    if text_starts_with(uri, "file://") {
+        return text_slice(uri, 7, text_length(uri));
+    }
+    return uri;
 }
 
-/// Parse the compiler's first diagnostic line.
-fn lsp_parse_diagnostic(stderr, text, name, tokens) {
-    newline := text_find(stderr, "\n");
-    first := stderr;
-    if newline >= 0 {
-        first = text_slice(stderr, 0, newline);
-    }
-    parts := text_split(first, ":");
-    if list_length(parts) < 4 {
-        fallback := map_new();
-        map_set(fallback, "message", first);
-        map_set(fallback, "source", name);
-        map_set(fallback, "start", 0);
-        map_set(fallback, "end", 0);
-        return fallback;
-    }
-    line := lsp_number(list_get(parts, 1));
-    column := lsp_number(list_get(parts, 2));
-    message := text_trim(list_join_from(parts, 3, ":"));
-    start := 0;
-    current := 1;
-    position := 0;
-    while position < text_length(text) && current < line {
-        if text_get(text, position) == "\n" {
-            current = current + 1;
-            start = position + 1;
-        }
-        position = position + 1;
-    }
-    start = start + column - 1;
-    if start > text_length(text) {
-        start = text_length(text);
-    }
-    end := start + 1;
-    if end > text_length(text) {
-        end = text_length(text);
-    }
-    index := 0;
-    while index < list_length(tokens) {
-        if map_get(list_get(tokens, index), "start") == start {
-            end = map_get(list_get(tokens, index), "end");
-        }
-        index = index + 1;
-    }
-    if message == "unterminated text" {
-        end = text_length(text);
-    }
-    if message == "unknown text escape" {
-        end = start + 2;
-        if end > text_length(text) {
-            end = text_length(text);
-        }
-    }
-    diagnostic := map_new();
-    map_set(diagnostic, "message", message);
-    map_set(diagnostic, "source", name);
-    map_set(diagnostic, "start", start);
-    map_set(diagnostic, "end", end);
-    return diagnostic;
-}
-
-/// Analyze one document through the active compiler and return tokens and
-/// diagnostics. Exactly the first compiler error is reported.
+/// Analyze one document completely in-process using the v2 frontend (zero subprocesses).
 fn lsp_analyze(text, name) {
     root := lsp_root();
-    compiler := project_compiler_entry(root);
-    work := path_temp_directory();
-    input := path_join(work, "source.mini");
-    output := path_join(work, "program.js");
-    file_write(input, text);
-    token_args := list_of(compiler, "tokens", "--comments", input);
-    tokenized := lsp_run("node", token_args, root, list_new());
-    tokens := list_new();
-    diagnostics := list_new();
-    if map_get(tokenized, "status") != 0 {
-        list_set(
-            diagnostics,
-            0,
-            lsp_parse_diagnostic(text_from_bytes(map_get(tokenized, "stderr")), text, name, tokens)
-        );
-        path_remove(work);
-        failed := map_new();
-        map_set(failed, "tokens", tokens);
-        map_set(failed, "diagnostics", diagnostics);
-        return failed;
+    lexed := lex_tokenize_opts(text, name, true, false);
+    tokens := map_get(lexed, "tokens");
+    sources := map_new();
+    entry := lsp_uri_to_path(name);
+    map_set(sources, entry, text);
+    map_set(sources, path_normalize(entry), text);
+    opts := map_new();
+    map_set(opts, "read_disk", true);
+    map_set(opts, "libs_root", path_join(root, "libs"));
+    map_set(opts, "display_name", name);
+    loaded := modules_load(entry, sources, opts);
+    diagnostics := list_copy(map_get(loaded, "diagnostics"));
+    if map_get(loaded, "ok") {
+        check_opts := map_new();
+        map_set(check_opts, "warn", true);
+        checked := check_program(map_get(loaded, "program"), check_opts);
+        c_diags := map_get(checked, "diagnostics");
+        i := 0;
+        while i < list_length(c_diags) {
+            list_push_back(diagnostics, list_get(c_diags, i));
+            i = i + 1;
+        }
     }
-    parsed := json_value(text_from_bytes(map_get(tokenized, "stdout")));
-    if result_is_ok(parsed) && value_kind(result_get_value(parsed)) == "list" {
-        tokens = result_get_value(parsed);
-    }
-    compile_args := list_of(compiler, input, output);
-    compiled := lsp_run("node", compile_args, root, list_new());
-    if map_get(compiled, "status") != 0 {
-        list_set(
-            diagnostics,
-            0,
-            lsp_parse_diagnostic(text_from_bytes(map_get(compiled, "stderr")), text, name, tokens)
-        );
-    }
-    path_remove(work);
     result := map_new();
     map_set(result, "tokens", tokens);
     map_set(result, "diagnostics", diagnostics);
@@ -579,13 +511,11 @@ fn lsp_publish(uri, version, diagnostics) {
     return 0;
 }
 
-/// Return formatter output for valid text, or 0.
+/// Return formatter output for valid text in-process, or 0.
 fn lsp_format_text(text) {
-    root := lsp_root();
-    args := list_of(path_join(root, "dist/format.js"), "-");
-    result := lsp_run("node", args, root, text_to_bytes(text));
-    if map_get(result, "status") == 0 {
-        return text_from_bytes(map_get(result, "stdout"));
+    formatted := format_source(text, "<lsp>");
+    if map_get(formatted, "ok") {
+        return map_get(formatted, "text");
     }
     return 0;
 }
@@ -606,10 +536,14 @@ fn lsp_diagnose(documents, uri, text, version) {
     while position < list_length(source) {
         diagnostic := list_get(source, position);
         entry := map_new();
+        severity := 1;
+        if map_has(diagnostic, "severity") && map_get(diagnostic, "severity") == DIAG_WARNING {
+            severity = 2;
+        }
         map_set(entry, "range", lsp_diagnostic_range(text, diagnostic));
-        map_set(entry, "severity", 1);
+        map_set(entry, "severity", severity);
         map_set(entry, "source", "mini");
-        map_set(entry, "message", result_get_message(diagnostic));
+        map_set(entry, "message", map_get(diagnostic, "message"));
         list_set(diagnostics, list_length(diagnostics), entry);
         position = position + 1;
     }
