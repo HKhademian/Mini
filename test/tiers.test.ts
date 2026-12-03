@@ -122,6 +122,66 @@ test("Stage 7: 5-way differential parity (JS, AOT C11, Tier 1 mini-eval, Tier 2 
             assert.equal(outTier2, outJs, `${prog.name}: Tier 2 differs from JS`);
             assert.equal(outTier3, outJs, `${prog.name}: Tier 3 differs from JS`);
         }
+
+        // Sweep runnable MiniRT-compatible cases under cases/language/ for 5-way parity.
+        const langDir = path.join(REPO_ROOT, "cases", "language");
+        const caseFiles = fs.readdirSync(langDir).filter((f) => f.endsWith(".case.json")).sort();
+        let checkedCases = 0;
+        for (const cf of caseFiles) {
+            const meta = JSON.parse(fs.readFileSync(path.join(langDir, cf), "utf8")) as {
+                kind?: string;
+                source?: string;
+                cases?: Array<{ name?: string; exitCode?: number; args?: string[]; stdin?: { file?: string; text?: string } }>;
+            };
+            if (meta.kind !== "feature" || !meta.source) continue;
+            const srcFile = path.join(langDir, meta.source);
+            if (!fs.existsSync(srcFile)) continue;
+            const srcText = fs.readFileSync(srcFile, "utf8");
+            // Skip OS-only or stdin-driven cases (MiniVM Tier 2/3 read .mir/.mbc from stdin).
+            if (
+                srcText.includes('"core/file"')
+                || srcText.includes('"core/path"')
+                || srcText.includes('"core/process"')
+                || srcText.includes("io_read_")
+            ) {
+                continue;
+            }
+            const scenarios = Array.isArray(meta.cases) ? meta.cases : [];
+            const runnable = scenarios.find(
+                (s) => (s.exitCode ?? 0) === 0 && (!s.stdin || s.stdin.file === "empty.stdin" || s.stdin.text === "")
+            );
+            if (!runnable) continue;
+            const args = Array.isArray(runnable.args) ? runnable.args : [];
+            const stem = cf.replace(/\.case\.json$/, "");
+            const jsPath = path.join(tmp, `${stem}.js`);
+            const cPath = path.join(tmp, `${stem}.c`);
+            const binPath = path.join(tmp, `${stem}-aot`);
+            const micoPath = path.join(tmp, `${stem}.mico`);
+
+            execFileSync(process.execPath, [COMPILER, srcFile, jsPath], { cwd: REPO_ROOT });
+            const outJs = execFileSync(process.execPath, [jsPath, ...args], { encoding: "utf8" });
+
+            execFileSync(process.execPath, [COMPILER, "--target", "c", srcFile, cPath], { cwd: REPO_ROOT });
+            execFileSync("cc", ["-std=c11", "-O2", cPath, "-o", binPath]);
+            const outAot = execFileSync(binPath, args, { encoding: "utf8" });
+
+            const outTier1 = execFileSync(tier1Bin, [srcFile, ...args], { cwd: REPO_ROOT, encoding: "utf8" });
+            const irJson = execFileSync(process.execPath, [COMPILER, "--dump-ir", "--json", srcFile], {
+                cwd: REPO_ROOT,
+                encoding: "utf8",
+            });
+            const outTier2 = execFileSync(tier2Bin, args, { input: irJson, encoding: "utf8" });
+            execFileSync(process.execPath, [COMPILER, "--dump-code", "--binary", micoPath, srcFile], { cwd: REPO_ROOT });
+            const outTier3 = execFileSync(tier3Bin, args, { input: fs.readFileSync(micoPath), encoding: "utf8" });
+
+            assert.equal(outAot, outJs, `${stem}: AOT C11 differs from JS`);
+            assert.equal(outTier1, outJs, `${stem}: Tier 1 differs from JS`);
+            assert.equal(outTier2, outJs, `${stem}: Tier 2 differs from JS`);
+            assert.equal(outTier3, outJs, `${stem}: Tier 3 differs from JS`);
+            checkedCases += 1;
+            if (checkedCases >= 25) break;
+        }
+        assert.ok(checkedCases >= 15, `expected at least 15 language cases in 5-way parity sweep, got ${checkedCases}`);
     } finally {
         fs.rmSync(tmp, { recursive: true, force: true });
     }

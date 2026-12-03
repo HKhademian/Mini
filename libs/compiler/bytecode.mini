@@ -403,12 +403,14 @@ fn minicode_write_uvarint(out, n) {
     return 0;
 }
 
-/// Append a signed integer using zigzag + unsigned varint encoding.
+/// Append a signed safe integer as sign byte (0 = non-negative, 1 = negative) + uvarint magnitude.
 fn minicode_write_svarint(out, n) {
-    if n >= 0 {
-        minicode_write_uvarint(out, number_mul(n, 2));
+    if n < 0 {
+        list_push_back(out, 1);
+        minicode_write_uvarint(out, 0 - n);
     } else {
-        minicode_write_uvarint(out, number_mul(0 - n, 2) - 1);
+        list_push_back(out, 0);
+        minicode_write_uvarint(out, n);
     }
     return 0;
 }
@@ -514,13 +516,17 @@ fn minicode_read_uvarint(cur) {
     return result;
 }
 
-/// Read a zigzag signed varint from cursor.
+/// Read a signed safe integer (sign byte + uvarint magnitude) from cursor.
 fn minicode_read_svarint(cur) {
-    u := minicode_read_uvarint(cur);
-    if number_mod(u, 2) == 0 {
-        return number_div(u, 2);
+    bytes := map_get(cur, "bytes");
+    pos := map_get(cur, "pos");
+    sign := list_get(bytes, pos);
+    map_set(cur, "pos", pos + 1);
+    mag := minicode_read_uvarint(cur);
+    if sign != 0 {
+        return 0 - mag;
     }
-    return 0 - number_div(u + 1, 2);
+    return mag;
 }
 
 /// Read a length-prefixed UTF-8 string from cursor.

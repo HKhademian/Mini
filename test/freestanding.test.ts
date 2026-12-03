@@ -6,9 +6,9 @@ import path from "node:path";
 import test from "node:test";
 
 const REPO_ROOT = process.cwd();
-const COMPILER_V2 = path.join(REPO_ROOT, "dist", "compile.js");
+const COMPILER = path.join(REPO_ROOT, "dist", "compile.js");
 
-test("Stage 5: freestanding MiniRT compiles with -ffreestanding -DMINI_FREESTANDING -Werror and links with 5-hook host", () => {
+test("Stage 5: freestanding MiniRT compiles with -ffreestanding -DMINI_FREESTANDING -Werror and links with 5-hook host + arena reset", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "mini-freestanding-"));
     try {
         const srcPath = path.join(tmp, "demo.mini");
@@ -43,7 +43,7 @@ test("Stage 5: freestanding MiniRT compiles with -ffreestanding -DMINI_FREESTAND
         );
 
         // Compile to C11 library (.c + .h) via compiler
-        execFileSync(process.execPath, [COMPILER_V2, "--target", "c", "--library", srcPath, cPath], {
+        execFileSync(process.execPath, [COMPILER, "--target", "c", "--library", srcPath, cPath], {
             cwd: REPO_ROOT,
             stdio: "pipe",
         });
@@ -78,8 +78,10 @@ test("Stage 5: freestanding MiniRT compiles with -ffreestanding -DMINI_FREESTAND
                 "#include <stddef.h>",
                 "#include <stdio.h>",
                 "#include <stdlib.h>",
+                "#define MINI_FREESTANDING 1",
                 '#include "demo.h"',
                 "",
+                "static int grow_calls = 0;",
                 "int64_t mini_host_write(int fd, const unsigned char *ptr, size_t len) {",
                 "    return (int64_t)fwrite(ptr, 1, len, fd == 2 ? stderr : stdout);",
                 "}",
@@ -88,10 +90,15 @@ test("Stage 5: freestanding MiniRT compiles with -ffreestanding -DMINI_FREESTAND
                 "}",
                 "void mini_host_exit(int code) { exit(code); }",
                 "int64_t mini_host_clock_ms(void) { return 123456; }",
-                "void *mini_host_mem_grow(size_t bytes) { return malloc(bytes ? bytes : 1); }",
+                "void *mini_host_mem_grow(size_t bytes) { grow_calls++; return malloc(bytes ? bytes : 1); }",
                 "",
                 "int main(int argc, char **argv) {",
-                "    return mini_run_program(argc, argv);",
+                "    int s1 = mini_run_program(argc, argv);",
+                "    int after_first = grow_calls;",
+                "    mini_arena_reset();",
+                "    int s2 = mini_run_program(argc, argv);",
+                "    if (grow_calls != after_first) return 99;",
+                "    return s1 || s2;",
                 "}",
                 "",
             ].join("\n"),
@@ -104,9 +111,13 @@ test("Stage 5: freestanding MiniRT compiles with -ffreestanding -DMINI_FREESTAND
 
         const output = execFileSync(binPath, ["hello", "world"], { encoding: "utf8" });
         const lines = output.trim().split("\n");
+        assert.equal(lines.length, 6, "expected 2 invocations of 3 lines each");
         assert.equal(lines[0], 'sum=42 map={"a":"42","b":42} xs=[3,1,2]');
         assert.match(lines[1] ?? "", /^sha=[0-9a-f]{12}$/);
         assert.equal(lines[2], 'clock=123456 args=["hello","world"]');
+        assert.equal(lines[3], lines[0]);
+        assert.equal(lines[4], lines[1]);
+        assert.equal(lines[5], lines[2]);
     } finally {
         fs.rmSync(tmp, { recursive: true, force: true });
     }
