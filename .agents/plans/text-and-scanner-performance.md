@@ -45,7 +45,7 @@ to `349.9 ms`, CPU samples `9384` to `1509`), `docs --json` from `738.3 ms` to
    - Added early exits before line-by-line or inline-code parsing:
      - Skip fence parsing when neither ``"```"`` nor `"~~~"` exists.
      - Skip heading extraction when `"#"` is absent.
-     - Skip inline-code stripping and link extraction when `"]("` is absent.
+     - Skip inline-code stripping and link extraction when the link delimiter `"]" + "("` is absent.
      - Skip HTML anchor scanning when neither `"id="` nor `"name="` exists.
    - Replaced char-by-char loops (`stripInlineCode`, `extractLinkTargets`,
      `stripHtmlTags`, HTML `id=`/`name=` matching) with `indexOfText` jumps to
@@ -107,11 +107,11 @@ and depends cleanly on scoped host overrides from
     copying the tail substring and forcing full `Array.from` caching on every
     match step.
   - `check_document` calls `text_split_lines(text)` unconditionally for every
-    Markdown file even when neither fences (``"```"``) nor links (`"]("`) exist.
+    Markdown file even when neither fences (``"```"``) nor link delimiters (`"]" + "("`) exist.
 - **Change to make:**
   - Replace `check_find_from` callers with direct `text_find_from`.
   - In `check_document`, add fast-path checks (`text_find_from` / `text_find` for
-    ``"```"`` and `"]("`) to skip splitting/scanning prose in documents without
+    ``"```"`` and `"]" + "("`) to skip splitting/scanning prose in documents without
     fences or links, and scan delimiters cleanly with `text_find_from`.
   - In `libs/util/path.mini` and `check_is_url`, replace per-character
     `text_get` loops with `text_find_from` separator jumps and hoisted
