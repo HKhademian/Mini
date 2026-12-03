@@ -1,0 +1,198 @@
+/// JavaScript host replacements for common text functions with BMP fast paths.
+
+import "./registry";
+
+emit_js_host_function_add(
+    "text_find",
+    list_of(
+        "function text_find(source = 0, needle = 0) {",
+        "  if (typeof source !== \"string\" || typeof needle !== \"string\") {",
+        "    return -1;",
+        "  }",
+        "  const found = source.indexOf(needle);",
+        "  if (found <= 0) {",
+        "    return found;",
+        "  }",
+        "  const prefix = source.slice(0, found);",
+        "  return !/[\\uD800-\\uDFFF]/.test(prefix) ? found : Array.from(prefix).length;",
+        "}",
+        ""
+    ),
+    false,
+    ""
+);
+emit_js_host_function_add(
+    "text_find_from",
+    list_of(
+        "function text_find_from(source = 0, needle = 0, start = 0) {",
+        "  if (typeof source !== \"string\" || typeof needle !== \"string\" || typeof start !== \"number\" || !Number.isInteger(start)) {",
+        "    return -1;",
+        "  }",
+        "  if (start < 0) {",
+        "    start = 0;",
+        "  }",
+        "  if (!/[\\uD800-\\uDFFF]/.test(source)) {",
+        "    if (start > source.length) {",
+        "      return -1;",
+        "    }",
+        "    return source.indexOf(needle, start);",
+        "  }",
+        "  const chars = Array.from(source);",
+        "  if (start > chars.length) {",
+        "    return -1;",
+        "  }",
+        "  const rest = chars.slice(start).join(\"\");",
+        "  const found = rest.indexOf(needle);",
+        "  if (found < 0) {",
+        "    return -1;",
+        "  }",
+        "  return start + Array.from(rest.slice(0, found)).length;",
+        "}",
+        ""
+    ),
+    false,
+    ""
+);
+emit_js_host_function_add(
+    "text_from_bytes",
+    list_of(
+        "function text_from_bytes(bytes = 0) {",
+        "  if (!Array.isArray(bytes)) {",
+        "    return \"\";",
+        "  }",
+        "  return Buffer",
+        "      .from(bytes.map(",
+        "          value => typeof value === \"number\" && Number.isInteger(value) ? value & 255 : 0))",
+        "      .toString(\"utf8\");",
+        "}",
+        ""
+    ),
+    false,
+    ""
+);
+emit_js_host_function_add(
+    "text_from_code",
+    list_of(
+        "function text_from_code(code = 0) {",
+        "  if (typeof code !== \"number\" || !Number.isInteger(code) || code < 0 || code > 0x10FFFF ||",
+        "      (code >= 0xD800 && code <= 0xDFFF)) {",
+        "    return \"\";",
+        "  }",
+        "  return String.fromCodePoint(code);",
+        "}",
+        ""
+    ),
+    true,
+    ""
+);
+emit_js_host_function_add(
+    "text_to_code",
+    list_of(
+        "function text_to_code(source = 0, index = 0) {",
+        "  if (typeof source !== \"string\" || !Number.isInteger(index) || index < 0) {",
+        "    return 0;",
+        "  }",
+        "  if (!/[\\uD800-\\uDFFF]/.test(source)) {",
+        "    return index < source.length ? source.charCodeAt(index) : 0;",
+        "  }",
+        "  const character = Array.from(source)[index];",
+        "  return character === undefined ? 0 : character.codePointAt(0);",
+        "}",
+        ""
+    ),
+    true,
+    ""
+);
+emit_js_host_function_add(
+    "text_get",
+    list_of(
+        "function text_get(source = 0, index = 0) {",
+        "  if (typeof source !== \"string\" || !Number.isInteger(index) || index < 0) {",
+        "    return \"\";",
+        "  }",
+        "  if (!/[\\uD800-\\uDFFF]/.test(source)) {",
+        "    return index < source.length ? source[index] : \"\";",
+        "  }",
+        "  return Array.from(source)[index] ?? \"\";",
+        "}",
+        ""
+    ),
+    true,
+    ""
+);
+emit_js_host_function_add(
+    "text_length",
+    list_of(
+        "function text_length(source = 0) {",
+        "  if (typeof source !== \"string\") {",
+        "    return 0;",
+        "  }",
+        "  if (!/[\\uD800-\\uDFFF]/.test(source)) {",
+        "    return source.length;",
+        "  }",
+        "  return Array.from(source).length;",
+        "}",
+        ""
+    ),
+    true,
+    ""
+);
+emit_js_host_function_add(
+    "text_slice",
+    list_of(
+        "function text_slice(source = 0, start = 0, end = 0) {",
+        "  if (typeof source !== \"string\" || !Number.isInteger(start) || !Number.isInteger(end)) {",
+        "    return \"\";",
+        "  }",
+        "  if (!/[\\uD800-\\uDFFF]/.test(source)) {",
+        "    const len = source.length;",
+        "    if (start < 0) start = len + start;",
+        "    if (end < 0) end = len + end;",
+        "    if (start < 0) start = 0;",
+        "    if (end < 0) end = 0;",
+        "    if (start > len) start = len;",
+        "    if (end > len) end = len;",
+        "    return end <= start ? \"\" : source.slice(start, end);",
+        "  }",
+        "  const characters = Array.from(source);",
+        "  if (start < 0) start = characters.length + start;",
+        "  if (end < 0) end = characters.length + end;",
+        "  if (start < 0) start = 0;",
+        "  if (end < 0) end = 0;",
+        "  if (start > characters.length) start = characters.length;",
+        "  if (end > characters.length) end = characters.length;",
+        "  return end <= start ? \"\" : characters.slice(start, end).join(\"\");",
+        "}",
+        ""
+    ),
+    false,
+    ""
+);
+emit_js_host_function_add(
+    "text_split",
+    list_of(
+        "function text_split(source = 0, divider = 0) {",
+        "  if (typeof source !== \"string\" || typeof divider !== \"string\") {",
+        "    return [];",
+        "  }",
+        "  if (divider === \"\") {",
+        "    return [source];",
+        "  }",
+        "  return source.split(divider);",
+        "}",
+        ""
+    ),
+    false,
+    ""
+);
+emit_js_host_function_add(
+    "text_to_bytes",
+    list_of(
+        "function text_to_bytes(source = 0) {",
+        "  return typeof source === \"string\" ? Array.from(Buffer.from(source, \"utf8\")) : [];",
+        "}",
+        ""
+    ),
+    false,
+    ""
+);
