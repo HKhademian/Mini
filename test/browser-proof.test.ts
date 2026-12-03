@@ -20,15 +20,15 @@ function loadPublicLibsVfs(): Record<string, string> {
     return files;
 }
 
-test("Stage 4.3: dedicated v2 browser compiler artifact runs VFS CLI, Play canvas/audio, --reference, C11, and MiniIR", async () => {
-    const work = mkdtempSync(join(tmpdir(), "mini-v2-browser-proof-"));
+test("browser compiler artifact runs VFS CLI, Play canvas/audio, --reference, C11, and MiniIR", async () => {
+    const work = mkdtempSync(join(tmpdir(), "mini-browser-proof-"));
     try {
         const raw = readFileSync(join(root, "dist", "compile.js"), "utf8");
         const stripped = raw.replace("    main(process.argv.slice(2));\n", "");
         const moduleSource = `${stripped}\nexport { lex_tokenize_result, modules_load, check_program, lower_program, emit_js_from_mir, emit_js_host_overrides, emit_c_from_mir, emit_c_header, emit_c_host_overrides, mir_format, mir_validate };\n`;
-        const modPath = join(work, "compiler-v2-browser.mjs");
+        const modPath = join(work, "compiler-browser.mjs");
         writeFileSync(modPath, moduleSource);
-        const v2 = await import(pathToFileURL(modPath).href) as {
+        const compiler = await import(pathToFileURL(modPath).href) as {
             readonly modules_load: (entry: string, sources: Record<string, string>, opts: Record<string, unknown>) => { ok: boolean; program: unknown; diagnostics: unknown[] };
             readonly check_program: (program: unknown, opts: Record<string, unknown>) => { ok: boolean; checked: unknown; diagnostics: unknown[] };
             readonly lower_program: (checked: unknown, opts: Record<string, unknown>) => unknown;
@@ -45,24 +45,24 @@ test("Stage 4.3: dedicated v2 browser compiler artifact runs VFS CLI, Play canva
 
         const compileInVfs = (entryPath: string, source: string, reference = false) => {
             const vfs = { ...baseVfs, [entryPath]: source };
-            const loaded = v2.modules_load(entryPath, vfs, { read_disk: false, libs_root: "libs", display_name: entryPath });
+            const loaded = compiler.modules_load(entryPath, vfs, { read_disk: false, libs_root: "libs", display_name: entryPath });
             assert.equal(loaded.ok, true, JSON.stringify(loaded.diagnostics));
-            const checked = v2.check_program(loaded.program, { warn: true });
+            const checked = compiler.check_program(loaded.program, { warn: true });
             assert.equal(checked.ok, true, JSON.stringify(checked.diagnostics));
-            const mir = v2.lower_program(checked.checked, {
+            const mir = compiler.lower_program(checked.checked, {
                 reference,
-                host_overrides: v2.emit_js_host_overrides(reference),
+                host_overrides: compiler.emit_js_host_overrides(reference),
                 keep_all_functions: false,
             });
-            assert.equal(v2.mir_validate(mir).ok, true);
-            const js = v2.emit_js_from_mir(mir, { reference, program_only: false });
-            const mirText = v2.mir_format(mir);
-            const cMir = v2.lower_program(checked.checked, {
+            assert.equal(compiler.mir_validate(mir).ok, true);
+            const js = compiler.emit_js_from_mir(mir, { reference, program_only: false });
+            const mirText = compiler.mir_format(mir);
+            const cMir = compiler.lower_program(checked.checked, {
                 reference: false,
-                host_overrides: v2.emit_c_host_overrides(),
+                host_overrides: compiler.emit_c_host_overrides(),
                 keep_all_functions: false,
             });
-            const cSource = v2.emit_c_from_mir(cMir, "prog.h", { library: true }).join("\n");
+            const cSource = compiler.emit_c_from_mir(cMir, "prog.h", { library: true }).join("\n");
             return { js, mirText, cSource };
         };
 

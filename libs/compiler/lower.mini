@@ -569,20 +569,32 @@ fn lower_program(checked, options) {
         m = m + 1;
     }
 
-    // Preserve top-level functions declared in the entry file (e.g. library exports,
-    // runtime benchmark entry points, and Play callbacks) while still tree-shaking
-    // imported library modules.
+    // If the entry file has no top-level executable statements (i.e. it is a pure
+    // function library such as runtime-workloads.mini or an embeddable library),
+    // preserve all top-level functions declared in the entry file while still
+    // tree-shaking imported library modules.
     entry_module := map_get(program, "entry");
     entry_rec := map_get(modules_map, entry_module);
     if entry_rec != 0 && value_is_map(entry_rec) {
         entry_body := map_get(map_get(entry_rec, "ast"), "body");
+        entry_has_exec := false;
         e_i := 0;
         while e_i < list_length(entry_body) {
-            estmt := list_get(entry_body, e_i);
-            if map_get(estmt, "node_kind") == AST_FUNCTION {
-                lower_mark_function(reach, map_get(estmt, "name"));
+            ekind := map_get(list_get(entry_body, e_i), "node_kind");
+            if ekind != AST_FUNCTION && ekind != AST_IMPORT {
+                entry_has_exec = true;
             }
             e_i = e_i + 1;
+        }
+        if !entry_has_exec {
+            e_i = 0;
+            while e_i < list_length(entry_body) {
+                estmt := list_get(entry_body, e_i);
+                if map_get(estmt, "node_kind") == AST_FUNCTION {
+                    lower_mark_function(reach, map_get(estmt, "name"));
+                }
+                e_i = e_i + 1;
+            }
         }
     }
 

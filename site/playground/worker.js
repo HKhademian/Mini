@@ -86,7 +86,7 @@ function loadCompiler() {
   return compiler;
 }
 
-/// Compile one variant using the v2 in-memory VFS pipeline and return runnable, inspector artifacts, and structured diagnostics.
+/// Compile one variant using the in-memory VFS pipeline and return runnable, inspector artifacts, and structured diagnostics.
 async function compileSource(source, portable) {
   const {
     modules_load,

@@ -42,7 +42,7 @@ test("Stage 5: freestanding MiniRT compiles with -ffreestanding -DMINI_FREESTAND
             "utf8"
         );
 
-        // Compile to C11 library (.c + .h) via v2 compiler
+        // Compile to C11 library (.c + .h) via compiler
         execFileSync(process.execPath, [COMPILER_V2, "--target", "c", "--library", srcPath, cPath], {
             cwd: REPO_ROOT,
             stdio: "pipe",
