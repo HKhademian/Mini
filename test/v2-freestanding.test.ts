@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 
 const REPO_ROOT = process.cwd();
-const COMPILER_V2 = path.join(REPO_ROOT, "dist", "compile-v2.js");
+const COMPILER_V2 = path.join(REPO_ROOT, "dist", "compile.js");
 
 test("Stage 5: freestanding MiniRT compiles with -ffreestanding -DMINI_FREESTANDING -Werror and links with 5-hook host", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "mini-freestanding-"));

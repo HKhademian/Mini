@@ -1,15 +1,14 @@
-import "core/io";
-import "core/file";
+/// Pure non-exiting lexer for Mini source files (MiniLex).
+/// Returns {ok, tokens, diagnostics} with optional comment and /// doc-comment trivia.
+
 import "core/json";
-import "core/text";
-import "core/number";
-import "core/map";
 import "core/list";
-import "util/path";
-import "core/process";
+import "core/map";
+import "core/text";
+import "./diagnostic";
 import "./text";
 
-/// Return a token map with the fields used by the compiler.
+/// Construct one token map with source span and line context.
 fn token_new(kind, text, source, start, end, line, column, context) {
     token := map_new();
     map_set(token, "kind", kind);
@@ -23,7 +22,7 @@ fn token_new(kind, text, source, start, end, line, column, context) {
     return token;
 }
 
-/// Advance lexer state and return the consumed character.
+/// Advance lexer state by one character and return it.
 fn lex_advance(state) {
     source := map_get(state, "text");
     position := map_get(state, "position");
@@ -38,158 +37,129 @@ fn lex_advance(state) {
     return value;
 }
 
-/// Return a token at the current lexer position.
+/// Create a token anchored at the current lexer position.
 fn lex_start(state) {
     lines := map_get(state, "lines");
-    token := token_new(
+    line := map_get(state, "line");
+    context := "";
+    if line - 1 < list_length(lines) {
+        context = list_get(lines, line - 1);
+    }
+    return token_new(
         "symbol",
         "",
         map_get(state, "source"),
         map_get(state, "position"),
         map_get(state, "position"),
-        map_get(state, "line"),
+        line,
         map_get(state, "column"),
-        list_get(lines, map_get(state, "line") - 1)
+        context
     );
-    return token;
 }
 
-/// Return the caret indent for a token's source column.
-fn diagnostic_indent(token) {
-    context := map_get(token, "context");
-    column := map_get(token, "column");
-    indent := "";
-    position := 0;
-    while position < column - 1 && position < text_length(context) {
-        if text_get(context, position) == "\t" {
-            indent = indent + "\t";
-        } else {
-            indent = indent + " ";
-        }
-        position = position + 1;
-    }
-    return indent;
-}
-
-/// Return one positioned diagnostic block.
-fn diagnostic_text(token, label) {
-    lines := list_of(
-        map_get(token, "source") + ":" + number_to_text(map_get(token, "line")) + ":"
-        + number_to_text(map_get(token, "column")) + ": " + label,
-        map_get(token, "context"),
-        diagnostic_indent(token) + "^",
-        ""
-    );
-    return list_join("\n", lines);
-}
-
-/// Report a positioned diagnostic and stop the compiler.
-fn diagnostic_fail(token, message) {
-    io_write_error(diagnostic_text(token, message));
-    process_exit(1);
-    return 0;
-}
-
-/// Report a positioned warning and continue the compiler.
-fn diagnostic_warn(token, message) {
-    io_write_error(diagnostic_text(token, "warning: " + message));
-    return 0;
-}
-
-/// Report a lexer/tokenizer diagnostic.
-fn lex_fail(token, message) {
-    return diagnostic_fail(token, message);
-}
-
-/// Consume one `//` comment, recording it only when comments are requested.
-fn lex_comment(state, source, include_comments) {
+/// Consume one // or /// line comment, recording it when requested.
+fn lex_comment(state, source, include_comments, include_docs) {
     comment_token := lex_start(state);
-    while map_get(state, "position") < text_length(source)
+    length := text_length(source);
+    while map_get(state, "position") < length
         && text_get(source, map_get(state, "position")) != "\r"
         && text_get(source, map_get(state, "position")) != "\n" {
         lex_advance(state);
     }
-    if include_comments {
+    comment_text := text_slice(source, map_get(comment_token, "start"), map_get(state, "position"));
+    is_doc := text_starts_with(comment_text, "///");
+    if include_comments || (include_docs && is_doc) {
         map_set(comment_token, "kind", "comment");
-        map_set(
-            comment_token,
-            "text",
-            text_slice(source, map_get(comment_token, "start"), map_get(state, "position"))
-        );
+        map_set(comment_token, "text", comment_text);
         map_set(comment_token, "end", map_get(state, "position"));
-        comment_tokens := map_get(state, "tokens");
-        list_set(comment_tokens, list_length(comment_tokens), comment_token);
+        list_push_back(map_get(state, "tokens"), comment_token);
     }
     return 0;
 }
 
-/// Consume one identifier or keyword spelling into token.
+/// Consume one identifier or keyword token.
 fn lex_word(state, source, token) {
     map_set(token, "kind", "identifier");
-    while map_get(state, "position") < text_length(source)
-        && text_is_identifier_part(text_get(source, map_get(state, "position"))) {
+    length := text_length(source);
+    while map_get(state, "position") < length && text_is_identifier_part(text_get(source, map_get(state, "position"))) {
         lex_advance(state);
     }
     spelling := text_slice(source, map_get(token, "start"), map_get(state, "position"));
-    if spelling == "fn" || spelling == "return" || spelling == "if"
-        || spelling == "else" || spelling == "while" || spelling == "true" || spelling == "false" {
+    if spelling == "fn" || spelling == "return" || spelling == "if" || spelling == "else" || spelling == "while"
+        || spelling == "true" || spelling == "false" {
         map_set(token, "kind", "keyword");
     }
     return 0;
 }
 
-/// Consume one decimal digit run into token.
+/// Consume one decimal digit literal token.
 fn lex_digits(state, source, token) {
     map_set(token, "kind", "number");
-    while map_get(state, "position") < text_length(source)
-        && text_is_digit(text_get(source, map_get(state, "position"))) {
+    length := text_length(source);
+    while map_get(state, "position") < length && text_is_digit(text_get(source, map_get(state, "position"))) {
         lex_advance(state);
     }
     return 0;
 }
 
-/// Consume one quoted text literal, rejecting newlines and unknown escapes.
+/// Consume one quoted string literal, recording structured diagnostics on errors.
 fn lex_text(state, source, token) {
     map_set(token, "kind", "text");
+    diagnostics := map_get(state, "diagnostics");
+    length := text_length(source);
     lex_advance(state);
-    while map_get(state, "position") < text_length(source)
-        && text_get(source, map_get(state, "position")) != "\"" {
+    terminated := false;
+    while map_get(state, "position") < length && !terminated {
         inner := text_get(source, map_get(state, "position"));
-        if inner == "\n" || inner == "\r" {
-            lex_fail(token, "unterminated text");
-        }
-        if inner == "\\" {
-            escape := lex_start(state);
+        if inner == "\"" {
             lex_advance(state);
-            if map_get(state, "position") == text_length(source)
-                || text_find("\"\\nrt", text_get(source, map_get(state, "position"))) < 0 {
-                lex_fail(escape, "unknown text escape");
+            terminated = true;
+        } else {
+            if inner == "\n" || inner == "\r" {
+                diag_push_error(diagnostics, "lex", token, "unterminated text");
+                return false;
+            }
+            if inner == "\\" {
+                escape := lex_start(state);
+                lex_advance(state);
+                if map_get(state, "position") == length
+                    || text_find("\"\\nrt", text_get(source, map_get(state, "position"))) < 0 {
+                    diag_push_error(diagnostics, "lex", escape, "unknown text escape");
+                    if map_get(state, "position") < length && text_get(source, map_get(state, "position")) != "\n"
+                        && text_get(source, map_get(state, "position")) != "\r" {
+                        lex_advance(state);
+                    }
+                } else {
+                    lex_advance(state);
+                }
+            } else {
+                lex_advance(state);
             }
         }
-        lex_advance(state);
     }
-    if map_get(state, "position") == text_length(source) {
-        lex_fail(token, "unterminated text");
+    if !terminated {
+        diag_push_error(diagnostics, "lex", token, "unterminated text");
+        return false;
     }
-    lex_advance(state);
-    return 0;
+    return true;
 }
 
-/// Scan text into a token list with positioned diagnostics.
-fn lex_tokenize(source, source_name, include_comments) {
+/// Tokenize source into {ok, tokens, diagnostics} with configurable comment trivia.
+fn lex_tokenize_opts(source, source_name, include_comments, include_docs) {
     state := map_new();
     map_set(state, "text", source);
     map_set(state, "source", source_name);
     map_set(state, "tokens", list_new());
+    map_set(state, "diagnostics", list_new());
     map_set(state, "lines", text_split_lines(source));
     map_set(state, "position", 0);
     map_set(state, "line", 1);
     map_set(state, "column", 1);
-    if text_length(source) >= 2 && text_get(source, 0) == "#" && text_get(source, 1) == "!" {
+    length := text_length(source);
+    if length >= 2 && text_get(source, 0) == "#" && text_get(source, 1) == "!" {
         shebang_token := lex_start(state);
         map_set(shebang_token, "kind", "shebang");
-        while map_get(state, "position") < text_length(source)
-            && text_get(source, map_get(state, "position")) != "\r"
+        while map_get(state, "position") < length && text_get(source, map_get(state, "position")) != "\r"
             && text_get(source, map_get(state, "position")) != "\n" {
             lex_advance(state);
         }
@@ -199,167 +169,88 @@ fn lex_tokenize(source, source_name, include_comments) {
             text_slice(source, map_get(shebang_token, "start"), map_get(state, "position"))
         );
         map_set(shebang_token, "end", map_get(state, "position"));
-        initial_tokens := map_get(state, "tokens");
-        list_set(initial_tokens, list_length(initial_tokens), shebang_token);
+        list_push_back(map_get(state, "tokens"), shebang_token);
     }
-    while map_get(state, "position") < text_length(source) {
-        character := text_get(source, map_get(state, "position"));
-        if text_find(" \t\r\n", character) >= 0 {
+    while map_get(state, "position") < length {
+        pos := map_get(state, "position");
+        character := text_get(source, pos);
+        if character == " " || character == "\t" || character == "\r" || character == "\n" {
             lex_advance(state);
-        } else if character == "/" && text_get(source, map_get(state, "position") + 1) == "/" {
-            lex_comment(state, source, include_comments);
         } else {
-            token := lex_start(state);
-            if text_is_letter(character) {
-                lex_word(state, source, token);
-            } else if character == "#" && text_slice(source, map_get(state, "position"), map_get(state, "position") + 10) == "#intrinsic"
-                && (map_get(state, "position") + 10 == text_length(source)
-                    || !text_is_identifier_part(text_get(source, map_get(state, "position") + 10))) {
-                map_set(token, "kind", "keyword");
-                advance_count := 0;
-                while advance_count < 10 {
-                    lex_advance(state);
-                    advance_count = advance_count + 1;
-                }
-            } else if text_is_digit(character) {
-                lex_digits(state, source, token);
-            } else if character == "\"" {
-                lex_text(state, source, token);
-            } else if text_is_two_character_symbol(
-                text_slice(
-                    source,
-                    map_get(state, "position"),
-                    map_get(state, "position")
-                + 2
-                )
-            ) {
-                lex_advance(state);
-                lex_advance(state);
-            } else if text_find("=+-!<>(),;{}", character) >= 0 {
-                lex_advance(state);
+            if character == "/" && pos + 1 < length && text_get(source, pos + 1) == "/" {
+                lex_comment(state, source, include_comments, include_docs);
             } else {
-                lex_fail(token, "unexpected character " + json_text(character));
+                token := lex_start(state);
+                emit_token := true;
+                if text_is_letter(character) {
+                    lex_word(state, source, token);
+                } else {
+                    if character == "#" && pos + 10 <= length && text_slice(source, pos, pos + 10) == "#intrinsic"
+                        && (pos + 10 == length || !text_is_identifier_part(text_get(source, pos + 10))) {
+                        map_set(token, "kind", "keyword");
+                        advance_count := 0;
+                        while advance_count < 10 {
+                            lex_advance(state);
+                            advance_count = advance_count + 1;
+                        }
+                    } else {
+                        if text_is_digit(character) {
+                            lex_digits(state, source, token);
+                        } else {
+                            if character == "\"" {
+                                lex_text(state, source, token);
+                            } else {
+                                if pos + 2 <= length && text_is_two_character_symbol(text_slice(source, pos, pos + 2)) {
+                                    lex_advance(state);
+                                    lex_advance(state);
+                                } else {
+                                    if text_find("=+-!<>(),;{}", character) >= 0 {
+                                        lex_advance(state);
+                                    } else {
+                                        diag_push_error(
+                                            map_get(state, "diagnostics"),
+                                            "lex",
+                                            token,
+                                            "unexpected character " + json_text(character)
+                                        );
+                                        lex_advance(state);
+                                        emit_token = false;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if emit_token {
+                    map_set(
+                        token,
+                        "text",
+                        text_slice(source, map_get(token, "start"), map_get(state, "position"))
+                    );
+                    map_set(token, "end", map_get(state, "position"));
+                    list_push_back(map_get(state, "tokens"), token);
+                }
             }
-            map_set(token, "text", text_slice(source, map_get(token, "start"), map_get(state, "position")));
-            map_set(token, "end", map_get(state, "position"));
-            tokens := map_get(state, "tokens");
-            list_set(tokens, list_length(tokens), token);
         }
     }
     end_token := lex_start(state);
     map_set(end_token, "kind", "eof");
-    end_tokens := map_get(state, "tokens");
-    list_set(end_tokens, list_length(end_tokens), end_token);
-    return end_tokens;
+    list_push_back(map_get(state, "tokens"), end_token);
+    diagnostics := map_get(state, "diagnostics");
+    result := map_new();
+    map_set(result, "ok", !diag_has_errors(diagnostics));
+    map_set(result, "tokens", map_get(state, "tokens"));
+    map_set(result, "diagnostics", diagnostics);
+    return result;
 }
 
-/// Resolve an extensionless or explicit import path.
-fn lex_resolve_import(base, path) {
-    resolved_path := path;
-    if !text_ends_with(resolved_path, ".mini") {
-        resolved_path = resolved_path + ".mini";
-    }
-    if text_starts_with(path, "/") {
-        return path_normalize(resolved_path);
-    }
-    if text_starts_with(path, "./") || text_starts_with(path, "../") {
-        directory := path_parent(base);
-        if directory == "" {
-            return path_normalize(resolved_path);
-        }
-        return path_normalize(directory + "/" + resolved_path);
-    }
-    return path_normalize("libs/" + resolved_path);
+/// Tokenize source into {ok, tokens, diagnostics}, preserving /// doc comments by default.
+fn lex_tokenize_result(source, source_name, include_comments) {
+    return lex_tokenize_opts(source, source_name, include_comments, !include_comments);
 }
 
-/// Expand each imported file once in depth-first postorder.
-/// Revisited files, including cycles, are skipped; missing files fail.
-fn lex_expand_imports(tokens, base, seen) {
-    if map_has(seen, base) {
-        return list_new();
-    }
-    map_set(seen, base, true);
-    dependencies := list_new();
-    own := list_new();
-    position := 0;
-    depth := 0;
-    while position < list_length(tokens) {
-        token := list_get(tokens, position);
-        text := map_get(token, "text");
-        if text == "{" {
-            depth = depth + 1;
-        }
-        if text == "}" {
-            depth = depth - 1;
-        }
-        is_import := text == "import" && position + 2 < list_length(tokens)
-            && map_get(list_get(tokens, position + 1), "kind") == "text"
-            && map_get(list_get(tokens, position + 2), "text") == ";";
-        if !is_import {
-            list_set(own, list_length(own), token);
-            position = position + 1;
-        } else {
-            if depth != 0 {
-                diagnostic_fail(token, "import must be top-level");
-            }
-            quoted := map_get(list_get(tokens, position + 1), "text");
-            path := text_slice(quoted, 1, text_length(quoted) - 1);
-            resolved := lex_resolve_import(base, path);
-            action := "import";
-            if !map_has(seen, resolved) {
-                if !path_is_exists(resolved) {
-                    diagnostic_fail(token, "cannot " + action + " " + path);
-                }
-                raw := lex_tokenize(file_read(resolved), path, false);
-                imported := list_new();
-                raw_position := 0;
-                while raw_position < list_length(raw) {
-                    if map_get(list_get(raw, raw_position), "kind") != "eof" {
-                        list_set(imported, list_length(imported), list_get(raw, raw_position));
-                    }
-                    raw_position = raw_position + 1;
-                }
-                if list_length(imported) > 0 && map_get(list_get(imported, 0), "kind") == "shebang" {
-                    diagnostic_fail(token, "imported file must not have a shebang");
-                }
-                expanded := lex_expand_imports(imported, resolved, seen);
-                index := 0;
-                while index < list_length(expanded) {
-                    list_set(dependencies, list_length(dependencies), list_get(expanded, index));
-                    index = index + 1;
-                }
-            }
-            position = position + 3;
-        }
-    }
-    order := 0;
-    if map_has(seen, "$file_count") {
-        order = map_get(seen, "$file_count");
-    }
-    index := 0;
-    while index < list_length(own) {
-        token := list_get(own, index);
-        map_set(token, "file", base);
-        map_set(token, "file_order", order);
-        index = index + 1;
-    }
-    map_set(seen, "$file_count", order + 1);
-    output := list_new();
-    own_start := 0;
-    if list_length(own) > 0 && map_get(list_get(own, 0), "kind") == "shebang" {
-        // Keep the entry marker first even though its file follows dependencies.
-        list_set(output, list_length(output), list_get(own, 0));
-        own_start = 1;
-    }
-    index = 0;
-    while index < list_length(dependencies) {
-        list_set(output, list_length(output), list_get(dependencies, index));
-        index = index + 1;
-    }
-    index = own_start;
-    while index < list_length(own) {
-        list_set(output, list_length(output), list_get(own, index));
-        index = index + 1;
-    }
-    return output;
+/// Tokenize source returning only tokens (for syntax highlighters and tools).
+fn lex_tokenize(source, source_name, include_comments) {
+    result := lex_tokenize_opts(source, source_name, include_comments, false);
+    return map_get(result, "tokens");
 }

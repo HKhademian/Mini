@@ -1,14 +1,17 @@
-/// Shared registration table for JavaScript host function replacements.
+/// Shared module-scoped registration table for JavaScript host function replacements.
 
+import "core/list";
 import "core/map";
 import "core/text";
 
 js_host_functions := map_new();
+js_host_modules := map_new();
 reference_mode := false;
 
 /// Register one public Mini function's host body and optional target lowering.
 fn emit_js_host_function_add(name, definition, keep_reference, lowering) {
     entry := map_new();
+    map_set(entry, "name", name);
     map_set(entry, "definition", definition);
     map_set(entry, "keep_reference", keep_reference);
     map_set(entry, "lowering", lowering);
@@ -16,13 +19,38 @@ fn emit_js_host_function_add(name, definition, keep_reference, lowering) {
     return 0;
 }
 
+/// Bind a registered host function to its canonical logical module path.
+fn emit_js_host_bind_module(logical_module, name) {
+    map_set(js_host_modules, name, logical_module);
+    return 0;
+}
+
+/// Return the map of logical_module::name (and name for explicit #intrinsic) -> true.
+fn emit_js_host_overrides(ref_mode) {
+    out := map_new();
+    names := map_keys(js_host_functions);
+    i := 0;
+    while i < list_length(names) {
+        name := list_get(names, i);
+        entry := map_get(js_host_functions, name);
+        if !ref_mode || map_get(entry, "keep_reference") {
+            map_set(out, name, true);
+            if map_has(js_host_modules, name) {
+                map_set(out, map_get(js_host_modules, name) + "::" + name, true);
+            }
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
 /// Return the registered lowering unless reference mode selects the Mini body.
-fn emit_js_host_lowering(name) {
+fn emit_js_host_lowering(logical_module, name, ref_mode) {
     if !map_has(js_host_functions, name) {
         return "";
     }
     entry := map_get(js_host_functions, name);
-    if reference_mode && !map_get(entry, "keep_reference") {
+    if ref_mode && !map_get(entry, "keep_reference") {
         return "";
     }
     return map_get(entry, "lowering");

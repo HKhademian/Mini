@@ -95,7 +95,7 @@ type RawModuleExport = {
     readonly modules: readonly IndexedModule[];
 };
 
-/// Load the shared resource index (dist/docs.js index) and Stage 1 module metadata (dist/compile-v2.js --export-docs).
+/// Load the shared resource index (dist/docs.js index) and module metadata (dist/compile.js --export-docs).
 export function loadResourceIndex(root: string): ResourceIndex {
     const docsTool = join(root, "dist", "docs.js");
     const docsRes = spawnSync(process.execPath, [docsTool, "index", root], {

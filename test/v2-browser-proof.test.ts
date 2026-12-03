@@ -23,7 +23,7 @@ function loadPublicLibsVfs(): Record<string, string> {
 test("Stage 4.3: dedicated v2 browser compiler artifact runs VFS CLI, Play canvas/audio, --reference, C11, and MiniIR", async () => {
     const work = mkdtempSync(join(tmpdir(), "mini-v2-browser-proof-"));
     try {
-        const raw = readFileSync(join(root, "dist", "compile-v2.js"), "utf8");
+        const raw = readFileSync(join(root, "dist", "compile.js"), "utf8");
         const stripped = raw.replace("    main(process.argv.slice(2));\n", "");
         const moduleSource = `${stripped}\nexport { lex_tokenize_result, modules_load, check_program, lower_program, emit_js_from_mir, emit_js_host_overrides, emit_c_from_mir, emit_c_header, emit_c_host_overrides, mir_format, mir_validate };\n`;
         const modPath = join(work, "compiler-v2-browser.mjs");

@@ -1,16 +1,52 @@
-/// JavaScript host replacements for common text functions.
+/// JavaScript host replacements for common text functions with BMP fast paths.
 
 import "./registry";
 
 emit_js_host_function_add(
     "text_find",
     list_of(
-        "function text_find(source, needle) {",
+        "function text_find(source = 0, needle = 0) {",
         "  if (typeof source !== \"string\" || typeof needle !== \"string\") {",
         "    return -1;",
         "  }",
         "  const found = source.indexOf(needle);",
-        "  return found < 0 ? -1 : Array.from(source.slice(0, found)).length;",
+        "  if (found <= 0) {",
+        "    return found;",
+        "  }",
+        "  const prefix = source.slice(0, found);",
+        "  return !/[\\uD800-\\uDFFF]/.test(prefix) ? found : Array.from(prefix).length;",
+        "}",
+        ""
+    ),
+    false,
+    ""
+);
+emit_js_host_function_add(
+    "text_find_from",
+    list_of(
+        "function text_find_from(source = 0, needle = 0, start = 0) {",
+        "  if (typeof source !== \"string\" || typeof needle !== \"string\" || typeof start !== \"number\" || !Number.isInteger(start)) {",
+        "    return -1;",
+        "  }",
+        "  if (start < 0) {",
+        "    start = 0;",
+        "  }",
+        "  if (!/[\\uD800-\\uDFFF]/.test(source)) {",
+        "    if (start > source.length) {",
+        "      return -1;",
+        "    }",
+        "    return source.indexOf(needle, start);",
+        "  }",
+        "  const chars = Array.from(source);",
+        "  if (start > chars.length) {",
+        "    return -1;",
+        "  }",
+        "  const rest = chars.slice(start).join(\"\");",
+        "  const found = rest.indexOf(needle);",
+        "  if (found < 0) {",
+        "    return -1;",
+        "  }",
+        "  return start + Array.from(rest.slice(0, found)).length;",
         "}",
         ""
     ),
@@ -20,7 +56,7 @@ emit_js_host_function_add(
 emit_js_host_function_add(
     "text_from_bytes",
     list_of(
-        "function text_from_bytes(bytes) {",
+        "function text_from_bytes(bytes = 0) {",
         "  if (!Array.isArray(bytes)) {",
         "    return \"\";",
         "  }",
@@ -37,7 +73,7 @@ emit_js_host_function_add(
 emit_js_host_function_add(
     "text_from_code",
     list_of(
-        "function text_from_code(code) {",
+        "function text_from_code(code = 0) {",
         "  if (typeof code !== \"number\" || !Number.isInteger(code) || code < 0 || code > 0x10FFFF ||",
         "      (code >= 0xD800 && code <= 0xDFFF)) {",
         "    return \"\";",
@@ -52,12 +88,14 @@ emit_js_host_function_add(
 emit_js_host_function_add(
     "text_to_code",
     list_of(
-        "function text_to_code(source, index) {",
+        "function text_to_code(source = 0, index = 0) {",
         "  if (typeof source !== \"string\" || !Number.isInteger(index) || index < 0) {",
         "    return 0;",
         "  }",
-        "  text_length(source);",
-        "  const character = text_length.cache.get(source)[index];",
+        "  if (!/[\\uD800-\\uDFFF]/.test(source)) {",
+        "    return index < source.length ? source.charCodeAt(index) : 0;",
+        "  }",
+        "  const character = Array.from(source)[index];",
         "  return character === undefined ? 0 : character.codePointAt(0);",
         "}",
         ""
@@ -68,12 +106,14 @@ emit_js_host_function_add(
 emit_js_host_function_add(
     "text_get",
     list_of(
-        "function text_get(source, index) {",
+        "function text_get(source = 0, index = 0) {",
         "  if (typeof source !== \"string\" || !Number.isInteger(index) || index < 0) {",
         "    return \"\";",
         "  }",
-        "  text_length(source);",
-        "  return text_length.cache.get(source)[index] ?? \"\";",
+        "  if (!/[\\uD800-\\uDFFF]/.test(source)) {",
+        "    return index < source.length ? source[index] : \"\";",
+        "  }",
+        "  return Array.from(source)[index] ?? \"\";",
         "}",
         ""
     ),
@@ -83,20 +123,14 @@ emit_js_host_function_add(
 emit_js_host_function_add(
     "text_length",
     list_of(
-        "function text_length(source) {",
+        "function text_length(source = 0) {",
         "  if (typeof source !== \"string\") {",
         "    return 0;",
         "  }",
-        "  const cache = text_length.cache ?? (text_length.cache = new Map());",
-        "  let characters = cache.get(source);",
-        "  if (!characters) {",
-        "    characters = Array.from(source);",
-        "    if (cache.size >= 64) {",
-        "      cache.clear();",
-        "    }",
-        "    cache.set(source, characters);",
+        "  if (!/[\\uD800-\\uDFFF]/.test(source)) {",
+        "    return source.length;",
         "  }",
-        "  return characters.length;",
+        "  return Array.from(source).length;",
         "}",
         ""
     ),
@@ -106,34 +140,28 @@ emit_js_host_function_add(
 emit_js_host_function_add(
     "text_slice",
     list_of(
-        "function text_slice(source, start, end) {",
+        "function text_slice(source = 0, start = 0, end = 0) {",
         "  if (typeof source !== \"string\" || !Number.isInteger(start) || !Number.isInteger(end)) {",
         "    return \"\";",
         "  }",
-        "  text_length(source);",
-        "  const characters = text_length.cache.get(source);",
-        "  if (start < 0) {",
-        "    start = characters.length + start;",
+        "  if (!/[\\uD800-\\uDFFF]/.test(source)) {",
+        "    const len = source.length;",
+        "    if (start < 0) start = len + start;",
+        "    if (end < 0) end = len + end;",
+        "    if (start < 0) start = 0;",
+        "    if (end < 0) end = 0;",
+        "    if (start > len) start = len;",
+        "    if (end > len) end = len;",
+        "    return end <= start ? \"\" : source.slice(start, end);",
         "  }",
-        "  if (end < 0) {",
-        "    end = characters.length + end;",
-        "  }",
-        "  if (start < 0) {",
-        "    start = 0;",
-        "  }",
-        "  if (end < 0) {",
-        "    end = 0;",
-        "  }",
-        "  if (start > characters.length) {",
-        "    start = characters.length;",
-        "  }",
-        "  if (end > characters.length) {",
-        "    end = characters.length;",
-        "  }",
-        "  if (end <= start) {",
-        "    return \"\";",
-        "  }",
-        "  return characters.slice(start, end).join(\"\");",
+        "  const characters = Array.from(source);",
+        "  if (start < 0) start = characters.length + start;",
+        "  if (end < 0) end = characters.length + end;",
+        "  if (start < 0) start = 0;",
+        "  if (end < 0) end = 0;",
+        "  if (start > characters.length) start = characters.length;",
+        "  if (end > characters.length) end = characters.length;",
+        "  return end <= start ? \"\" : characters.slice(start, end).join(\"\");",
         "}",
         ""
     ),
@@ -143,7 +171,7 @@ emit_js_host_function_add(
 emit_js_host_function_add(
     "text_split",
     list_of(
-        "function text_split(source, divider) {",
+        "function text_split(source = 0, divider = 0) {",
         "  if (typeof source !== \"string\" || typeof divider !== \"string\") {",
         "    return [];",
         "  }",
@@ -160,7 +188,7 @@ emit_js_host_function_add(
 emit_js_host_function_add(
     "text_to_bytes",
     list_of(
-        "function text_to_bytes(source) {",
+        "function text_to_bytes(source = 0) {",
         "  return typeof source === \"string\" ? Array.from(Buffer.from(source, \"utf8\")) : [];",
         "}",
         ""
