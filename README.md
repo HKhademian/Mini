@@ -25,10 +25,14 @@ tools.
 
 ## What you get
 
-- A compiler written in mini that generates readable JavaScript and C11.
-- A command-line tool to check, format, compile, run, and test programs.
-- A browser playground with runnable examples and generated JavaScript.
-- A self-hosting check that verifies successive compiler generations match.
+- A self-hosted compiler written in mini with a shared **MiniIR** and **MiniCode**
+  (`MICO` v1) bytecode pipeline targeting readable JavaScript, freestanding C11
+  (`MiniRT`), and a 3-tier portable VM (`MiniVM`).
+- A command-line tool (`./bin/mini`) to check, format, compile, inspect IR/bytecode,
+  run, and test programs.
+- A browser playground with an in-browser VFS, live Output Inspector (Tokens, AST,
+  MiniIR, MiniCode, JS, C11, C Header), canvas/audio runner, and stateless `#share=` links.
+- Dual JS and native C11 (`-O3`) fixed-point bootstrap verification.
 - A focused language with functions, control flow, text, lists, maps, and JSON.
 
 mini is alpha software, intended as a foundation to extend rather than a
@@ -41,9 +45,20 @@ goals and tradeoffs.
 - [Language draft](docs/language.md): current syntax and built-in contracts.
 - [Samples](samples/README.md): small programs with expected results.
 - [Growing a language](docs/evolving-language.md): add features while preserving self-hosting.
-- [Compiler reference](docs/compiler.md): compiler commands and generated output.
-- [C target and embedding](docs/c-target-and-embedding.md): initial C output and
-  the native bootstrap and path to a mini-written script runner.
+- [Compiler reference](docs/compiler.md): compiler commands, flags, and backends.
+- [MiniIR and MiniCode bytecode](docs/mir-and-bytecode.md): shared IR, `MICO` v1
+  bytecode format, 23-opcode ISA, and `--dump-ir`/`--dump-code` inspection.
+- [Portable VM and C11 embedding](docs/portable-vm-and-embedding.md): freestanding
+  `MiniRT`, 3-tier VM (`MiniEval` / `MiniIR Runner` / `MiniVM`), `--library` C embedding,
+  and Lua-like scripting companions.
+- [C target and embedding design](docs/c-target-and-embedding.md): C11 target scope,
+  ownership model, and embedding boundaries.
+- [Website, linkage, and Playground](docs/website-and-linkage.md): canonical
+  `mini://` URIs, offline verification, Mini Markdown renderer, and `#share=` URLs.
+- [Benchmarks](docs/benchmarks.md): C11 vs. Node V8, 3-tier VM sizes, tooling timings,
+  and JS runtime/application suites.
+- [Bootstrap](docs/bootstrap.md): JS and native C11 fixed-point verification.
+- [Tooling](docs/tooling.md): CLI, formatter, language server, and version registry.
 - [Releases](docs/releases.md): artifacts and verification.
 - [VS Code support](editors/vscode/README.md): syntax support and language server.
 

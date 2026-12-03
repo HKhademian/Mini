@@ -126,9 +126,9 @@ Tags created before the release workflow are source milestones, not retroactive
 builds. Re-pushing an old tag does not create a build for its original workflow
 unless the tag is newly pushed again.
 
-The [progress page](progress.md) records the tag timeline and distinguishes tags
-from built releases. Historical tags should not be rewritten just to obtain
-builds; create a new milestone release instead.
+The [changelog](../CHANGELOG.md) and Git tag history record the tag timeline
+and distinguish source milestones from built releases. Historical tags should
+not be rewritten just to obtain builds; create a new milestone release instead.
 
 ## Bootstrap requirement
 

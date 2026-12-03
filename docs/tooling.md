@@ -277,4 +277,4 @@ generate or present them.
 Implement and verify each tool independently. Useful initial checks are formatter
 idempotence and unchanged execution, exact generated documentation/help output,
 and a small language-server session with edited source and updated diagnostics.
-Tool progress must not delay the [self-hosting target](self-hosting-requirements.md).
+Tool changes must preserve the [bootstrap fixed point](bootstrap.md).

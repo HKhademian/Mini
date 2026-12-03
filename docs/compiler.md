@@ -62,7 +62,9 @@ in-process LSP, the formatter, and the browser playground:
   `tools/mini-ir-run.mini`, and `tools/minivm.mini`).
 
 See [`parser.md`](parser.md), [`ast.md`](ast.md),
-[`v2-pipeline-comparison.md`](v2-pipeline-comparison.md), and
+[`mir-and-bytecode.md`](mir-and-bytecode.md),
+[`portable-vm-and-embedding.md`](portable-vm-and-embedding.md),
+[`benchmarks.md`](benchmarks.md), and
 [AST definitions](../libs/compiler/ast.mini).
 
 Both compile adapters return generated output as line lists. The C backend also
@@ -348,8 +350,8 @@ code.
 Compiler increments implemented one feature at a time with indexed cases and
 verified version tags. Accepted language cases are active; parameter-passing
 proposals remain pending and do not count as completed conformance coverage.
-The [port history](port-history.md) records the retired handwritten
-implementation and its mini replacements.
+The self-hosted Mini compiler verified by [bootstrap](bootstrap.md) is the sole
+active compiler implementation.
 
 Verify a candidate against every mini-source case:
 

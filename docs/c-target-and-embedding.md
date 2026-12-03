@@ -1,11 +1,15 @@
 # C target and embeddable runner
 
-The Mini-written compiler emits C11 and can compile itself to a native compiler.
-The [C bootstrap gate](bootstrap.md) verifies compiler generations and runs the
-test driver through JS and native workers. JavaScript remains the active
-bootstrap. A runtime script interpreter and embedding API remain pending. See
-the [compiler reference](compiler.md) for current usage and the
-[implementation plan](../.agents/plans/c-target-and-embedding.md) for later work.
+The Mini-written compiler emits C11 (`--target c`), supports embeddable library
+builds (`--library`), compiles standalone freestanding `MiniRT` runtimes
+(`-ffreestanding -DMINI_FREESTANDING`), and compiles itself and a 3-tier
+portable bytecode VM (`MiniVM`) to native C. The [C bootstrap gate](bootstrap.md)
+verifies compiler generations at `-O3` and runs the test driver through JS and
+native workers. JavaScript remains the active bootstrap seed. See
+[portable VM and C11 embedding](portable-vm-and-embedding.md),
+[MiniIR and MiniCode bytecode](mir-and-bytecode.md),
+[benchmarks](benchmarks.md), and the [compiler reference](compiler.md) for full
+implementation details and usage.
 
 ## Goal and first milestone
 
@@ -243,10 +247,12 @@ grows. A shared library existing does not by itself prove API usability.
 6. Choose/build the Mini-written source runner and generate C source/header.
 7. Extend embedding and verify source/static/shared distribution.
 
-The stages do not require completing every language feature before trying a
-host or runner sample. The [plan](../.agents/plans/c-target-and-embedding.md)
-records concrete paths and remaining embedding and distribution work. Native
-text, list, and map storage and a parallel compiler bootstrap are implemented.
+All seven delivery stages above are now implemented: freestanding C11 `MiniRT`
+(`mini_arena_reset()`), `--library` source/header embedding, `MiniIR` and
+`MiniCode` (`MICO` v1) serialization, the 3-tier Mini-written runners
+(`MiniEval`, `MiniIR Runner`, `MiniVM`), and the `-O3` native C bootstrap. See
+[portable VM and C11 embedding](portable-vm-and-embedding.md) and
+[benchmarks](benchmarks.md) for concrete usage, memory footprints, and timings.
 
 The native host code uses POSIX APIs. The current gate has been run locally on
 macOS arm64 with Apple Clang; Ubuntu and macOS CI are configured to run it.

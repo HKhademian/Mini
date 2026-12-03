@@ -4,14 +4,14 @@ Assessment: 2026-11-03, Node.js on CPU details omitted/platform details omitted.
 group 0.2.0, compiler 0.2.0-alpha.3. These measurements predate the first mini
 compiler source and define the handwritten-compiler baseline; they do not
 establish the generated compiler's speed.
-This is the historical native-Map baseline. The current
-[object-backed map runtime](map-runtime.md) uses the same logical map operations
-with a different representation and no per-write size counter.
-The later [application suite](application-performance.md) adds paired complete
-operations, CPU measurements, and per-process memory without correctness checks
-inflating the cold application RSS reading. The
-[compiler performance evidence](compiler-performance-results.md)
-runs this audit against the candidate and records compiler and self-build costs.
+This document describes the primitive microbenchmark methodology and historical
+findings from the initial self-hosting audit. The current compiler uses an
+object-backed map runtime (`Object.create(null)`) in JS and a freestanding C11
+`MiniRT` arena/pool runtime in native builds. The
+[application suite](application-performance.md) adds paired complete operations,
+CPU measurements, and per-process memory, and the
+[benchmarks reference](benchmarks.md) consolidates current JS, C11, VM, and
+tooling performance data.
 
 ## What emission adds
 
@@ -71,12 +71,12 @@ processes per measurement. Identical emitted bytes saved as `.mjs` isolate the
 Node loading-path cost from steady-state mini operations. Temporary files have
 an explicit `type:module` package scope.
 
-The checked-in [raw baseline](runtime-performance-baseline.json) records two
-runs, samples, environment, source/compiler/harness hashes, output size, first
-calls, GC-based retained heap estimates, worker RSS, and complete-program results.
-The recorded source commit predates the audit files; hashes identify their exact
-contents. Negative scalar heap deltas are GC noise. Worker peak RSS includes
-verification allocations and must not be presented as compiler-only memory.
+The JSON report format records runs, samples, environment, source/compiler/harness
+hashes, output size, first calls, GC-based retained heap estimates, worker RSS,
+and complete-program results. See [benchmarks](benchmarks.md) for current
+recorded measurements. Negative scalar heap deltas are GC noise. Worker peak RSS
+includes verification allocations and must not be presented as compiler-only
+memory.
 
 These are synthetic workloads on one host. Sub-millisecond ratios, JIT behavior,
 fixed variant order, GC, and system noise limit precision. This does not measure
@@ -106,15 +106,10 @@ representation/library differences. Scope copying repeats work proportional
 to the number of visible bindings; repeated snapshots/copies need attention
 in deeply nested or binding-heavy programs.
 
-The first port must follow the handwritten compiler's
-[structure and access patterns](port-history.md#first-port-continuity). Preserve
-its existing local counters, parser fields, token layout, lookup locations, and
-scope-copy behavior. These microbenchmarks do not justify caching parser fields,
-packing token data, or changing algorithms during that port. After parity and
-the fixed point, actual compiler profiling can justify separate optimizations
-using existing mini. A reproduced blocker before then warrants the smallest
-documented deviation that retains clear correspondence with the handwritten
-compiler.
+During the initial self-hosting port, preserving simple access patterns and
+clear correspondence took precedence over speculative micro-optimizations. After
+parity and the fixed point were established, actual compiler profiling guided
+targeted runtime and IR optimizations (see [benchmarks](benchmarks.md)).
 
 In the handwritten baseline, the `.ts` loading path had a real cold-start
 cost on the selected Node version.

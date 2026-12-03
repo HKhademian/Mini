@@ -5,9 +5,8 @@ generated TS with handwritten TS across ten document-processing applications.
 They supplement the earlier [primitive audit](runtime-performance.md) with
 complete operations and realistic structured input. No language/compiler change
 or extra runtime dependency is introduced.
-The [recorded results](application-performance-results.md) and
-[raw baseline](application-performance-baseline.json) contain two clean runs
-from the committed suite and a provisional replacement-readiness assessment.
+See the [benchmarks reference](benchmarks.md) for current compiler,
+runtime, C11, and 16× JavaScript application measurements.
 
 ## Reproduce
 
@@ -97,11 +96,9 @@ seven warm samples on one host do not establish universal performance.
 
 ## Replacement acceptance
 
-Use the results to identify port costs and unexpected scaling; they informed the
-first port. Preserve the
-[first-port continuity requirement](port-history.md#first-port-continuity);
-these samples do not authorize restructuring the compiler source or adding
-handwritten-compiler features.
+Use the results to identify port costs and unexpected scaling; they informed
+the initial self-hosted compiler port. These samples remain benchmark baselines
+only and do not dictate compiler source layout or feature scope.
 
 Replacing the handwritten compiler still required the actual mini compiler
 source, complete conformance and
