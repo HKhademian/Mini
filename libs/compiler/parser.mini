@@ -373,6 +373,9 @@ fn parser_statement(parser) {
         }
         return node;
     }
+    if map_get(parser_token(parser), "text") == "#intrinsic" {
+        return parser_intrinsic_declaration(parser);
+    }
     if map_get(parser_token(parser), "text") == "fn" {
         return parser_function_declaration(parser);
     }
@@ -510,11 +513,32 @@ fn parser_block(parser) {
     return node;
 }
 
+/// Parse a top-level `#intrinsic` function declaration (hard bodyless or soft fallback).
+fn parser_intrinsic_declaration(parser) {
+    marker := parser_take(parser);
+    if map_get(parser, "depth") != 0 {
+        parser_fail(marker, "#intrinsic must be top-level");
+    }
+    if map_get(parser_token(parser), "text") != "fn" {
+        parser_fail(parser_token(parser), "expected fn");
+    }
+    return parser_function_declaration_inner(parser, true, marker);
+}
+
 /// Parse a top-level function declaration.
 fn parser_function_declaration(parser) {
+    return parser_function_declaration_inner(parser, false, 0);
+}
+
+/// Parse a top-level function declaration with optional `#intrinsic` modifier.
+fn parser_function_declaration_inner(parser, is_intrinsic, marker) {
     token := parser_take(parser);
     if map_get(parser, "depth") != 0 {
         parser_fail(token, "functions must be top-level");
+    }
+    anchor := token;
+    if is_intrinsic {
+        anchor = marker;
     }
     name := parser_identifier(parser, "expected function name");
     parser_expect(parser, "(");
@@ -538,6 +562,19 @@ fn parser_function_declaration(parser) {
         }
     }
     parser_expect(parser, ")");
+    if is_intrinsic && map_get(parser_token(parser), "text") == ";" {
+        semicolon := parser_take(parser);
+        node := ast_node(AST_FUNCTION, anchor);
+        map_set(node, "name", map_get(name, "text"));
+        map_set(node, "parameters", parameter_nodes);
+        map_set(node, "body", 0);
+        map_set(node, "intrinsic_kind", "hard");
+        map_set(node, "captures_arguments", false);
+        map_set(node, "result_kind", "unknown");
+        map_set(node, "has_final_return", false);
+        ast_finish(node, semicolon);
+        return node;
+    }
     info := map_get(map_get(parser, "functions"), map_get(name, "text"));
     map_set(parser, "current", info);
     map_set(parser, "in_function", true);
@@ -552,10 +589,15 @@ fn parser_function_declaration(parser) {
     body := parser_block(parser);
     map_set(parser, "variables", outer);
     map_set(parser, "in_function", false);
-    node := ast_node(AST_FUNCTION, token);
+    intrinsic_kind := "none";
+    if is_intrinsic {
+        intrinsic_kind = "soft";
+    }
+    node := ast_node(AST_FUNCTION, anchor);
     map_set(node, "name", map_get(name, "text"));
     map_set(node, "parameters", parameter_nodes);
     map_set(node, "body", body);
+    map_set(node, "intrinsic_kind", intrinsic_kind);
     map_set(node, "captures_arguments", map_get(info, "captures"));
     map_set(node, "result_kind", map_get(info, "result"));
     map_set(node, "has_final_return", map_get(body, "ends_with_return"));
@@ -649,13 +691,9 @@ fn parser_new(tokens) {
         if depth == 0 && map_get(token, "text") == "fn" && map_get(list_get(tokens, index + 1), "kind") == "identifier" {
             arity := 0;
             cursor := index + 3;
-            while cursor < list_length(tokens) && map_get(list_get(tokens, cursor), "text") != ")" && map_get(
-                list_get(
-                    tokens,
-                    cursor
-                ),
-                "text"
-            ) != "{" {
+            while cursor < list_length(tokens) && map_get(list_get(tokens, cursor), "text") != ")"
+                && map_get(list_get(tokens, cursor), "text") != "{"
+                && map_get(list_get(tokens, cursor), "text") != ";" {
                 if map_get(list_get(tokens, cursor), "kind") == "identifier" {
                     arity = arity + 1;
                 }

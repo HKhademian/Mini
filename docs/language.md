@@ -919,6 +919,36 @@ process_exit(1);
 This primitive uses ordinary call syntax. Compiler code builds messages with
 existing text operations.
 
+## Accepted form: `#intrinsic` declarations
+
+Top-level functions backed by the target runtime or eligible for a target
+fast-path replacement use `#intrinsic`:
+
+```mini
+/// Read all standard input as UTF-8 text.
+#intrinsic fn io_read_all();
+
+/// Total numeric addition with a pure Mini fallback body.
+#intrinsic fn number_add(a, b) {
+    if !value_is_number(a) || !value_is_number(b) {
+        return 0;
+    }
+    return a - (0 - b);
+}
+```
+
+- `#intrinsic` is lexed as a single keyword token only when `#` is immediately
+  followed by the identifier `intrinsic`. A bare `#` or non-offset-0 `#!`
+  remains an unexpected character.
+- `#intrinsic fn name(params);` declares a **hard primitive** with no Mini body;
+  the target runtime must supply its implementation, including under
+  `--reference`.
+- `#intrinsic fn name(params) { ... }` declares a **soft fast-path override**
+  whose Mini body is the reference implementation (`--reference`) and may be
+  replaced by a target implementation in default mode.
+- `#intrinsic` is valid only at top level and must immediately precede `fn`.
+  Bodyless `fn name(params);` without `#intrinsic` is rejected.
+
 Pending single-construct, rejection, and combination cases live under
 [cases/language](../cases/language/). mini typing and general no-result function
 rules remain open.

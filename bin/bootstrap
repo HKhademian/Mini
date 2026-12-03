@@ -1827,6 +1827,13 @@ function lex_tokenize(source, source_name, include_comments) {
             let token = lex_start(state);
             if (text_is_letter(character)) {
                 lex_word(state, source, token);
+            } else if ((((character === "#") && (text_slice(source, map_get(state, "position"), (map_get(state, "position") + 10)) === "#intrinsic")) && (((map_get(state, "position") + 10) === text_length(source)) || (!text_is_identifier_part(text_get(source, (map_get(state, "position") + 10))))))) {
+                map_set(token, "kind", "keyword");
+                let advance_count = 0;
+                while ((advance_count < 10)) {
+                    lex_advance(state);
+                    advance_count = (advance_count + 1);
+                }
             } else if (text_is_digit(character)) {
                 lex_digits(state, source, token);
             } else if ((character === "\"")) {
@@ -2342,6 +2349,9 @@ function parser_statement(parser) {
         }
         return node;
     }
+    if ((map_get(parser_token(parser), "text") === "#intrinsic")) {
+        return parser_intrinsic_declaration(parser);
+    }
     if ((map_get(parser_token(parser), "text") === "fn")) {
         return parser_function_declaration(parser);
     }
@@ -2471,11 +2481,30 @@ function parser_block(parser) {
     ast_finish(node, close);
     return node;
 }
+function parser_intrinsic_declaration(parser) {
+
+    let marker = parser_take(parser);
+    if ((map_get(parser, "depth") !== 0)) {
+        parser_fail(marker, "#intrinsic must be top-level");
+    }
+    if ((map_get(parser_token(parser), "text") !== "fn")) {
+        parser_fail(parser_token(parser), "expected fn");
+    }
+    return parser_function_declaration_inner(parser, true, marker);
+}
 function parser_function_declaration(parser) {
+
+    return parser_function_declaration_inner(parser, false, 0);
+}
+function parser_function_declaration_inner(parser, is_intrinsic, marker) {
 
     let token = parser_take(parser);
     if ((map_get(parser, "depth") !== 0)) {
         parser_fail(token, "functions must be top-level");
+    }
+    let anchor = token;
+    if (is_intrinsic) {
+        anchor = marker;
     }
     let name = parser_identifier(parser, "expected function name");
     parser_expect(parser, "(");
@@ -2499,6 +2528,19 @@ function parser_function_declaration(parser) {
         }
     }
     parser_expect(parser, ")");
+    if ((is_intrinsic && (map_get(parser_token(parser), "text") === ";"))) {
+        let semicolon = parser_take(parser);
+        let node = ast_node(AST_FUNCTION, anchor);
+        map_set(node, "name", map_get(name, "text"));
+        map_set(node, "parameters", parameter_nodes);
+        map_set(node, "body", 0);
+        map_set(node, "intrinsic_kind", "hard");
+        map_set(node, "captures_arguments", false);
+        map_set(node, "result_kind", "unknown");
+        map_set(node, "has_final_return", false);
+        ast_finish(node, semicolon);
+        return node;
+    }
     let info = map_get(map_get(parser, "functions"), map_get(name, "text"));
     map_set(parser, "current", info);
     map_set(parser, "in_function", true);
@@ -2513,10 +2555,15 @@ function parser_function_declaration(parser) {
     let body = parser_block(parser);
     map_set(parser, "variables", outer);
     map_set(parser, "in_function", false);
-    let node = ast_node(AST_FUNCTION, token);
+    let intrinsic_kind = "none";
+    if (is_intrinsic) {
+        intrinsic_kind = "soft";
+    }
+    let node = ast_node(AST_FUNCTION, anchor);
     map_set(node, "name", map_get(name, "text"));
     map_set(node, "parameters", parameter_nodes);
     map_set(node, "body", body);
+    map_set(node, "intrinsic_kind", intrinsic_kind);
     map_set(node, "captures_arguments", map_get(info, "captures"));
     map_set(node, "result_kind", map_get(info, "result"));
     map_set(node, "has_final_return", map_get(body, "ends_with_return"));
@@ -2604,7 +2651,7 @@ function parser_new(tokens) {
         if ((((depth === 0) && (map_get(token, "text") === "fn")) && (map_get(list_get(tokens, (index + 1)), "kind") === "identifier"))) {
             let arity = 0;
             let cursor = (index + 3);
-            while ((((cursor < (tokens).length) && (map_get(list_get(tokens, cursor), "text") !== ")")) && (map_get(list_get(tokens, cursor), "text") !== "{"))) {
+            while (((((cursor < (tokens).length) && (map_get(list_get(tokens, cursor), "text") !== ")")) && (map_get(list_get(tokens, cursor), "text") !== "{")) && (map_get(list_get(tokens, cursor), "text") !== ";"))) {
                 if ((map_get(list_get(tokens, cursor), "kind") === "identifier")) {
                     arity = (arity + 1);
                 }
@@ -2867,6 +2914,9 @@ function emit_js_function(node) {
     let host_override = emit_js_host_function(name);
     if (((host_override).length > 0)) {
         return host_override;
+    }
+    if ((map_get(node, "body") === 0)) {
+        return list_of((("function " + name) + "() {"), (("    throw new Error(\"" + name) + " requires a host implementation\");"), "}");
     }
     let parameters = list_new();
     let nodes = map_get(node, "parameters");
