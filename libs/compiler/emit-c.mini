@@ -438,6 +438,7 @@ fn emit_c_header(name) {
             "",
             "MINI_ID(params) MINI_ID(params_make)(size_t count, const MINI_ID(value) *args);",
             "#define MINI_VALUE_TEXT(buffer_arg, offset_arg, length_arg) { .kind = MINI_ID(kind_text), .text = { .buffer = (buffer_arg), .offset = (offset_arg), .length = (length_arg), .scalars = 0, .scalars_known = 0, .ascii = 0, .ascii_known = 0 } }",
+            "#define MINI_VALUE_TEXT_STATIC(buffer_arg, offset_arg, length_arg, scalars_arg, ascii_arg) { .kind = MINI_ID(kind_text), .text = { .buffer = (buffer_arg), .offset = (offset_arg), .length = (length_arg), .scalars = (scalars_arg), .scalars_known = 1, .ascii = (ascii_arg), .ascii_known = 1 } }",
             "",
             "#define MINI_VALUE_NUMBER(number_arg) { .kind = MINI_ID(kind_number), .number = (number_arg) }",
             "",
@@ -627,6 +628,75 @@ fn emit_c_fn_ident(name) {
     return "fn_" + name;
 }
 
+/// Intern a string literal into the compile-time deduplicated static string pool.
+fn emit_c_intern_string(ctx, text) {
+    pool_map := map_get(ctx, "pool_map");
+    if map_has(pool_map, text) {
+        return map_get(pool_map, text);
+    }
+    pool_bytes := map_get(ctx, "pool_bytes");
+    bytes := text_to_bytes(text);
+    offset := list_length(pool_bytes);
+    length := list_length(bytes);
+    scalars := text_length(text);
+    ascii := 0;
+    if length == scalars {
+        ascii = 1;
+    }
+    i := 0;
+    while i < length {
+        list_push_back(pool_bytes, list_get(bytes, i));
+        i = i + 1;
+    }
+    entry := map_new();
+    map_set(entry, "offset", offset);
+    map_set(entry, "length", length);
+    map_set(entry, "scalars", scalars);
+    map_set(entry, "ascii", ascii);
+    map_set(pool_map, text, entry);
+    return entry;
+}
+
+/// Emit the static read-only string literal pool definition for C11.
+fn emit_c_string_pool_lines(pool_bytes) {
+    total := list_length(pool_bytes);
+    out := list_new();
+    if total == 0 {
+        list_push_back(out, "static unsigned char MINI_ID(str_pool_data)[1] = { 0 };");
+        list_push_back(
+            out,
+            "static MINI_ID(text_buffer) MINI_ID(str_pool) = { .items = MINI_ID(str_pool_data), .count = 0u, .capacity = 0u, .item_size = 1u };"
+        );
+        list_push_back(out, "");
+        return out;
+    }
+    list_push_back(out, "static unsigned char MINI_ID(str_pool_data)[" + number_to_text(total) + "] = {");
+    i := 0;
+    while i < total {
+        row := list_new();
+        j := 0;
+        while j < 16 && i < total {
+            list_push_back(row, number_to_text(list_get(pool_bytes, i)));
+            i = i + 1;
+            j = j + 1;
+        }
+        suffix := ",";
+        if i >= total {
+            suffix = "";
+        }
+        list_push_back(out, "    " + list_join(", ", row) + suffix);
+    }
+    list_push_back(out, "};");
+    total_s := number_to_text(total);
+    list_push_back(
+        out,
+        "static MINI_ID(text_buffer) MINI_ID(str_pool) = { .items = MINI_ID(str_pool_data), .count = " + total_s
+        + "u, .capacity = " + total_s + "u, .item_size = 1u };"
+    );
+    list_push_back(out, "");
+    return out;
+}
+
 /// Emit code evaluating one MIR expression into C lvalue destination.
 fn emit_c_expr(ctx, expr, dest, depth, out) {
     pad := emit_c_pad(depth);
@@ -646,17 +716,12 @@ fn emit_c_expr(ctx, expr, dest, depth, out) {
             list_push_back(out, pad + dest + " = (MINI_ID(value)) MINI_VALUE_NUMBER((double)(" + v + "));");
             return 0;
         }
-        bytes := text_to_bytes(v);
-        count := number_to_text(list_length(bytes));
-        escaped := emit_c_escape_bytes(bytes);
+        entry := emit_c_intern_string(ctx, v);
         list_push_back(
             out,
-            pad + "if (MINI_ID(text_buffer_append)(buffer, (const unsigned char *)" + escaped + ", " + count
-            + ") != 0) return 1;"
-        );
-        list_push_back(
-            out,
-            pad + dest + " = MINI_ID(value_text)(buffer, buffer->count - " + count + ", " + count + ");"
+            pad + dest + " = (MINI_ID(value)) MINI_VALUE_TEXT_STATIC(&MINI_ID(str_pool), "
+            + number_to_text(map_get(entry, "offset")) + "u, " + number_to_text(map_get(entry, "length")) + "u, "
+            + number_to_text(map_get(entry, "scalars")) + "u, " + number_to_text(map_get(entry, "ascii")) + ");"
         );
         return 0;
     }
@@ -937,6 +1002,8 @@ fn emit_c_from_mir(mir_program, header_name, options) {
     map_set(ctx, "host_arities", host_arities);
     map_set(ctx, "tmp", 0);
     map_set(ctx, "is_init", false);
+    map_set(ctx, "pool_map", map_new());
+    map_set(ctx, "pool_bytes", list_new());
 
     global_decls := list_new();
     i = 0;
@@ -1035,6 +1102,7 @@ fn emit_c_from_mir(mir_program, header_name, options) {
     list_push_back(lines, "");
     emit_c_collect_fragments(lines, emit_c_host_runtime_after_context_definitions());
     emit_c_collect_fragments(lines, emit_c_host_function_definitions());
+    emit_c_collect_lines(lines, emit_c_string_pool_lines(map_get(ctx, "pool_bytes")));
     emit_c_collect_lines(lines, prototypes);
     list_push_back(lines, "");
     emit_c_collect_lines(lines, fn_defs);
@@ -1091,7 +1159,7 @@ fn emit_c_from_mir(mir_program, header_name, options) {
     );
     emit_c_collect_lines(
         lines,
-        "    (void)MINI_ID(i64_to_str); (void)MINI_ID(str_to_i64); (void)mini_host_write; (void)mini_host_read; (void)mini_host_exit; (void)mini_host_mem_grow;"
+        "    (void)MINI_ID(i64_to_str); (void)MINI_ID(str_to_i64); (void)MINI_ID(str_pool); (void)mini_host_write; (void)mini_host_read; (void)mini_host_exit; (void)mini_host_mem_grow;"
     );
     emit_c_collect_lines(lines, init_calls);
     emit_c_collect_lines(lines, "#if !defined(MINI_FREESTANDING)");

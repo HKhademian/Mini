@@ -262,8 +262,16 @@ test("Stage P0.2: hosted and freestanding C11 match JS on string-literal loops, 
         execFileSync("cc", ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", freeObj, hostPath, "-o", freeBin], {
             stdio: "pipe",
         });
-        const freeRes = execFileSync(freeBin, { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
-        assert.equal(freeRes, jsOut, "freestanding C11 output must match JS");
+        const freeRun = execFileSync(freeBin, { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
+        assert.equal(freeRun, jsOut, "freestanding C11 output must match JS");
+        // Verify 50,000-iteration literal loop does not linearly grow heap via mini_host_mem_grow
+        const growRun = execFileSync("/bin/sh", ["-c", `${JSON.stringify(freeBin)} 2>&1 >/dev/null`], {
+            encoding: "utf8",
+        });
+        const growMatch = growRun.match(/GROW_BYTES=(\d+)/);
+        assert.ok(growMatch, "expected GROW_BYTES diagnostic from freestanding host");
+        const growBytes = Number(growMatch[1]);
+        assert.ok(growBytes < 256 * 1024, `expected < 256 KiB freestanding heap growth, got ${growBytes} bytes`);
     } finally {
         fs.rmSync(tmp, { recursive: true, force: true });
     }
