@@ -1,56 +1,101 @@
-# Stage 6 — v1 vs. v2 Compiler & Tooling Comparison
+# Stage 6 & Remediation — v1 vs. v2 Compiler & Tooling Comparison
 
-Side-by-side comparison between the Stage 0 v1 baseline ([v1-pipeline-baseline.md](v1-pipeline-baseline.md), commit `7a94787`) and the promoted v2 pipeline (Node.js v26.14.0, macOS arm64, `cc -std=c11 -O2`).
+Complete side-by-side comparison between the Stage 0 v1 baseline ([v1-pipeline-baseline.md](v1-pipeline-baseline.md), commit `7a94787`), the initial v2 cutover (`98b0626`), and the remediated v2 pipeline (Node.js v26.14.0, macOS arm64, `cc -std=c11 -O2`).
 
-## 1. Compiler Architecture & Size (LOC)
+## 1. Compiler & Tooling Size (LOC & File Count)
 
-| Area | v1 Baseline | v2 Promoted | Notes |
-|---|---:|---:|---|
-| Core compiler (`libs/compiler/*.mini`) | 6 files / 2,759 LOC | 11 files / 4,825 LOC | Adds typed AST, module graph, semantic checker, structured MiniIR + validator, lowerer, thin JS/C11 emitters |
-| JS host overrides (`libs/compiler/emit-js/*.mini`) | 15 files / 1,304 LOC | 15 files / 1,432 LOC | Adds BMP fast path + `#intrinsic` `text_find_from` |
-| C11 host overrides (`libs/compiler/emit-c/*.mini`) | 15 files / 3,598 LOC | 17 files / 4,112 LOC | Adds pure-C11 `number.mini` (zero `<math.h>`) + freestanding `MiniRT` (`-ffreestanding -DMINI_FREESTANDING`) |
-| `emit-c.mini` core emitter | 1,224 LOC | ~620 LOC | Thin MIR emitter (zero AST walking, zero condition hoisting) |
+| Area | v1 Baseline (`7a94787`) | v2 Remediated | Delta | Notes |
+|---|---:|---:|---:|---|
+| Core compiler (`libs/compiler/*.mini`) | 6 files / 2,759 LOC | 13 files / 6,341 LOC | +129.8% | Adds typed `MiniAST`, `MiniModules`, `MiniCheck`, structured `MiniIR` + validator, `lower`, `--program-only=ast`, `MiniCode`, and `MiniVM` |
+| JS host overrides (`libs/compiler/emit-js/`) | 15 files / 1,304 LOC | 15 files / 1,439 LOC | +10.4% | Adds cached BMP/scalar `$mini_text` fast path + `#intrinsic` `text_find_from` |
+| C11 host overrides (`libs/compiler/emit-c/`) | 15 files / 3,598 LOC | 17 files / 4,125 LOC | +14.6% | Adds pure-C11 `number.mini` (zero `<math.h>`) + freestanding `MiniRT` with `mini_arena_reset()` |
+| **Total `libs/compiler/`** | **36 files / 7,661 LOC** | **45 files / 11,905 LOC** | **+55.4%** | |
+| `emit-c.mini` core emitter | 1,224 LOC | 1,118 LOC | −8.7% | Thin MIR emitter + `--library` + freestanding header/hooks |
+| Tool libraries (`libs/tools/`) | 15 files / 4,301 LOC | 17 files / 5,927 LOC | +37.8% | Adds `links.mini`, `docs.mini`, and in-process LSP/formatter/checker |
+| CLI drivers (`tools/`) | 14 files / 654 LOC | 18 files / 1,164 LOC | +78.0% | Adds `docs`, `mini-eval`, `mini-ir-run`, `minivm` |
 
-## 2. Generated Artifact Sizes & Runtime Speed
+## 2. Compile, C11 Build, Artifact Size & Bootstrap Speed
 
-| Sample / Metric | v1 Baseline | v2 Promoted | Delta |
+| Metric | v1 Baseline | v2 Pre-Fix (`98b0626`) | v2 Remediated | vs. v1 |
+|---|---:|---:|---:|---:|
+| `dist/compile.js tools/compiler.mini` → JS (median 5) | 172.7 ms | 787.4 ms | **212.7 ms** | +23.2% (on 2.3× core LOC) |
+| `dist/compile.js --target c tools/compiler.mini` → C11 (median 5) | 215.1 ms | 768.1 ms | **229.2 ms** | +6.6% (on 2.3× core LOC) |
+| `cc -std=c11 -O2 compiler.c -o compiler` (median 3) | 3,493.1 ms | 5,438.8 ms | **5,363.0 ms** | +53.5% |
+| Full 4-way JS + C bootstrap (`node tools/c-bootstrap.ts`) | 173.3 s | 288.0 s | **194.0 s** | +11.9% |
+| Generated `compiler.js` size | 298,137 B | 435,645 B | **458,958 B** | +53.9% |
+| Generated `compiler.c` size | 2,240,555 B | 2,953,571 B | **3,108,533 B** | +38.7% |
+| Generated `compiler.h` size | 2,789 B | 2,761 B | **2,832 B** | +1.5% (freestanding-safe) |
+| Native `compiler` binary (`-O2`) | 927,360 B | 1,261,624 B | **1,311,640 B** | +41.4% |
+
+## 3. Representative Sample Artifacts & Runtime
+
+| Sample | Metric | v1 Baseline | v2 Remediated | Delta |
+|---|---|---:|---:|---:|
+| `samples/programs/fibonacci.mini` | `.js` / `.c` / Native bin | 13,922 / 111,172 / 74,736 B | **3,170** / 125,151 / 91,792 B | **4.4× smaller JS** / +13% `.c` / +23% bin |
+| | Run C11 | 2.4 ms | **1.6 ms** | **33% faster** |
+| `samples/programs/eml-play.mini` | `.js` / `.c` / Native bin | 44,658 / 350,842 / 143,616 B | **30,788** / **318,525** / 144,072 B | **−31% JS** / **−9% `.c`** |
+| | Run C11 | 233.7 ms | **174.2 ms** | **25% faster** |
+| `samples/programs/tokenizer.mini` | `.js` / `.c` / Native bin | 23,679 / 116,373 / 74,752 B | **4,088** / 127,640 / 91,800 B | **5.8× smaller JS** / +10% `.c` / +23% bin |
+| | Run C11 | 3.0 ms | **2.6 ms** | **13% faster** |
+
+## 4. Tooling Latency & `./bin/mini bench`
+
+| Tool / Benchmark | v1 Baseline | v2 Pre-Fix | v2 Remediated | vs. v1 |
+|---|---:|---:|---:|---:|
+| `dist/format.js --check tools/compiler.mini` (median 5) | 152.8 ms | 44.7 ms | **39.3 ms** | **3.9× faster** |
+| `dist/check-source.js tools/compiler.mini` (median 5) | 144.3 ms | 767.2 ms | **176.6 ms** | +22% (multi-diagnostic) |
+| Repo sweep `format --check` (v1: 89 / v2: 104 files) | 5,650 ms (4 fails) | 4,142 ms (5 fails) | **3,345 ms (0 fails)** | **41% faster** |
+| Repo sweep `check-source` (v1: 89 / v2: 104 files) | 5,344 ms (4 fails) | 13,477 ms (4 fails) | **5,842 ms (4 fails)** | +9% on 17% more files |
+| `LSP` `didOpen`/`didChange` → `publishDiagnostics` | 65.7 ms | 4.72 ms | **4.72 ms** | **13.9× faster** |
+| `LSP` `textDocument/formatting` | 101.2 ms | 3.91 ms | **3.91 ms** | **25.9× faster** |
+| `bench: compiler.bindings-emission/default` | 28 ms | 33 ms | **32 ms** | +14% |
+| `bench: tooling.check/check-docs` | 2,095 ms | 4,940 ms | **2,352 ms** | +12% (adds offline `mini://` checks) |
+| `bench: tooling.check/check-source-valid` | 55 ms | 62 ms | **51 ms** | **7% faster** |
+| `bench: tooling.check/check-source-invalid` | 56 ms | 58 ms | **52 ms** | **7% faster** |
+| `bench: tooling.check/check-source-lexer` | 53 ms | 80 ms | **55 ms** | +4% |
+| `bench: tooling.check/check-source-io-varargs` | 73 ms | 82 ms | **72 ms** | **1% faster** |
+
+## 5. Application Performance Suite (`test/performance/application-performance.ts`, 16× Scale)
+
+All 10 applications beat v1 after replacing the uncached regex BMP check in `emit-js/text.mini` with the MRU + bounded-Map `$mini_text` cache:
+
+| Application (16×) | v1 Warm (Ratio) | v2 Pre-Fix (Ratio) | v2 Remediated (Ratio) | vs. v1 |
+|---|---:|---:|---:|---:|
+| `config-read` | 3,105.42 ms (170.71×) | 65.98 ms (3.27×) | **102.50 ms (6.32×)** | **30.3× faster** |
+| `word-count` | 34.75 ms (2.41×) | 41.91 ms (2.45×) | **24.10 ms (1.78×)** | **1.44× faster** |
+| `log-summary` | 6.50 ms (1.63×) | 9.61 ms (2.39×) | **4.81 ms (1.26×)** | **1.35× faster** |
+| `csv-clean` | 8.98 ms (1.98×) | 14.35 ms (3.48×) | **6.13 ms (1.56×)** | **1.46× faster** |
+| `dependencies` | 7.27 ms (1.56×) | 10.92 ms (2.11×) | **5.17 ms (1.22×)** | **1.41× faster** |
+| `template-render` | 8.99 ms (2.49×) | 23.12 ms (5.80×) | **7.25 ms (2.27×)** | **1.24× faster** |
+| `expression-eval` | 27.56 ms (4.39×) | 35.67 ms (5.14×) | **25.59 ms (3.99×)** | **1.08× faster** |
+| `tokenize` | 80.99 ms (4.50×) | 121.88 ms (5.75×) | **54.79 ms (3.04×)** | **1.48× faster** |
+| `source-index` | 90.07 ms (5.47×) | 114.59 ms (4.51×) | **56.80 ms (3.41×)** | **1.59× faster** |
+| `compiler-pipeline` | 92.51 ms (5.69×) | 123.05 ms (6.56×) | **57.19 ms (3.42×)** | **1.62× faster** |
+
+## 6. Runtime Performance Suite (`test/performance/runtime-performance.ts`, 16× Scale)
+
+| Workload | v1 Generated (Ratio) | v2 Remediated (Ratio) | vs. v1 |
 |---|---:|---:|---:|
-| `samples/programs/fibonacci.mini` `.js` size | 13,922 B | **3,170 B** | **4.4x smaller** |
-| `samples/programs/tokenizer.mini` `.js` size | 23,679 B | **4,088 B** | **5.8x smaller** |
-| `samples/programs/eml-play.mini` `.js` size | 44,658 B | **30,788 B** | **31% smaller** |
-| `samples/programs/eml-play.mini` `.c` size | 350,842 B | **318,525 B** | **9% smaller** |
-| `samples/programs/fibonacci.mini` C11 runtime | 2.4 ms | **1.5 ms** | **38% faster** |
-| `samples/programs/tokenizer.mini` C11 runtime | 3.0 ms | **1.7 ms** | **43% faster** |
-| `samples/programs/eml-play.mini` C11 runtime | 233.7 ms | **177.5 ms** | **24% faster** |
-| Self-hosted `compiler.h` | 2,789 B | **2,761 B** | Freestanding-safe (`<stddef.h>`, `<stdint.h>`, `<limits.h>`, `<float.h>`) |
+| `scalar` (16,000,000) | 6.56 ms (0.92×) | **6.51 ms (0.95×)** | +1% faster |
+| `list` (160,000) | 0.57 ms (1.33×) | **0.61 ms (1.45×)** | −7% |
+| `state` (1,600,000) | 17.97 ms (2.25×) | **19.46 ms (2.41×)** | −8% |
+| `tokens` (160,000) | 37.32 ms (1.66×) | **37.25 ms (1.70×)** | ~parity |
+| `text` (160,000) | 1.65 ms (2.10×) | **1.05 ms (1.30×)** | **36% faster** |
+| `slices` (160,000) | 1.89 ms (2.16×) | **1.10 ms (1.25×)** | **42% faster** |
+| `scopes` (1,600) | 3.78 ms (2.26×) | **3.75 ms (2.27×)** | ~parity |
 
-## 3. Tooling Latency & Capabilities
+Compiler stress probes (median of 3 fresh runs): `statements/16000` **221.8 ms** (v1: 244.3 ms, 9% faster), `long-text/160000` passes, `expression/4000` compiles cleanly without compiler stack overflow (fails only in V8 `ModuleWrap` parser stack depth, matching v1 baseline).
 
-| Tool / Action | v1 Baseline | v2 Promoted | Delta / Capability Gain |
-|---|---:|---:|---|
-| `dist/format.js --check tools/compiler.mini` (median 5) | 152.8 ms | **37.3 ms** | **4.1x faster** (single-file parse, no import expansion) |
-| LSP suite (17 tests, `test/lang-server.test.ts`) | 2,784 ms | **~608 ms** | **4.6x faster** (zero subprocess spawns, in-process v2 frontend, multi-diagnostics) |
-| Compiler `--check` / LSP diagnostics | 1 error (process exit) | **Multi-diagnostic** | Pure non-exiting library API (`modules_load` + `check_program`) |
-| Browser playground compilation | `node:fs` shim + global state | **In-memory VFS** | Pure `modules_load(entry, vfs, { read_disk: false })` |
-| Freestanding C11 (`-ffreestanding -DMINI_FREESTANDING`) | Not supported | **Zero libc headers** | Compiles cleanly with `-Wall -Wextra -Werror` over 5 Layer-1 host hooks |
+## 7. Stage 7 Portable 3-Tier Execution (`fibonacci.mini`, C11 `-O2`)
 
-## 4. Application Performance Suite (16x Scale, Warm Ratio vs. Handwritten JS)
+| Tier / Artifact | `.c` Size | Native Binary | Payload Size | Runtime (median 5) |
+|---|---:|---:|---:|---:|
+| **AOT C11** (`emit-c`) | 125,151 B | 91,792 B | — | **1.6 ms** |
+| **Tier 3 — `MiniVM`** (`tools/minivm.mini`) | 555,654 B | 209,752 B | 224 B (`.mbc`) | **3.5 ms** |
+| **Tier 2 — `MiniIR` Runner** (`tools/mini-ir-run.mini`) | 610,239 B | 226,656 B | 4,612 B (`.mir`) | **4.3 ms** |
+| **Tier 1 — `MiniEval`** (`tools/mini-eval.mini`) | 1,443,944 B | 546,328 B | source (`.mini`) | **13.9 ms** |
 
-| Application (16x) | v1 Warm Ratio | v2 Warm Ratio | Notes |
-|---|---:|---:|---|
-| `config-read` | 170.71x | **2.98x** | **~57x faster** via `#intrinsic` `text_find_from` + BMP fast path |
-| `dependencies` | 1.56x | 2.14x | |
-| `log-summary` | 1.63x | 2.41x | |
-| `word-count` | 2.41x | 2.91x | |
-| `csv-clean` | 1.98x | 3.41x | |
-| `source-index` | 5.47x | 5.66x | |
-| `expression-eval` | 4.39x | 5.92x | |
-| `tokenize` | 4.50x | 6.06x | |
-| `template-render` | 2.49x | 6.68x | |
-| `compiler-pipeline` | 5.69x | 7.08x | |
+## 8. Self-Hosting & Verification
 
-## 5. Self-Hosting Verification
-
-- **JS 3-generation fixed point**: `gen1 != gen2 == gen3` during v1 -> v2 cutover; `gen1 == gen2` in `./bin/bootstrap`.
-- **4-way JS + C11 self-hosting fixed point (`node tools/c-bootstrap.ts`)**: passed (`JS->JS`, `JS->C`, `C->JS`, `C->C`, native test driver, native bootstrap, JS bootstrap — identical SHA-256).
-- **Full test coverage**: 602/602 case scenarios, 10/10 Mini unit tests, 27/27 Node tests (LSP, release, site links/groups, browser VFS proof, freestanding C11).
+- **4-way JS + C11 self-hosting fixed point (`node tools/c-bootstrap.ts`)**: passed in **194.0 s** (`JS->JS`, `JS->C`, `C->JS`, `C->C`, 602/602 JS tests, 602/602 C11 tests, native bootstrap, JS bootstrap — identical SHA-256).
+- **Unit & Node suites**: 11/11 Mini unit tests (`./bin/mini test --unit`), plus `test/lang-server.test.ts`, `test/release.test.ts`, `test/site-links.test.ts`, `test/site-groups.test.ts`, `test/browser-proof.test.ts`, `test/freestanding.test.ts` (including `mini_arena_reset()`), and `test/tiers.test.ts` (5-way parity across 25+ `cases/language/` programs + freestanding Tier 3).

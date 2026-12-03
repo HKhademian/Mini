@@ -1,22 +1,25 @@
 # Mini parser
 
-The parser is the shared front end for Mini's target backends. Its source is
-[`libs/compiler/parser.mini`](../libs/compiler/parser.mini); token production and
-import expansion live in [`lexer.mini`](../libs/compiler/lexer.mini). The
-parser returns the versioned target-neutral AST described in
-[`ast.md`](ast.md).
+The parser is the pure syntactic front end for Mini's staged compiler and
+tooling pipeline. Its source is
+[`libs/compiler/parser.mini`](../libs/compiler/parser.mini); lexing lives in
+[`lexer.mini`](../libs/compiler/lexer.mini), per-file import graph loading in
+[`modules.mini`](../libs/compiler/modules.mini), and multi-diagnostic semantic
+checking in [`check.mini`](../libs/compiler/check.mini). The parser returns the
+versioned `MiniAST` module tree described in [`ast.md`](ast.md).
 
 ## Pipeline and input model
 
-The current compiler processes a program eagerly:
+The compiler processes a program through pure, non-exiting library stages:
 
 ```text
-source text
-  -> complete token list
-  -> import-expanded token list
-  -> one checked Program AST
-  -> target emitter
-  -> generated source text
+source text (disk or in-memory VFS)
+  -> MiniLex (tokens, source spans, /// doc trivia)
+  -> MiniAST (per-file syntactic Module AST via parser_parse_file)
+  -> MiniModules (import graph, DeclIndex, postorder init list)
+  -> MiniCheck (scopes, callees, value_kind, multi-diagnostics, hover/def queries)
+  -> MiniIR (structured IR, Selective ANF, validator, --dump-ir)
+  -> backends: emit-js | emit-c (hosted & freestanding MiniRT) | MiniCode + MiniVM
 ```
 
 The lexer scans a complete source string and stores token maps in a list. Tokens

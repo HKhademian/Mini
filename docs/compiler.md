@@ -29,22 +29,40 @@ below. The
 [C target and embedding direction](c-target-and-embedding.md) tracks later
 increments; the script interpreter and embedding API are not implemented yet.
 
-## Shared AST and backends
+## Shared AST, MiniIR, and backends
 
-On 2026-11-08, the compiler architecture moved to one checked, target-neutral
-AST consumed by separate JavaScript and C emitters. The parser returns AST nodes
-only. [`emit-js.mini`](../libs/compiler/emit-js.mini) and
-[`emit-c.mini`](../libs/compiler/emit-c.mini) each have an AST lowering entry
-point; their token-based compile adapters parse once and delegate to it. Nodes
-carry source spans, file identity, and inferred value kinds. The eager
-hand-written recursive-descent parser returns one complete `Program` tree;
-`parser_ast(tokens)` exposes that tree and its input token list. The root carries
-`ast_schema_version`, currently `0.1.0-alpha.1`, and the independent `ast`
-component is tracked in [the version registry](../config/versions.json).
-The ordinary compile path omits comment tokens; formatter consumers carry
-source text and trivia beside the AST. See the independent
-[parser documentation](parser.md), [AST schema](ast.md),
-[migration plan](../.agents/plans/compiler-ast-backends.md), and
+The compiler uses a staged, library-first pipeline shared by CLI tools, the
+in-process LSP, the formatter, and the browser playground:
+
+- **Frontend (`MiniLex` → `MiniAST` → `MiniModules` → `MiniCheck`):**
+  [`lexer.mini`](../libs/compiler/lexer.mini),
+  [`ast.mini`](../libs/compiler/ast.mini),
+  [`parser.mini`](../libs/compiler/parser.mini),
+  [`modules.mini`](../libs/compiler/modules.mini), and
+  [`check.mini`](../libs/compiler/check.mini) return structured
+  `{ok, value, diagnostics}` results with zero `process_exit` calls and full
+  in-memory VFS support. `MiniAST` carries `ast_schema_version`
+  (`0.2.0-alpha.1` in [the version registry](../config/versions.json)),
+  first-class `#intrinsic` declarations (`hard` bodyless primitives and `soft`
+  fallback overrides), and attached `///` doc comments.
+- **Mid-end (`MiniIR`):** [`mir.mini`](../libs/compiler/mir.mini) and
+  [`lower.mini`](../libs/compiler/lower.mini) perform reachability pruning,
+  Selective Structured ANF lowering, short-circuit desugaring, global
+  init-guard elision, and `mir_validate` once for all backends. Inspect with
+  `--dump-tokens`, `--dump-ast`, `--dump-ir [--json]`, `--dump-code [--binary]`,
+  and `--hover SOURCE.mini OFFSET`.
+- **Backends:** [`emit-js.mini`](../libs/compiler/emit-js.mini) (supporting
+  `--reference`, `--program-only` / `--program-only=ast`, and
+  `--program-only=ir`), [`emit-c.mini`](../libs/compiler/emit-c.mini)
+  (supporting `--library` and freestanding `-ffreestanding -DMINI_FREESTANDING`
+  `MiniRT` with `mini_arena_reset()`), and
+  [`bytecode.mini`](../libs/compiler/bytecode.mini) +
+  [`vm.mini`](../libs/compiler/vm.mini) (`MiniCode` / `MiniVM` across 3
+  tree-shaken deployment tiers: `tools/mini-eval.mini`,
+  `tools/mini-ir-run.mini`, and `tools/minivm.mini`).
+
+See [`parser.md`](parser.md), [`ast.md`](ast.md),
+[`v2-pipeline-comparison.md`](v2-pipeline-comparison.md), and
 [AST definitions](../libs/compiler/ast.mini).
 
 Both compile adapters return generated output as line lists. The C backend also

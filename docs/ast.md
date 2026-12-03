@@ -1,17 +1,26 @@
 # Mini AST
 
-The Mini AST is a separately versioned compiler product. Its current schema is
-`0.1.0-alpha.3`, registered as `ast` in
+The Mini AST (`MiniAST`) is a separately versioned compiler product. Its current
+schema is `0.2.0-alpha.1`, registered as `ast` in
 [`config/versions.json`](../config/versions.json) and returned as
-`Program.ast_schema_version` by `parser_ast(tokens)`. The schema implementation
-and node constructors are in [`libs/compiler/ast.mini`](../libs/compiler/ast.mini);
-the parser contract is documented in [`parser.md`](parser.md).
+`Module.ast_schema_version` by `parser_parse_file(tokens, source_name)` in
+[`libs/compiler/parser.mini`](../libs/compiler/parser.mini). The schema
+implementation and node constructors are in
+[`libs/compiler/ast.mini`](../libs/compiler/ast.mini); the parser and staged
+pipeline contracts are documented in [`parser.md`](parser.md) and
+[`compiler.md`](compiler.md).
 
-The tree is target-neutral and is shared by the JavaScript and C emitters. It is
-currently represented as nested Mini maps and lists, not as a serialized wire
-format. `test/ast.test.mini` is the schema smoke test. Keep the schema version
-aligned with the registered `ast` product when changing the inspected node
-contract.
+`MiniAST` is a pure per-file syntactic tree produced without semantic checking
+or import expansion. [`libs/compiler/modules.mini`](../libs/compiler/modules.mini)
+loads the import graph into per-file modules and a `DeclIndex`;
+[`libs/compiler/check.mini`](../libs/compiler/check.mini) validates scopes,
+callees, read-before-init, and shallow `value_kind` annotations; and
+[`libs/compiler/lower.mini`](../libs/compiler/lower.mini) lowers the checked
+program into structured `MiniIR` ([`libs/compiler/mir.mini`](../libs/compiler/mir.mini))
+for all backends (`emit-js`, `emit-c`, and `MiniCode` / `MiniVM`).
+`test/ast.test.mini` and `test/frontend.test.mini` verify the schema and
+frontend pipeline. Keep the schema version aligned with the registered `ast`
+product when changing the inspected node contract.
 
 ## Common source fields
 
