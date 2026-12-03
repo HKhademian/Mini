@@ -1,12 +1,14 @@
 ---
 name: c11-runtime-and-test-performance
-status: proposed
+status: completed
 created: 2026-12-03
+completed: 2026-12-03
+completed_commit: 55741ae
 ---
 
 # Mini C11 Runtime, Static String Pool, Native Text Primitives & Test Parallelism Plan
 
-Status: **Proposed (`Stages P0–P4`, `Steps P0.1–P4.2`, `Gates P0–P4`), 2026-12-03**. This document specifies the staged performance plan running **after** the completed [Compiler Pipeline, MiniIR, MiniRT/MiniSTD, MiniVM, and Tooling Plan](compiler-pipeline-and-tooling.md) (`Stages 0–7`, v1 retired, JS `$mini_text` remediation landed at `18bf45d`) and the [Mini Website v2 Plan](site-docs-linkage-and-playground.md) (`Phases 1–3`).
+Status: **Completed (`Stages P0–P4`, `Steps P0.1–P4.2`, `Gates P0–P4`), 2026-12-03 (through `55741ae`)**. This document specifies the staged performance plan running **after** the completed [Compiler Pipeline, MiniIR, MiniRT/MiniSTD, MiniVM, and Tooling Plan](compiler-pipeline-and-tooling.md) (`Stages 0–7`, v1 retired, JS `$mini_text` remediation landed at `18bf45d`) and the [Mini Website v2 Plan](site-docs-linkage-and-playground.md) (`Phases 1–3`).
 
 > [!NOTE]
 > **Plan Chain & Recognizable Stage/Step IDs:**
