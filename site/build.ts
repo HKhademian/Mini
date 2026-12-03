@@ -405,6 +405,8 @@ function browserCompilerSource(): string {
         "function diag_has_errors(",
         "function lower_program(",
         "function mir_format(",
+        "function minicode_compile(",
+        "function minicode_format(",
         "function emit_js_host_overrides(",
         "function emit_js_from_mir(",
         "function emit_c_host_overrides(",
@@ -419,7 +421,23 @@ function browserCompilerSource(): string {
     return source
         .replace("    main(process.argv.slice(2));\n", "")
         + "\nfunction lex_tokenize(source, name, comments) { return lex_tokenize_opts(source, name, comments, false).tokens; }\n"
-        + "export { lex_tokenize, lex_tokenize_opts, modules_load, check_program, diag_format_all, diag_has_errors, lower_program, mir_format, emit_js_host_overrides, emit_js_from_mir, emit_c_host_overrides, emit_c_from_mir, emit_c_header };\n";
+        + "export { lex_tokenize, lex_tokenize_opts, modules_load, check_program, diag_format_all, diag_has_errors, lower_program, mir_format, minicode_compile, minicode_format, emit_js_host_overrides, emit_js_from_mir, emit_c_host_overrides, emit_c_from_mir, emit_c_header };\n";
+}
+
+/// Return the generated formatter as a browser module exporting format_source.
+function buildBrowserFormatter(): string {
+    const path = join(root, "dist", "format.js");
+    if (!existsSync(path)) {
+        throw new Error("dist/format.js is missing; run ./bin/bootstrap first");
+    }
+    const source = readFileSync(path, "utf8");
+    if (!source.includes("    main(process.argv.slice(2));\n") || !source.includes("function format_source(")) {
+        throw new Error("formatter entry shape changed; update the playground build");
+    }
+    return source
+        .replace("    main(process.argv.slice(2));\n", "")
+        .replace('from "node:fs"', `from "./shim.js?rev=${sourceCommit}"`)
+        + "\nexport { format_source };\n";
 }
 
 /// Return the generated compiler as a browser module.
@@ -561,6 +579,8 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
         <div class="pane-head">
           <div class="sample-picker">
             <select id="samples" aria-label="Sample">${options}</select>
+            <button id="format" class="ghost" type="button" title="Format source">Format</button>
+            <button id="save-sketch" class="ghost" type="button" title="Save sketch locally">Save</button>
             <button id="reset" class="ghost" type="button">Reset</button>
             <button id="share" class="ghost" type="button">Share</button>
           </div>
@@ -581,7 +601,7 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
           <div class="tabs" role="tablist" aria-label="Output">
             <button id="tab-output" type="button" role="tab" aria-selected="true" aria-controls="panel-output">Output</button>
             <button id="tab-canvas" type="button" role="tab" aria-selected="false" aria-controls="panel-canvas" hidden>Canvas</button>
-            <button id="tab-code" type="button" role="tab" aria-selected="false" aria-controls="panel-code" disabled>JavaScript</button>
+            <button id="tab-code" type="button" role="tab" aria-selected="false" aria-controls="panel-code" disabled>Inspect</button>
           </div>
           <div class="pane-actions">
             <button id="run" class="action-button primary" type="button"><span aria-hidden="true">▶</span> Play</button>
@@ -589,22 +609,33 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
           </div>
         </div>
         <div id="panel-output" class="tab-panel" role="tabpanel" aria-labelledby="tab-output">
+          <ul id="diagnostics-list" class="diagnostics-list" hidden aria-label="Diagnostics"></ul>
           <pre id="stdout">(no output)</pre>
           <pre id="stderr" hidden></pre>
           <pre id="diagnostic" hidden></pre>
         </div>
         <div id="panel-canvas" class="tab-panel canvas-panel" role="tabpanel" aria-labelledby="tab-canvas" hidden>
-          <h2 id="play-title"></h2>
+          <div class="play-toolbar">
+            <h2 id="play-title"></h2>
+            <div class="play-controls">
+              <span id="play-dims" class="play-dims"></span>
+              <button id="play-pause" class="ghost" type="button" hidden>Pause</button>
+              <button id="play-mute" class="ghost" type="button" aria-pressed="false">Mute</button>
+            </div>
+          </div>
           <div class="canvas-stage">
             <canvas id="play-canvas" tabindex="0" aria-label="Mini Play board"></canvas>
           </div>
           <p id="play-status" role="status">Ready</p>
         </div>
         <div id="panel-code" class="tab-panel" role="tabpanel" aria-labelledby="tab-code" hidden>
-          <div class="code-modes" role="group" aria-label="Generated JavaScript">
-            <button id="mode-full" type="button" data-mode="full" aria-pressed="false">Runtime + program</button>
-            <button id="mode-program" type="button" data-mode="program" aria-pressed="true">Program only</button>
-            <button id="mode-portable" type="button" data-mode="portable" aria-pressed="false" hidden>Reference</button>
+          <div class="code-modes" role="group" aria-label="Compiler Output Inspector">
+            <button id="mode-program" type="button" data-mode="program" aria-pressed="true">JS Program</button>
+            <button id="mode-full" type="button" data-mode="full" aria-pressed="false">JS Full</button>
+            <button id="mode-reference" type="button" data-mode="reference" aria-pressed="false">JS Reference</button>
+            <button id="mode-c" type="button" data-mode="c" aria-pressed="false">C11 (.c + .h)</button>
+            <button id="mode-mir" type="button" data-mode="mir" aria-pressed="false">MiniIR</button>
+            <button id="mode-minicode" type="button" data-mode="minicode" aria-pressed="false">MiniCode</button>
           </div>
           <pre id="code"></pre>
         </div>
@@ -622,6 +653,7 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
   <script type="module">
     import { highlight, highlightJavaScript } from "../highlight.js";
     import { lex_tokenize } from "../playground/compiler.js";
+    import { format_source } from "../playground/format.js";
     import { encodeSharePayload, decodeSharePayload } from "../share.js";
     const samples = ${serialized};
     const source = document.getElementById("source");
@@ -629,12 +661,15 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
     const sourceHighlightPane = document.getElementById("source-highlight");
     const select = document.getElementById("samples");
     const runButton = document.getElementById("run");
+    const formatButton = document.getElementById("format");
+    const saveSketchButton = document.getElementById("save-sketch");
     const resetButton = document.getElementById("reset");
     const shareButton = document.getElementById("share");
     const status = document.getElementById("status");
     const stdout = document.getElementById("stdout");
     const stderr = document.getElementById("stderr");
     const diagnostic = document.getElementById("diagnostic");
+    const diagnosticsList = document.getElementById("diagnostics-list");
     const tabOutput = document.getElementById("tab-output");
     const tabCanvas = document.getElementById("tab-canvas");
     const tabCode = document.getElementById("tab-code");
@@ -642,12 +677,17 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
     const panelCanvas = document.getElementById("panel-canvas");
     const panelCode = document.getElementById("panel-code");
     const playTitle = document.getElementById("play-title");
+    const playDims = document.getElementById("play-dims");
+    const playPauseButton = document.getElementById("play-pause");
+    const playMuteButton = document.getElementById("play-mute");
     const playCanvas = document.getElementById("play-canvas");
     const playStatus = document.getElementById("play-status");
     const playContext = playCanvas.getContext("2d");
     const code = document.getElementById("code");
     const meta = document.getElementById("sample-meta");
     const modeButtons = Array.prototype.slice.call(document.querySelectorAll(".code-modes button"));
+    let playPaused = false;
+    let audioMuted = false;
     let mode = "program";
     let latestCode = null;
     let activeWorker = null;
@@ -708,6 +748,7 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
       if (frame.width > 0 && frame.height > 0) {
         if (playCanvas.width !== frame.width) playCanvas.width = frame.width;
         if (playCanvas.height !== frame.height) playCanvas.height = frame.height;
+        playDims.textContent = frame.width + " × " + frame.height;
       }
       if (typeof frame.title === "string") {
         playCanvas.title = frame.title;
@@ -727,7 +768,7 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
     }
 
     function playToneEvents(values) {
-      if (!audioContext || !Array.isArray(values)) return;
+      if (audioMuted || !audioContext || !Array.isArray(values)) return;
       let index = 0;
       while (index + 2 < values.length) {
         const frequency = Number(values[index]);
@@ -756,7 +797,7 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
     }
 
     function requestPlayStep(timestamp) {
-      if (!activePlay || !activeWorker || playInFlight) return;
+      if (!activePlay || playPaused || !activeWorker || playInFlight) return;
       if (lastPlayStepAt !== 0 && timestamp - lastPlayStepAt < minPlayFrameMs) {
         playFrame = requestAnimationFrame(requestPlayStep);
         return;
@@ -811,10 +852,63 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
       button.addEventListener("click", function () { setMode(button.dataset.mode); });
     });
 
+    function jumpToLineCol(line, col) {
+      const lines = source.value.split("\\n");
+      let offset = 0;
+      const targetLine = Math.max(1, Math.min(line || 1, lines.length));
+      for (let i = 0; i < targetLine - 1; i += 1) offset += lines[i].length + 1;
+      offset += Math.max(0, (col || 1) - 1);
+      source.focus();
+      source.setSelectionRange(offset, offset);
+      source.scrollTop = Math.max(0, (targetLine - 3) * 20);
+      syncSourceHighlightScroll();
+    }
+
+    function renderDiagnostics(items) {
+      diagnosticsList.innerHTML = "";
+      if (!Array.isArray(items) || items.length === 0) {
+        diagnosticsList.hidden = true;
+        return;
+      }
+      items.forEach(function (d) {
+        const li = document.createElement("li");
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "diag-item diag-" + (d.severity || "error");
+        const badge = document.createElement("span");
+        badge.className = "diag-badge";
+        badge.textContent = d.severity || "error";
+        const loc = document.createElement("span");
+        loc.className = "diag-loc";
+        loc.textContent = (d.source || "playground.mini") + ":" + (d.line || 1) + ":" + (d.column || 1);
+        const msg = document.createElement("span");
+        msg.className = "diag-msg";
+        msg.textContent = d.message || "";
+        btn.appendChild(badge);
+        btn.appendChild(loc);
+        btn.appendChild(msg);
+        btn.addEventListener("click", function () { jumpToLineCol(d.line, d.column); });
+        li.appendChild(btn);
+        diagnosticsList.appendChild(li);
+      });
+      diagnosticsList.hidden = false;
+    }
+
     function renderCode() {
       if (latestCode === null) return;
-      const shown = mode === "program" ? latestCode.program : latestCode.code;
-      code.innerHTML = highlightJavaScript(shown);
+      if (mode === "program") {
+        code.innerHTML = highlightJavaScript(latestCode.program || "");
+      } else if (mode === "full") {
+        code.innerHTML = highlightJavaScript(latestCode.code || "");
+      } else if (mode === "reference") {
+        code.innerHTML = highlightJavaScript(latestCode.reference || "");
+      } else if (mode === "c") {
+        code.textContent = latestCode.cSource || "";
+      } else if (mode === "mir") {
+        code.textContent = latestCode.mir || "";
+      } else if (mode === "minicode") {
+        code.textContent = latestCode.minicode || "";
+      }
     }
 
     let activeInput = { stdin: "", args: [], label: "" };
@@ -830,6 +924,7 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
         stderr.hidden = true;
         diagnostic.textContent = "";
         diagnostic.hidden = true;
+        renderDiagnostics([]);
         showTab("output");
       }
       setStatus(compileOnly ? "compiling…" : "playing…");
@@ -878,6 +973,9 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
           stderr.textContent = data.stderr;
           stderr.hidden = false;
         }
+        if (Array.isArray(data.diagnostics)) {
+          renderDiagnostics(data.diagnostics);
+        }
         if (data.code) {
           latestCode = data;
           renderCode();
@@ -894,10 +992,14 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
             activeWorker = worker;
             activeCanvas = true;
             activePlay = true;
+            playPaused = false;
+            playPauseButton.hidden = false;
+            playPauseButton.textContent = "Pause";
             lastPlayStepAt = 0;
             previousPlayTimestamp = 0;
             playFrame = requestAnimationFrame(requestPlayStep);
           } else if (data.play) {
+            playPauseButton.hidden = true;
             activeWorker = worker;
             activeCanvas = true;
             activePlay = false;
@@ -937,7 +1039,105 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
       compile(true);
     }
 
+    const SKETCH_KEY = "mini.playground.sketches.v1";
+    function readSketches() {
+      try {
+        const raw = localStorage.getItem(SKETCH_KEY);
+        const parsed = raw ? JSON.parse(raw) : {};
+        return parsed && typeof parsed === "object" ? parsed : {};
+      } catch {
+        return {};
+      }
+    }
+    function writeSketches(sketches) {
+      try { localStorage.setItem(SKETCH_KEY, JSON.stringify(sketches)); } catch {}
+    }
+    function refreshSketchOptions() {
+      const existing = document.getElementById("sketches-group");
+      if (existing) existing.remove();
+      const sketches = readSketches();
+      const ids = Object.keys(sketches);
+      if (ids.length === 0) return;
+      const group = document.createElement("optgroup");
+      group.id = "sketches-group";
+      group.label = "Saved sketches";
+      ids.forEach(function (id) {
+        const opt = document.createElement("option");
+        opt.value = "sketch:" + id;
+        opt.textContent = sketches[id].title || id;
+        group.appendChild(opt);
+      });
+      select.appendChild(group);
+    }
+    refreshSketchOptions();
+
+    formatButton.addEventListener("click", function () {
+      const scrollTop = source.scrollTop;
+      const selStart = source.selectionStart;
+      const res = format_source(source.value, "playground.mini");
+      if (res && res.ok && typeof res.output === "string") {
+        source.value = res.output;
+        source.setSelectionRange(Math.min(selStart, source.value.length), Math.min(selStart, source.value.length));
+        source.scrollTop = scrollTop;
+        updateSourceHighlight();
+        setStatus("formatted", "ok");
+      } else {
+        setStatus("format failed (syntax error)", "error");
+      }
+    });
+
+    saveSketchButton.addEventListener("click", function () {
+      const name = prompt("Sketch name:", activeInput.label || "my-sketch");
+      if (!name) return;
+      const id = name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "sketch";
+      const sketches = readSketches();
+      sketches[id] = { title: name, source: source.value, stdin: activeInput.stdin, args: activeInput.args };
+      writeSketches(sketches);
+      refreshSketchOptions();
+      select.value = "sketch:" + id;
+      history.replaceState(null, "", "?sketch=" + encodeURIComponent(id));
+      setStatus("saved sketch: " + name, "ok");
+    });
+
+    playPauseButton.addEventListener("click", function () {
+      if (!activePlay) return;
+      playPaused = !playPaused;
+      playPauseButton.textContent = playPaused ? "Resume" : "Pause";
+      if (playPaused) {
+        if (playFrame) cancelAnimationFrame(playFrame);
+        playFrame = 0;
+        playStatus.textContent = "Paused";
+        setStatus("paused", "ok");
+      } else {
+        previousPlayTimestamp = 0;
+        playStatus.textContent = "Playing · arrows or WASD";
+        setStatus("playing", "ok");
+        playFrame = requestAnimationFrame(requestPlayStep);
+      }
+    });
+
+    playMuteButton.addEventListener("click", function () {
+      audioMuted = !audioMuted;
+      playMuteButton.setAttribute("aria-pressed", String(audioMuted));
+      playMuteButton.textContent = audioMuted ? "Unmute" : "Mute";
+    });
+
     function showSample() {
+      if (String(select.value).startsWith("sketch:")) {
+        const id = String(select.value).slice(7);
+        const sketches = readSketches();
+        const sk = sketches[id];
+        if (sk) {
+          source.value = sk.source;
+          activeInput = { stdin: sk.stdin || "", args: sk.args || [], label: sk.title || id };
+          updateSourceHighlight();
+          meta.textContent = "Local sketch: " + (sk.title || id);
+          meta.hidden = false;
+          history.replaceState(null, "", "?sketch=" + encodeURIComponent(id));
+          run();
+          return;
+        }
+      }
       const sample = samples[Number(select.value)];
       source.value = sample.source;
       activeInput = { stdin: sample.stdin, args: sample.args, label: sample.label };
@@ -1091,6 +1291,15 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
           }
         } catch {
           // Fall through to sample loader
+        }
+      }
+      const sketchId = params.get("sketch");
+      if (sketchId) {
+        const sketches = readSketches();
+        if (sketches[sketchId]) {
+          select.value = "sketch:" + sketchId;
+          showSample();
+          return;
         }
       }
       const requested = params.get("sample");
@@ -1755,6 +1964,7 @@ function main(): void {
     const playground = join(output, "playground");
     mkdirSync(playground, { recursive: true });
     writeFileSync(join(playground, "compiler.js"), buildBrowserCompiler());
+    writeFileSync(join(playground, "format.js"), buildBrowserFormatter());
     writeFileSync(join(playground, "imports.js"), buildBrowserImports());
     writeFileSync(join(playground, "snippets.json"), JSON.stringify(snippetsManifest) + "\n");
     writeFileSync(join(playground, "index.html"), renderPlayground(loadPlaygroundSamples()));

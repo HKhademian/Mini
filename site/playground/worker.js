@@ -86,7 +86,7 @@ function loadCompiler() {
   return compiler;
 }
 
-/// Compile one variant using the v2 in-memory VFS pipeline and return runnable + program-only code.
+/// Compile one variant using the v2 in-memory VFS pipeline and return runnable, inspector artifacts, and structured diagnostics.
 async function compileSource(source, portable) {
   const {
     modules_load,
@@ -94,8 +94,14 @@ async function compileSource(source, portable) {
     diag_format_all,
     diag_has_errors,
     lower_program,
+    mir_format,
+    minicode_compile,
+    minicode_format,
     emit_js_host_overrides,
     emit_js_from_mir,
+    emit_c_host_overrides,
+    emit_c_from_mir,
+    emit_c_header,
   } = await loadCompiler();
   try {
     const vfs = Object.assign(Object.create(null), globalThis.__miniFiles ?? {}, {
@@ -119,6 +125,10 @@ async function compileSource(source, portable) {
       return {
         code: "",
         program: "",
+        reference: "",
+        cSource: "",
+        mir: "",
+        minicode: "",
         diagnostic: diag_format_all(allDiags),
         diagnostics: allDiags,
       };
@@ -133,8 +143,29 @@ async function compileSource(source, portable) {
       host_overrides: emit_js_host_overrides(Boolean(portable)),
       keep_all_functions: true,
     });
+    const mirRef = lower_program(checkedVal, {
+      reference: true,
+      host_overrides: emit_js_host_overrides(true),
+      keep_all_functions: false,
+    });
+    const mirC = lower_program(checkedVal, {
+      reference: false,
+      host_overrides: emit_c_host_overrides(),
+      keep_all_functions: false,
+    });
     const code = emit_js_from_mir(mirFull, { reference: Boolean(portable), program_only: false });
     const program = emit_js_from_mir(mirProg, { reference: Boolean(portable), program_only: true });
+    const reference = emit_js_from_mir(mirRef, { reference: true, program_only: false });
+    const mir = mir_format(mirFull);
+    const minicode = minicode_format(minicode_compile(mirFull));
+    let cSource = "";
+    try {
+      const hLines = emit_c_header("playground.h");
+      const cLines = emit_c_from_mir(mirC, "playground.h", { library: false });
+      cSource = "/* === playground.h === */\n" + hLines.join("\n") + "\n/* === playground.c === */\n" + cLines.join("\n");
+    } catch (cErr) {
+      cSource = "// C11 emission unavailable: " + (cErr && cErr.message ? cErr.message : String(cErr));
+    }
     const play = source.includes('import "extra/canvas";')
       && /\bcanvas_play\s*\(/.test(source);
     const still = !play
@@ -144,6 +175,10 @@ async function compileSource(source, portable) {
     return {
       code,
       program,
+      reference,
+      cSource,
+      mir,
+      minicode,
       play,
       still,
       audio,
@@ -152,7 +187,16 @@ async function compileSource(source, portable) {
     };
   } catch (error) {
     const message = error && error.message ? error.message : String(error);
-    return { code: "", program: "", diagnostic: message, diagnostics: [] };
+    return {
+      code: "",
+      program: "",
+      reference: "",
+      cSource: "",
+      mir: "",
+      minicode: "",
+      diagnostic: message,
+      diagnostics: [],
+    };
   }
 }
 
@@ -196,6 +240,9 @@ function prepare(code, play, still, title, audio) {
 async function runCode(code, stdin, args, play, still, title, audio) {
   globalThis.__miniOutput = "";
   globalThis.__miniRuntimeError = "";
+  globalThis.__miniPlay = null;
+  globalThis.__miniCanvas = null;
+  globalThis.__miniAudioDrain = null;
   globalThis.__miniStdin = typeof stdin === "string" ? stdin : "";
   globalThis.process.argv = ["node", "mini"].concat(Array.isArray(args) ? args : []);
   const url = URL.createObjectURL(new Blob([prepare(code, play, still, title, audio)], { type: "text/javascript" }));
@@ -276,11 +323,35 @@ self.onmessage = async (event) => {
     if (!data || typeof data.source !== "string") return;
     const compiled = await compileSource(data.source, data.portable === true);
     if (compiled.code === "") {
-      self.postMessage({ ok: false, output: "", stderr: "", diagnostic: compiled.diagnostic, code: "", program: "" });
+      self.postMessage({
+        ok: false,
+        output: "",
+        stderr: "",
+        diagnostic: compiled.diagnostic,
+        diagnostics: compiled.diagnostics,
+        code: "",
+        program: "",
+        reference: "",
+        cSource: "",
+        mir: "",
+        minicode: "",
+      });
       return;
     }
     if (data.compileOnly === true) {
-      self.postMessage({ ok: true, output: "", stderr: "", diagnostic: "", code: compiled.code, program: compiled.program });
+      self.postMessage({
+        ok: true,
+        output: "",
+        stderr: "",
+        diagnostic: "",
+        diagnostics: compiled.diagnostics,
+        code: compiled.code,
+        program: compiled.program,
+        reference: compiled.reference,
+        cSource: compiled.cSource,
+        mir: compiled.mir,
+        minicode: compiled.minicode,
+      });
       return;
     }
     const result = await runCode(compiled.code, data.stdin, data.args, compiled.play, compiled.still, data.title, compiled.audio);
@@ -289,8 +360,13 @@ self.onmessage = async (event) => {
       output: result.output,
       stderr: result.stderr,
       diagnostic: result.ok ? "" : result.error,
+      diagnostics: compiled.diagnostics,
       code: compiled.code,
       program: compiled.program,
+      reference: compiled.reference,
+      cSource: compiled.cSource,
+      mir: compiled.mir,
+      minicode: compiled.minicode,
       canvas: result.canvas,
       play: result.play,
       tones: result.tones,
