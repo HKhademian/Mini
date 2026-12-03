@@ -1,0 +1,67 @@
+#!/usr/bin/env node
+/// Unit tests for MiniCode bytecode compilation, varint codec round-trip, and MiniVM execution.
+
+import "core/io";
+import "core/list";
+import "core/map";
+import "core/process";
+import "core/text";
+import "compiler/modules";
+import "compiler/check";
+import "compiler/lower";
+import "compiler/bytecode";
+import "compiler/vm";
+
+/// Fail with message and exit 1.
+fn vm_test_fail(msg) {
+    io_write_error("minivm test failed: " + msg + "\n");
+    process_exit(1);
+    return 0;
+}
+
+/// Compile in-memory Mini source to MiniCode.
+fn vm_test_compile(src) {
+    vfs := map_new();
+    map_set(vfs, "test.mini", src);
+    opts := map_new();
+    map_set(opts, "read_disk", true);
+    map_set(opts, "libs_root", "libs");
+    map_set(opts, "display_name", "test.mini");
+    loaded := modules_load("test.mini", vfs, opts);
+    if !map_get(loaded, "ok") {
+        vm_test_fail("load failed");
+    }
+    checked := check_program(map_get(loaded, "program"), map_new());
+    lower_opts := map_new();
+    map_set(lower_opts, "reference", false);
+    mir := lower_program(map_get(checked, "checked"), lower_opts);
+    return minicode_compile(mir);
+}
+
+fn main() {
+    src := "fn fib(n) { if n <= 1 { return n; } return fib(n - 1) + fib(n - 2); }\nx := fib(10);\n";
+    mod := vm_test_compile(src);
+    text := minicode_format(mod);
+    if text_find(text, "fn #") < 0 || text_find(text, "CALL") < 0 {
+        vm_test_fail("disassembly missing expected opcodes");
+    }
+    bytes := minicode_encode(mod);
+    if list_length(bytes) < 16 {
+        vm_test_fail("encoded bytecode too short");
+    }
+    decoded := minicode_decode(bytes);
+    if map_get(decoded, "ok") != true {
+        vm_test_fail("decode failed");
+    }
+    if minicode_format(decoded) != text {
+        vm_test_fail("encode/decode disassembly mismatch");
+    }
+    res := minivm_run(decoded, list_new());
+    if map_get(res, "ok") != true {
+        vm_test_fail("minivm_run failed");
+    }
+    io_write("minivm ok\n");
+    return 0;
+}
+
+main();

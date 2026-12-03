@@ -1,0 +1,128 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+const REPO_ROOT = process.cwd();
+const COMPILER = path.join(REPO_ROOT, "dist", "compile.js");
+
+test("Stage 7: 5-way differential parity (JS, AOT C11, Tier 1 mini-eval, Tier 2 mini-ir-run, Tier 3 minivm) + freestanding Tier 3", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "mini-tiers-"));
+    try {
+        // Compile Tier 1, Tier 2, Tier 3 to C11 and build native binaries
+        const tier1C = path.join(tmp, "mini-eval.c");
+        const tier1Bin = path.join(tmp, "mini-eval");
+        const tier2C = path.join(tmp, "mini-ir-run.c");
+        const tier2Bin = path.join(tmp, "mini-ir-run");
+        const tier3C = path.join(tmp, "minivm.c");
+        const tier3Bin = path.join(tmp, "minivm");
+        const tier3LibC = path.join(tmp, "minivm-lib.c");
+        const tier3LibObj = path.join(tmp, "minivm-lib.o");
+
+        execFileSync(process.execPath, [COMPILER, "--target", "c", "tools/mini-eval.mini", tier1C], { cwd: REPO_ROOT });
+        execFileSync(process.execPath, [COMPILER, "--target", "c", "tools/mini-ir-run.mini", tier2C], { cwd: REPO_ROOT });
+        execFileSync(process.execPath, [COMPILER, "--target", "c", "tools/minivm.mini", tier3C], { cwd: REPO_ROOT });
+        execFileSync(process.execPath, [COMPILER, "--target", "c", "--library", "tools/minivm.mini", tier3LibC], {
+            cwd: REPO_ROOT,
+        });
+
+        execFileSync("cc", ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", tier1C, "-o", tier1Bin]);
+        execFileSync("cc", ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", tier2C, "-o", tier2Bin]);
+        execFileSync("cc", ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", tier3C, "-o", tier3Bin]);
+
+        // Verify Tier 3 compiles strictly freestanding with zero libc headers!
+        execFileSync("cc", [
+            "-std=c11",
+            "-O2",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-ffreestanding",
+            "-DMINI_FREESTANDING",
+            "-c",
+            tier3LibC,
+            "-o",
+            tier3LibObj,
+        ]);
+
+        const programs: Array<{ name: string; src: string; args: string[] }> = [
+            {
+                name: "fibonacci",
+                src: [
+                    'import "util/io";',
+                    "fn fib(n) {",
+                    "    if n <= 1 { return n; }",
+                    "    return fib(n - 1) + fib(n - 2);",
+                    "}",
+                    "io_write_line(fib(12));",
+                ].join("\n"),
+                args: [],
+            },
+            {
+                name: "data-and-args",
+                src: [
+                    'import "util/io";',
+                    'import "core/list";',
+                    'import "core/map";',
+                    'import "core/text";',
+                    'import "core/number";',
+                    "xs := list_of(1, 2, 3);",
+                    "list_push_back(xs, number_mul(4, 5));",
+                    "m := map_new();",
+                    'map_set(m, "b", text_slice("abcdef", 1, 4));',
+                    'map_set(m, "a", fn_args());',
+                    "i := 0;",
+                    "sum := 0;",
+                    "while i < list_length(xs) && i < 10 {",
+                    "    sum = sum + list_get(xs, i);",
+                    "    i = i + 1;",
+                    "}",
+                    'io_write_line("sum=", sum, " map=", m);',
+                ].join("\n"),
+                args: ["alpha", "beta"],
+            },
+        ];
+
+        for (const prog of programs) {
+            const srcPath = path.join(tmp, `${prog.name}.mini`);
+            const jsPath = path.join(tmp, `${prog.name}.js`);
+            const cPath = path.join(tmp, `${prog.name}.c`);
+            const binPath = path.join(tmp, `${prog.name}-aot`);
+            const micoPath = path.join(tmp, `${prog.name}.mico`);
+            fs.writeFileSync(srcPath, prog.src, "utf8");
+
+            // 1. JS output
+            execFileSync(process.execPath, [COMPILER, srcPath, jsPath], { cwd: REPO_ROOT });
+            const outJs = execFileSync(process.execPath, [jsPath, ...prog.args], { encoding: "utf8" });
+
+            // 2. AOT C11 output
+            execFileSync(process.execPath, [COMPILER, "--target", "c", srcPath, cPath], { cwd: REPO_ROOT });
+            execFileSync("cc", ["-std=c11", "-O2", cPath, "-o", binPath]);
+            const outAot = execFileSync(binPath, prog.args, { encoding: "utf8" });
+
+            // 3. Tier 1 (mini-eval)
+            const outTier1 = execFileSync(tier1Bin, [srcPath, ...prog.args], { cwd: REPO_ROOT, encoding: "utf8" });
+
+            // 4. Tier 2 (mini-ir-run)
+            const irJson = execFileSync(process.execPath, [COMPILER, "--dump-ir", "--json", srcPath], {
+                cwd: REPO_ROOT,
+                encoding: "utf8",
+            });
+            const outTier2 = execFileSync(tier2Bin, prog.args, { input: irJson, encoding: "utf8" });
+
+            // 5. Tier 3 (minivm)
+            execFileSync(process.execPath, [COMPILER, "--dump-code", "--binary", micoPath, srcPath], { cwd: REPO_ROOT });
+            const micoBytes = fs.readFileSync(micoPath);
+            const outTier3 = execFileSync(tier3Bin, prog.args, { input: micoBytes, encoding: "utf8" });
+
+            assert.equal(outAot, outJs, `${prog.name}: AOT C11 differs from JS`);
+            assert.equal(outTier1, outJs, `${prog.name}: Tier 1 differs from JS`);
+            assert.equal(outTier2, outJs, `${prog.name}: Tier 2 differs from JS`);
+            assert.equal(outTier3, outJs, `${prog.name}: Tier 3 differs from JS`);
+        }
+    } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+    }
+});

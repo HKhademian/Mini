@@ -1,0 +1,68 @@
+#!/usr/bin/env node
+/// Tier 1 portable Mini evaluator: source -> frontend -> MiniIR -> MiniCode -> MiniVM.
+
+import "core/io";
+import "core/list";
+import "core/map";
+import "core/process";
+import "util/path";
+import "compiler/diagnostic";
+import "compiler/modules";
+import "compiler/check";
+import "compiler/lower";
+import "compiler/bytecode";
+import "compiler/vm";
+
+/// Return the standard library root directory.
+fn eval_libs_root() {
+    if path_is_directory("libs") {
+        return "libs";
+    }
+    return "libs";
+}
+
+/// Evaluate a Mini source file in-process via MiniVM.
+fn main(args) {
+    if list_length(args) < 1 {
+        io_write_error("usage: mini-eval SOURCE.mini [ARGS...]\n");
+        process_exit(1);
+    }
+    source := list_get(args, 0);
+    prog_args := list_new();
+    i := 1;
+    while i < list_length(args) {
+        list_push_back(prog_args, list_get(args, i));
+        i = i + 1;
+    }
+    opts := map_new();
+    map_set(opts, "read_disk", true);
+    map_set(opts, "libs_root", eval_libs_root());
+    map_set(opts, "display_name", path_basename(source));
+    loaded := modules_load(source, map_new(), opts);
+    diags := list_copy(map_get(loaded, "diagnostics"));
+    checked_val := 0;
+    if map_get(loaded, "ok") {
+        check_opts := map_new();
+        map_set(check_opts, "warn", false);
+        checked := check_program(map_get(loaded, "program"), check_opts);
+        checked_val = map_get(checked, "checked");
+        cd := map_get(checked, "diagnostics");
+        j := 0;
+        while j < list_length(cd) {
+            list_push_back(diags, list_get(cd, j));
+            j = j + 1;
+        }
+    }
+    if diag_has_errors(diags) {
+        io_write_error(diag_format_all(diags));
+        process_exit(1);
+    }
+    lower_opts := map_new();
+    map_set(lower_opts, "reference", false);
+    mir_prog := lower_program(checked_val, lower_opts);
+    code_mod := minicode_compile(mir_prog);
+    minivm_run(code_mod, prog_args);
+    return 0;
+}
+
+main(fn_args());

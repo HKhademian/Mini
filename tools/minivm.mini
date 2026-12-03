@@ -1,0 +1,33 @@
+#!/usr/bin/env node
+/// Tier 3 portable MiniVM runner: precompiled MiniCode (.mico bytes from stdin) -> MiniVM.
+/// Smallest portable runtime tier; strictly MiniRT-only (compiles with -ffreestanding).
+
+import "core/io";
+import "core/list";
+import "core/map";
+import "core/process";
+import "compiler/bytecode";
+import "compiler/vm";
+
+/// Read all MiniCode binary bytes from stdin, decode, and execute on MiniVM.
+fn main(args) {
+    all := list_new();
+    chunk := io_read_bytes(4096);
+    while list_length(chunk) > 0 {
+        i := 0;
+        while i < list_length(chunk) {
+            list_push_back(all, list_get(chunk, i));
+            i = i + 1;
+        }
+        chunk = io_read_bytes(4096);
+    }
+    decoded := minicode_decode(all);
+    if map_get(decoded, "ok") != true {
+        io_write_error("minivm: " + map_get(decoded, "error") + "\n");
+        process_exit(1);
+    }
+    minivm_run(decoded, args);
+    return 0;
+}
+
+main(fn_args());

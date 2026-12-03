@@ -1,0 +1,491 @@
+/// Portable stack-based MiniCode virtual machine (MiniVM).
+/// Strictly depends on MiniRT-level core operations only (zero filesystem / process_spawn).
+
+import "core/display";
+import "core/hash";
+import "core/io";
+import "core/json";
+import "core/list";
+import "core/map";
+import "core/number";
+import "core/process";
+import "core/text";
+import "core/time";
+import "core/value";
+import "./bytecode";
+
+/// Read argument i or return 0 when missing.
+fn minivm_arg(args, i) {
+    if i < list_length(args) {
+        return list_get(args, i);
+    }
+    return 0;
+}
+
+/// Dispatch a MiniRT host intrinsic call by name.
+fn minivm_call_host(name, args) {
+    argc := list_length(args);
+    if name == "io_write" {
+        i := 0;
+        while i < argc {
+            io_write(list_get(args, i));
+            i = i + 1;
+        }
+        return 0;
+    }
+    if name == "io_write_line" {
+        i := 0;
+        while i < argc {
+            io_write(list_get(args, i));
+            i = i + 1;
+        }
+        io_write("\n");
+        return 0;
+    }
+    if name == "io_write_error" {
+        i := 0;
+        while i < argc {
+            io_write_error(list_get(args, i));
+            i = i + 1;
+        }
+        return 0;
+    }
+    if name == "io_read_all" {
+        return io_read_all();
+    }
+    if name == "io_read_line" {
+        return io_read_line();
+    }
+    if name == "io_read_bytes" {
+        return io_read_bytes(minivm_arg(args, 0));
+    }
+    if name == "list_new" {
+        return list_new();
+    }
+    if name == "list_of" {
+        return list_copy(args);
+    }
+    if name == "list_length" {
+        return list_length(minivm_arg(args, 0));
+    }
+    if name == "list_get" {
+        return list_get(minivm_arg(args, 0), minivm_arg(args, 1));
+    }
+    if name == "list_set" {
+        return list_set(minivm_arg(args, 0), minivm_arg(args, 1), minivm_arg(args, 2));
+    }
+    if name == "list_push_back" {
+        return list_push_back(minivm_arg(args, 0), minivm_arg(args, 1));
+    }
+    if name == "list_push_front" {
+        return list_push_front(minivm_arg(args, 0), minivm_arg(args, 1));
+    }
+    if name == "list_pop_back" {
+        return list_pop_back(minivm_arg(args, 0));
+    }
+    if name == "list_pop_front" {
+        return list_pop_front(minivm_arg(args, 0));
+    }
+    if name == "list_truncate" {
+        return list_truncate(minivm_arg(args, 0), minivm_arg(args, 1));
+    }
+    if name == "list_copy" {
+        return list_copy(minivm_arg(args, 0));
+    }
+    if name == "list_join" {
+        return list_join(minivm_arg(args, 0), minivm_arg(args, 1));
+    }
+    if name == "list_contains" {
+        return list_contains(minivm_arg(args, 0), minivm_arg(args, 1));
+    }
+    if name == "list_to_text" {
+        return list_to_text(minivm_arg(args, 0));
+    }
+    if name == "map_new" {
+        return map_new();
+    }
+    if name == "map_of" {
+        m := map_new();
+        i := 0;
+        while i + 1 < argc {
+            map_set(m, list_get(args, i), list_get(args, i + 1));
+            i = i + 2;
+        }
+        return m;
+    }
+    if name == "map_get" {
+        return map_get(minivm_arg(args, 0), minivm_arg(args, 1));
+    }
+    if name == "map_set" {
+        return map_set(minivm_arg(args, 0), minivm_arg(args, 1), minivm_arg(args, 2));
+    }
+    if name == "map_has" {
+        return map_has(minivm_arg(args, 0), minivm_arg(args, 1));
+    }
+    if name == "map_delete" {
+        return map_delete(minivm_arg(args, 0), minivm_arg(args, 1));
+    }
+    if name == "map_keys" {
+        return map_keys(minivm_arg(args, 0));
+    }
+    if name == "map_copy" {
+        return map_copy(minivm_arg(args, 0));
+    }
+    if name == "text_length" {
+        return text_length(minivm_arg(args, 0));
+    }
+    if name == "text_get" {
+        return text_get(minivm_arg(args, 0), minivm_arg(args, 1));
+    }
+    if name == "text_slice" {
+        return text_slice(minivm_arg(args, 0), minivm_arg(args, 1), minivm_arg(args, 2));
+    }
+    if name == "text_find" {
+        return text_find(minivm_arg(args, 0), minivm_arg(args, 1));
+    }
+    if name == "text_find_from" {
+        return text_find_from(minivm_arg(args, 0), minivm_arg(args, 1), minivm_arg(args, 2));
+    }
+    if name == "text_starts_with" {
+        return text_starts_with(minivm_arg(args, 0), minivm_arg(args, 1));
+    }
+    if name == "text_ends_with" {
+        return text_ends_with(minivm_arg(args, 0), minivm_arg(args, 1));
+    }
+    if name == "text_split" {
+        return text_split(minivm_arg(args, 0), minivm_arg(args, 1));
+    }
+    if name == "text_to_code" {
+        return text_to_code(minivm_arg(args, 0), minivm_arg(args, 1));
+    }
+    if name == "text_from_code" {
+        return text_from_code(minivm_arg(args, 0));
+    }
+    if name == "text_to_bytes" {
+        return text_to_bytes(minivm_arg(args, 0));
+    }
+    if name == "text_from_bytes" {
+        return text_from_bytes(minivm_arg(args, 0));
+    }
+    if name == "number_add" {
+        return number_add(minivm_arg(args, 0), minivm_arg(args, 1));
+    }
+    if name == "number_sub" {
+        return number_sub(minivm_arg(args, 0), minivm_arg(args, 1));
+    }
+    if name == "number_mul" {
+        return number_mul(minivm_arg(args, 0), minivm_arg(args, 1));
+    }
+    if name == "number_div" {
+        return number_div(minivm_arg(args, 0), minivm_arg(args, 1));
+    }
+    if name == "number_mod" {
+        return number_mod(minivm_arg(args, 0), minivm_arg(args, 1));
+    }
+    if name == "number_min" {
+        return number_min(minivm_arg(args, 0), minivm_arg(args, 1));
+    }
+    if name == "number_max" {
+        return number_max(minivm_arg(args, 0), minivm_arg(args, 1));
+    }
+    if name == "number_floor" {
+        return number_floor(minivm_arg(args, 0));
+    }
+    if name == "number_pow" {
+        return number_pow(minivm_arg(args, 0), minivm_arg(args, 1));
+    }
+    if name == "number_to_text" {
+        return number_to_text(minivm_arg(args, 0));
+    }
+    if name == "number_from_text" {
+        return number_from_text(minivm_arg(args, 0));
+    }
+    if name == "value_kind" {
+        return value_kind(minivm_arg(args, 0));
+    }
+    if name == "value_is_number" {
+        return value_is_number(minivm_arg(args, 0));
+    }
+    if name == "value_is_text" {
+        return value_is_text(minivm_arg(args, 0));
+    }
+    if name == "value_is_boolean" {
+        return value_is_boolean(minivm_arg(args, 0));
+    }
+    if name == "value_is_list" {
+        return value_is_list(minivm_arg(args, 0));
+    }
+    if name == "value_is_map" {
+        return value_is_map(minivm_arg(args, 0));
+    }
+    if name == "value_to_text" {
+        return value_to_text(minivm_arg(args, 0));
+    }
+    if name == "value_join" {
+        sep := minivm_arg(args, 0);
+        if !value_is_text(sep) {
+            return "";
+        }
+        parts := list_new();
+        i := 1;
+        while i < argc {
+            list_push_back(parts, value_to_text(list_get(args, i)));
+            i = i + 1;
+        }
+        return list_join(sep, parts);
+    }
+    if name == "json_text" {
+        return json_text(minivm_arg(args, 0));
+    }
+    if name == "json_value" {
+        return json_value(minivm_arg(args, 0));
+    }
+    if name == "hash_sha256" {
+        return hash_sha256(minivm_arg(args, 0));
+    }
+    if name == "time_millis" {
+        return time_millis();
+    }
+    if name == "process_exit" {
+        return process_exit(minivm_arg(args, 0));
+    }
+    if name == "process_panic" {
+        return process_panic(minivm_arg(args, 0));
+    }
+    process_panic("MiniVM: unknown host function " + name);
+    return 0;
+}
+
+/// Execute one MiniCode function frame recursively on the MiniVM.
+fn minivm_exec_fn(vm, fn_idx, call_args) {
+    fns := map_get(vm, "functions");
+    f := list_get(fns, fn_idx);
+    code := map_get(f, "code");
+    param_count := map_get(f, "param_count");
+    local_count := map_get(f, "local_count");
+    consts := map_get(vm, "constants");
+    hosts := map_get(vm, "host_names");
+    globals := map_get(vm, "globals");
+    global_inits := map_get(vm, "global_inits");
+
+    locals := list_new();
+    i := 0;
+    while i < local_count {
+        if i < param_count && i < list_length(call_args) {
+            list_push_back(locals, list_get(call_args, i));
+        } else {
+            list_push_back(locals, 0);
+        }
+        i = i + 1;
+    }
+
+    stack := list_new();
+    pc := 0;
+    code_len := list_length(code);
+    while pc < code_len {
+        op := list_get(code, pc);
+        pc = pc + 1;
+        if op == OP_PUSH_CONST {
+            cidx := list_get(code, pc);
+            pc = pc + 1;
+            list_push_back(stack, map_get(list_get(consts, cidx), "value"));
+        } else {
+            if op == OP_LOAD_LOCAL {
+                slot := list_get(code, pc);
+                pc = pc + 1;
+                list_push_back(stack, list_get(locals, slot));
+            } else {
+                if op == OP_STORE_LOCAL {
+                    slot := list_get(code, pc);
+                    pc = pc + 1;
+                    val := list_pop_back(stack);
+                    list_set(locals, slot, val);
+                } else {
+                    if op == OP_LOAD_GLOBAL {
+                        gid := list_get(code, pc);
+                        pc = pc + 1;
+                        list_push_back(stack, list_get(globals, gid));
+                    } else {
+                        if op == OP_LOAD_GLOBAL_CHECKED {
+                            gid := list_get(code, pc);
+                            pc = pc + 1;
+                            if list_get(global_inits, gid) != true {
+                                process_panic("MiniVM: read uninitialized global #" + number_to_text(gid));
+                            }
+                            list_push_back(stack, list_get(globals, gid));
+                        } else {
+                            if op == OP_STORE_GLOBAL {
+                                gid := list_get(code, pc);
+                                pc = pc + 1;
+                                val := list_pop_back(stack);
+                                list_set(globals, gid, val);
+                                list_set(global_inits, gid, true);
+                            } else {
+                                if op == OP_ADD {
+                                    b := list_pop_back(stack);
+                                    a := list_pop_back(stack);
+                                    list_push_back(stack, a + b);
+                                } else {
+                                    if op == OP_SUB {
+                                        b := list_pop_back(stack);
+                                        a := list_pop_back(stack);
+                                        list_push_back(stack, a - b);
+                                    } else {
+                                        if op == OP_EQ {
+                                            b := list_pop_back(stack);
+                                            a := list_pop_back(stack);
+                                            list_push_back(stack, a == b);
+                                        } else {
+                                            if op == OP_NEQ {
+                                                b := list_pop_back(stack);
+                                                a := list_pop_back(stack);
+                                                list_push_back(stack, a != b);
+                                            } else {
+                                                if op == OP_LT {
+                                                    b := list_pop_back(stack);
+                                                    a := list_pop_back(stack);
+                                                    list_push_back(stack, a < b);
+                                                } else {
+                                                    if op == OP_LTE {
+                                                        b := list_pop_back(stack);
+                                                        a := list_pop_back(stack);
+                                                        list_push_back(stack, a <= b);
+                                                    } else {
+                                                        if op == OP_GT {
+                                                            b := list_pop_back(stack);
+                                                            a := list_pop_back(stack);
+                                                            list_push_back(stack, a > b);
+                                                        } else {
+                                                            if op == OP_GTE {
+                                                                b := list_pop_back(stack);
+                                                                a := list_pop_back(stack);
+                                                                list_push_back(stack, a >= b);
+                                                            } else {
+                                                                if op == OP_NOT {
+                                                                    a := list_pop_back(stack);
+                                                                    if !value_is_boolean(a) {
+                                                                        process_panic("condition must be boolean");
+                                                                    }
+                                                                    list_push_back(stack, !a);
+                                                                } else {
+                                                                    if op == OP_CHECK_BOOL {
+                                                                        a := list_pop_back(stack);
+                                                                        if !value_is_boolean(a) {
+                                                                            process_panic("condition must be boolean");
+                                                                        }
+                                                                        list_push_back(stack, a);
+                                                                    } else {
+                                                                        if op == OP_JUMP {
+                                                                            pc = list_get(code, pc);
+                                                                        } else {
+                                                                            if op == OP_JUMP_IF_FALSE {
+                                                                                target := list_get(code, pc);
+                                                                                pc = pc + 1;
+                                                                                cond := list_pop_back(stack);
+                                                                                if !value_is_boolean(cond) {
+                                                                                    process_panic("condition must be boolean");
+                                                                                }
+                                                                                if !cond {
+                                                                                    pc = target;
+                                                                                }
+                                                                            } else {
+                                                                                if op == OP_CALL || op == OP_CALL_HOST {
+                                                                                    target := list_get(code, pc);
+                                                                                    argc := list_get(code, pc + 1);
+                                                                                    pc = pc + 2;
+                                                                                    argv := list_new();
+                                                                                    k := 0;
+                                                                                    while k < argc {
+                                                                                        list_push_front(
+                                                                                            argv,
+                                                                                            list_pop_back(stack)
+                                                                                        );
+                                                                                        k = k + 1;
+                                                                                    }
+                                                                                    if op == OP_CALL_HOST {
+                                                                                        res := minivm_call_host(
+                                                                                            list_get(
+                                                                                                hosts,
+                                                                                                target
+                                                                                            ),
+                                                                                            argv
+                                                                                        );
+                                                                                        list_push_back(stack, res);
+                                                                                    } else {
+                                                                                        res := minivm_exec_fn(
+                                                                                            vm,
+                                                                                            target,
+                                                                                            argv
+                                                                                        );
+                                                                                        list_push_back(stack, res);
+                                                                                    }
+                                                                                } else {
+                                                                                    if op == OP_FN_ARGS {
+                                                                                        list_push_back(stack, list_copy(call_args));
+                                                                                    } else {
+                                                                                        if op == OP_RETURN {
+                                                                                            if list_length(stack) > 0 {
+                                                                                                return list_pop_back(stack);
+                                                                                            }
+                                                                                            return 0;
+                                                                                        } else {
+                                                                                            if op == OP_POP {
+                                                                                                if list_length(stack) > 0 {
+                                                                                                    list_pop_back(stack);
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+/// Run a compiled or decoded MiniCode module with program_args.
+fn minivm_run(mod, program_args) {
+    vm := map_new();
+    map_set(vm, "constants", map_get(mod, "constants"));
+    map_set(vm, "host_names", map_get(mod, "host_names"));
+    map_set(vm, "functions", map_get(mod, "functions"));
+
+    gcount := map_get(mod, "global_count");
+    globals := list_new();
+    global_inits := list_new();
+    i := 0;
+    while i < gcount {
+        list_push_back(globals, 0);
+        list_push_back(global_inits, false);
+        i = i + 1;
+    }
+    map_set(vm, "globals", globals);
+    map_set(vm, "global_inits", global_inits);
+
+    inits := map_get(mod, "init_order");
+    i = 0;
+    while i < list_length(inits) {
+        minivm_exec_fn(vm, list_get(inits, i), program_args);
+        i = i + 1;
+    }
+    out := map_new();
+    map_set(out, "ok", true);
+    map_set(out, "status", 0);
+    return out;
+}

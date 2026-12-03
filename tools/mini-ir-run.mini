@@ -1,0 +1,28 @@
+#!/usr/bin/env node
+/// Tier 2 portable MiniIR runner: MiniIR JSON (from stdin) -> MiniCode -> MiniVM.
+/// Strictly MiniRT-only (zero filesystem dependencies; compiles with -ffreestanding).
+
+import "core/io";
+import "core/list";
+import "core/map";
+import "core/process";
+import "util/result";
+import "compiler/mir";
+import "compiler/bytecode";
+import "compiler/vm";
+
+/// Read MiniIR JSON from stdin, compile to MiniCode, and execute on MiniVM.
+fn main(args) {
+    raw := io_read_all();
+    parsed := mir_deserialize(raw);
+    if map_get(parsed, "ok") != true {
+        io_write_error("mini-ir-run: " + map_get(parsed, "error") + "\n");
+        process_exit(1);
+    }
+    mir_prog := map_get(parsed, "program");
+    code_mod := minicode_compile(mir_prog);
+    minivm_run(code_mod, args);
+    return 0;
+}
+
+main(fn_args());
