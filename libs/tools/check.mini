@@ -16,6 +16,7 @@ import "util/process";
 import "util/io";
 import "util/result";
 import "./cases";
+import "./links";
 
 /// Report a check failure and stop.
 fn check_fail(message) {
@@ -131,8 +132,8 @@ fn check_same_list(left, right) {
     return true;
 }
 
-/// Count code fence markers and verify links in one document.
-fn check_document(path) {
+/// Count code fence markers and verify canonical mini:// and local links in one document.
+fn check_document(path, links_index) {
     text := file_read(path);
     lines := text_split_lines(text);
     in_fence := false;
@@ -144,23 +145,30 @@ fn check_document(path) {
             in_fence = !in_fence;
         } else {
             if !in_fence {
-                cursor := check_find_from(line, "](", 0);
-                while cursor >= 0 {
-                    start := cursor + 2;
-                    end := check_find_from(line, ")", start);
-                    if end < 0 {
-                        end = text_length(line);
+                targets := links_extract_line_targets(line);
+                t_idx := 0;
+                while t_idx < list_length(targets) {
+                    raw_target := list_get(targets, t_idx);
+                    if text_starts_with(raw_target, "mini:") {
+                        resolved := links_resolve(links_index, raw_target);
+                        if !map_get(resolved, "ok") {
+                            check_fail(
+                                "invalid mini link in " + path + ":" + number_to_text(position + 1) + ": "
+                                + raw_target + " (" + map_get(resolved, "error") + ")"
+                            );
+                        }
+                    } else {
+                        target := raw_target;
+                        hash := text_find(target, "#");
+                        if hash >= 0 {
+                            target = text_slice(target, 0, hash);
+                        }
+                        if text_length(target) > 0 && !check_is_url(target)
+                            && !path_is_exists(path_resolve(directory, target)) {
+                            check_fail("broken local link in " + path + ": " + target);
+                        }
                     }
-                    target := text_slice(line, start, end);
-                    hash := text_find(target, "#");
-                    if hash >= 0 {
-                        target = text_slice(target, 0, hash);
-                    }
-                    if text_length(target) > 0 && !check_is_url(target)
-                        && !path_is_exists(path_resolve(directory, target)) {
-                        check_fail("broken local link in " + path + ": " + target);
-                    }
-                    cursor = check_find_from(line, "](", end);
+                    t_idx = t_idx + 1;
                 }
             }
         }
@@ -191,7 +199,7 @@ fn check_is_url(target) {
 }
 
 /// Walk documents below a directory.
-fn check_documents(directory) {
+fn check_documents(directory, links_index) {
     entries := directory_list(directory);
     position := 0;
     while position < list_length(entries) {
@@ -200,10 +208,10 @@ fn check_documents(directory) {
         if case_entry_excluded(name) {
         } else {
             if path_is_directory(path) {
-                check_documents(path);
+                check_documents(path, links_index);
             } else {
                 if text_ends_with(name, ".md") || text_ends_with(name, ".mdc") {
-                    check_document(path);
+                    check_document(path, links_index);
                 }
             }
         }
@@ -425,7 +433,8 @@ fn check_repository(root, docs_only) {
         check_fail(result_get_message(loaded));
     }
     check_sample_cases(root, map_get(loaded, "fixtures"));
-    check_documents(root);
+    links_index := links_build_index(root);
+    check_documents(root, links_index);
     check_portable_paths(root);
     bootstrap := check_json(path_join(root, "config/bootstrap.json"));
     if !value_is_map(bootstrap) {

@@ -364,3 +364,17 @@ test('returns no definition for common functions or unknown identifiers', async 
     assert.equal((await client.next()).result, null);
   });
 });
+
+test('rewrites canonical mini:// links in hover docs to workspace file URIs', async () => {
+  await session(async client => {
+    const uri = 'file:///hover-links.mini';
+    const text = '/// See [intrinsics](mini://docs/language#accepted-form-intrinsic-declarations).\nfn helper() { return 0; }\nhelper();\n';
+    await openDocument(client, uri, text);
+
+    client.send({ jsonrpc: '2.0', id: 2, method: 'textDocument/hover', params: { textDocument: { uri }, position: positionOf(text, 'helper();') } });
+    const response = await client.next();
+    const hover = response.result as { contents?: { value?: string } } | null;
+    assert.ok(hover?.contents?.value?.includes('file://'));
+    assert.ok(hover?.contents?.value?.includes('/docs/language.md#L'));
+  });
+});

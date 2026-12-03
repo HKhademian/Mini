@@ -3,6 +3,7 @@
 import { spawnSync } from "node:child_process";
 import { highlight, type Token } from "./highlight.js";
 import { groupSamples } from "./groups.ts";
+import { loadResourceIndex, resolveMarkdownHref, resolveMiniUri, type IndexedDoc } from "./mini-uri.ts";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -81,6 +82,7 @@ const compilerModule = await import(browserCompilerModule()) as {
 };
 
 const lexTokenize = (source: string, name: string, comments: boolean): readonly Token[] => compilerModule.lex_tokenize(source, name, comments);
+const resourceIndex = loadResourceIndex(root);
 const output = join(root, "dist", "site");
 const brandWordmark = readFileSync(join(root, "brand", "mini-wordmark.svg"), "utf8");
 const playgroundSamples = JSON.parse(
@@ -142,32 +144,32 @@ const docs: readonly (readonly [string, string, string])[] = [
     [
         "Getting started",
         "Build the tools and run your first program.",
-        `${repo}/blob/main/docs/getting-started.md`,
+        "mini://docs/getting-started",
     ],
     [
         "Why {{name}}",
         "Goals, audience, and design choices.",
-        `${repo}/blob/main/docs/why-mini.md`,
+        "mini://docs/why-mini",
     ],
     [
         "Language draft",
         "Accepted syntax and function contracts, with open rules marked.",
-        `${repo}/blob/main/docs/language.md`,
+        "mini://docs/language",
     ],
     [
         "Compiler reference",
         "The self-hosted compiler, its commands, and the analysis interface.",
-        `${repo}/blob/main/docs/compiler.md`,
+        "mini://docs/compiler",
     ],
     [
         "Runtime",
         "Supported Node range and the generated JavaScript contract.",
-        `${repo}/blob/main/docs/runtime.md`,
+        "mini://docs/runtime",
     ],
     [
         "Releases",
         "The official release cycle, artifacts, and verification.",
-        `${repo}/blob/main/docs/releases.md`,
+        "mini://docs/releases",
     ],
 ];
 
@@ -229,7 +231,7 @@ function renderSampleCard(sample: RenderedSample): string {
             ${codeBlock(sample.output, "stdout")}
           </div>
           <footer class="sample-foot">
-            <a href="./playground/?sample=${sample.id}">Open in playground &rarr;</a>
+            <a href="${escapeHtml(resolveMiniUri(resourceIndex, `mini://play/${sample.id}`, "index.html"))}">Open in playground &rarr;</a>
           </footer>
         </article>`;
 }
@@ -242,8 +244,8 @@ function renderHero(sample: RenderedSample): string {
           <h1>Build your language on a compiler that grows with it.</h1>
           <p class="lede">${renderName("The compiler is written in {{name}} and emits readable JavaScript for Node. Extend the syntax and built-ins as your language takes shape.")}</p>
           <p class="actions">
-            <a class="button" href="./playground/">Try the playground</a>
-            <a class="button ghost" href="${repo}/blob/main/docs/getting-started.md">Get started</a>
+            <a class="button" href="${escapeHtml(resolveMiniUri(resourceIndex, "mini://play", "index.html"))}">Try the playground</a>
+            <a class="button ghost" href="${escapeHtml(resolveMiniUri(resourceIndex, "mini://docs/getting-started", "index.html"))}">Get started</a>
           </p>
         </div>
         <figure class="hero-code">
@@ -257,7 +259,7 @@ function renderHero(sample: RenderedSample): string {
             ${codeBlock(sample.output, "stdout")}
           </div>
           <figcaption class="hero-open">
-            <a href="./playground/?sample=${sample.id}">Open in playground &rarr;</a>
+            <a href="${escapeHtml(resolveMiniUri(resourceIndex, `mini://play/${sample.id}`, "index.html"))}">Open in playground &rarr;</a>
           </figcaption>
         </figure>
       </section>`;
@@ -309,11 +311,11 @@ function renderPage(hero: RenderedSample, cards: readonly RenderedSample[]): str
   <header class="site-header">
     ${renderBrand("./")}
     <nav aria-label="Site">
-      <a href="./playground/">Playground</a>
+      <a href="${escapeHtml(resolveMiniUri(resourceIndex, "mini://play", "index.html"))}">Playground</a>
+      <a href="${escapeHtml(resolveMiniUri(resourceIndex, "mini://docs", "index.html"))}">Docs</a>
       <a href="#install">Install</a>
       <a href="#why">Why</a>
       <a href="#samples">Samples</a>
-      <a href="#docs">Docs</a>
       <a href="${repo}">GitHub</a>
     </nav>
   </header>
@@ -369,7 +371,7 @@ function renderPage(hero: RenderedSample, cards: readonly RenderedSample[]): str
         <p>Start with the language, then explore the compiler and release guides.</p>
       </header>
       <div class="docs">
-        ${docs.map((entry) => renderDocCard(entry[0], entry[1], entry[2])).join("\n        ")}
+        ${docs.map((entry) => renderDocCard(entry[0], entry[1], resolveMiniUri(resourceIndex, entry[2], "index.html"))).join("\n        ")}
       </div>
     </section>
   </main>
@@ -443,7 +445,16 @@ function buildBrowserImports(): string {
 /// browser copy swaps in the shim separately.
 function browserCompilerModule(): string {
     const path = join(tmpdir(), "mini-highlight-" + String(process.pid) + ".mjs");
-    writeFileSync(path, browserCompilerSource());
+    const safeSource = browserCompilerSource()
+        .replace(
+            "function process_exit(status) {\n  process.exit(status);\n  return 0;\n}",
+            'function process_exit(status) {\n  throw new Error("mini compiler exited with status " + String(status));\n}',
+        )
+        .replace(
+            "function io_write_error(...values) {",
+            "function io_write_error(...values) {\n  return 0;",
+        );
+    writeFileSync(path, safeSource);
     return path;
 }
 
@@ -532,6 +543,7 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
     </div>
     <nav aria-label="Site">
       <a href="../">Home</a>
+      <a href="${escapeHtml(resolveMiniUri(resourceIndex, "mini://docs", "playground/index.html"))}">Docs</a>
       <a href="../samples/">Samples</a>
     </nav>
   </header>
@@ -1052,12 +1064,256 @@ function renderSamplesIndex(): string {
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
-  <header class="site-header">${renderBrand("../")}<nav aria-label="Site"><a href="../playground/">Playground</a><a href="../">Home</a></nav></header>
+  <header class="site-header">${renderBrand("../")}<nav aria-label="Site"><a href="${escapeHtml(resolveMiniUri(resourceIndex, "mini://play", "samples/index.html"))}">Playground</a><a href="${escapeHtml(resolveMiniUri(resourceIndex, "mini://docs", "samples/index.html"))}">Docs</a><a href="../">Home</a></nav></header>
   <main id="main">
     <section class="section"><div class="section-head"><h1>Samples</h1><p>Browse examples by topic. Open browser-ready samples in the playground; CLI-only samples need local host access.</p></div></section>
     ${sections}
   </main>
   <footer class="site-footer"><p>${renderName("{{name}} is alpha software.")} <a href="${repo}/blob/main/LICENSE">Apache-2.0</a> licensed.</p>${renderSourceRevision()}</footer>
+</body>
+</html>`;
+}
+
+/// Render inline Markdown text with escaped HTML, inline code, emphasis, and rewritten links.
+function renderInlineMarkdown(text: string, doc: IndexedDoc): string {
+    let out = "";
+    let i = 0;
+    while (i < text.length) {
+        if (text[i] === "`") {
+            let run = 0;
+            while (i + run < text.length && text[i + run] === "`") run += 1;
+            const end = text.indexOf("`".repeat(run), i + run);
+            if (end > i + run) {
+                out += `<code>${escapeHtml(text.slice(i + run, end))}</code>`;
+                i = end + run;
+                continue;
+            }
+        }
+        if (text[i] === "[") {
+            const closeBracket = text.indexOf("]", i + 1);
+            if (closeBracket > i && text[closeBracket + 1] === "(") {
+                const closeParen = text.indexOf(")", closeBracket + 2);
+                if (closeParen > closeBracket + 1) {
+                    const label = text.slice(i + 1, closeBracket);
+                    const rawTarget = text.slice(closeBracket + 2, closeParen).trim();
+                    const href = resolveMarkdownHref(resourceIndex, rawTarget, doc.source_path, doc.route, repo, sourceCommit);
+                    out += `<a href="${escapeHtml(href)}">${renderInlineMarkdown(label, doc)}</a>`;
+                    i = closeParen + 1;
+                    continue;
+                }
+            }
+        }
+        if (text.startsWith("**", i)) {
+            const end = text.indexOf("**", i + 2);
+            if (end > i + 2) {
+                out += `<strong>${renderInlineMarkdown(text.slice(i + 2, end), doc)}</strong>`;
+                i = end + 2;
+                continue;
+            }
+        }
+        out += escapeHtml(text[i] ?? "");
+        i += 1;
+    }
+    return out;
+}
+
+/// Render Markdown document content into deterministic HTML with indexed heading anchors.
+function renderMarkdownBody(markdown: string, doc: IndexedDoc): string {
+    const headingByLine = new Map(doc.headings.map((h) => [h.line, h]));
+    const lines = markdown.replaceAll("\r\n", "\n").split("\n");
+    const html: string[] = [];
+    let i = 0;
+    while (i < lines.length) {
+        const line = lines[i] ?? "";
+        const trimmed = line.trim();
+        if (trimmed === "") {
+            i += 1;
+            continue;
+        }
+        const fenceMatch = trimmed.match(/^(`{3,}|~{3,})\s*([^\s`~]*)/);
+        if (fenceMatch !== null) {
+            const marker = fenceMatch[1] ?? "```";
+            const lang = (fenceMatch[2] ?? "").toLowerCase();
+            const codeLines: string[] = [];
+            i += 1;
+            while (i < lines.length) {
+                const current = lines[i] ?? "";
+                if (current.trim().startsWith(marker) && current.trim().slice(marker.length).trim() === "") {
+                    i += 1;
+                    break;
+                }
+                codeLines.push(current);
+                i += 1;
+            }
+            const codeText = codeLines.join("\n");
+            const body = lang === "mini" ? highlight(codeText, lexTokenize) : escapeHtml(codeText);
+            html.push(`<pre class="doc-code" data-lang="${escapeHtml(lang || "text")}"><code>${body}</code></pre>`);
+            continue;
+        }
+        const indexedHeading = headingByLine.get(i + 1);
+        if (indexedHeading !== undefined) {
+            const level = indexedHeading.level;
+            html.push(`<h${level} id="${escapeHtml(indexedHeading.slug)}">${renderInlineMarkdown(indexedHeading.text, doc)}</h${level}>`);
+            i += 1;
+            continue;
+        }
+        if (trimmed.startsWith(">")) {
+            const quoteLines: string[] = [];
+            while (i < lines.length && (lines[i] ?? "").trim().startsWith(">")) {
+                quoteLines.push((lines[i] ?? "").trim().replace(/^>\s?/, ""));
+                i += 1;
+            }
+            html.push(`<blockquote><p>${renderInlineMarkdown(quoteLines.join(" "), doc)}</p></blockquote>`);
+            continue;
+        }
+        if (trimmed.startsWith("|") && i + 1 < lines.length && /^\s*\|?[\s:-]+\|/.test(lines[i + 1] ?? "")) {
+            const splitRow = (row: string): string[] =>
+                row.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
+            const headers = splitRow(line);
+            i += 2;
+            const rows: string[][] = [];
+            while (i < lines.length && (lines[i] ?? "").trim().startsWith("|")) {
+                rows.push(splitRow(lines[i] ?? ""));
+                i += 1;
+            }
+            const headHtml = headers.map((cell) => `<th>${renderInlineMarkdown(cell, doc)}</th>`).join("");
+            const bodyHtml = rows
+                .map((row) => `<tr>${row.map((cell) => `<td>${renderInlineMarkdown(cell, doc)}</td>`).join("")}</tr>`)
+                .join("");
+            html.push(`<table><thead><tr>${headHtml}</tr></thead><tbody>${bodyHtml}</tbody></table>`);
+            continue;
+        }
+        if (/^[-*]\s+/.test(trimmed)) {
+            const items: string[] = [];
+            while (i < lines.length && /^\s*[-*]\s+/.test(lines[i] ?? "")) {
+                items.push(`<li>${renderInlineMarkdown((lines[i] ?? "").trim().replace(/^[-*]\s+/, ""), doc)}</li>`);
+                i += 1;
+            }
+            html.push(`<ul>${items.join("")}</ul>`);
+            continue;
+        }
+        if (/^\d+\.\s+/.test(trimmed)) {
+            const items: string[] = [];
+            while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i] ?? "")) {
+                items.push(`<li>${renderInlineMarkdown((lines[i] ?? "").trim().replace(/^\d+\.\s+/, ""), doc)}</li>`);
+                i += 1;
+            }
+            html.push(`<ol>${items.join("")}</ol>`);
+            continue;
+        }
+        const paragraph: string[] = [trimmed];
+        i += 1;
+        while (i < lines.length) {
+            const next = (lines[i] ?? "").trim();
+            if (
+                next === ""
+                || next.startsWith("#")
+                || next.startsWith("```")
+                || next.startsWith("~~~")
+                || next.startsWith(">")
+                || next.startsWith("|")
+                || /^[-*]\s+/.test(next)
+                || /^\d+\.\s+/.test(next)
+            ) {
+                break;
+            }
+            paragraph.push(next);
+            i += 1;
+        }
+        html.push(`<p>${renderInlineMarkdown(paragraph.join(" "), doc)}</p>`);
+    }
+    return html.join("\n");
+}
+
+/// Render one published documentation page under dist/site/docs/<slug>.html.
+function renderDocPage(doc: IndexedDoc): string {
+    const markdown = readFileSync(join(root, doc.source_path), "utf8");
+    const body = renderMarkdownBody(markdown, doc);
+    const tocItems = doc.headings
+        .filter((heading) => heading.level === 2 || heading.level === 3)
+        .map((heading) => `<li class="toc-depth-${heading.level}"><a href="#${escapeHtml(heading.slug)}">${escapeHtml(heading.text)}</a></li>`)
+        .join("\n          ");
+    const toc = tocItems === "" ? "" : `<aside class="doc-toc" aria-label="On this page"><h2>On this page</h2><ul>${tocItems}</ul></aside>`;
+    return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${escapeHtml(doc.title)} &mdash; mini docs</title>
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../style.css?rev=${sourceCommit}">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header">
+    ${renderBrand("../")}
+    <nav aria-label="Site">
+      <a href="${escapeHtml(resolveMiniUri(resourceIndex, "mini://play", doc.route))}">Playground</a>
+      <a href="${escapeHtml(resolveMiniUri(resourceIndex, "mini://docs", doc.route))}">Docs</a>
+      <a href="../samples/">Samples</a>
+      <a href="../">Home</a>
+    </nav>
+  </header>
+  <main id="main">
+    <div class="doc-layout">
+      <article class="doc-article">
+        <p class="doc-breadcrumb"><a href="./">Docs</a> / <code>${escapeHtml(doc.source_path)}</code></p>
+        ${body}
+      </article>
+      ${toc}
+    </div>
+  </main>
+  <footer class="site-footer">
+    <p>${renderName("{{name}} is alpha software.")} <a href="${repo}/blob/main/LICENSE">Apache-2.0</a> licensed.</p>
+    ${renderSourceRevision()}
+  </footer>
+</body>
+</html>`;
+}
+
+/// Render the documentation index page at dist/site/docs/index.html.
+function renderDocsIndex(): string {
+    const cards = resourceIndex.docOrder.map((slug) => {
+        const doc = resourceIndex.docs.get(slug);
+        if (doc === undefined) return "";
+        const href = resolveMiniUri(resourceIndex, `mini://docs/${slug}`, "docs/index.html");
+        return `<a class="doc" href="${escapeHtml(href)}"><h3>${escapeHtml(doc.title)}</h3><p><code>${escapeHtml(doc.source_path)}</code></p></a>`;
+    }).join("\n        ");
+    return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>mini &mdash; docs</title>
+  <meta name="description" content="Mini language, compiler, runtime, and tooling documentation.">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../style.css?rev=${sourceCommit}">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header">
+    ${renderBrand("../")}
+    <nav aria-label="Site">
+      <a href="${escapeHtml(resolveMiniUri(resourceIndex, "mini://play", "docs/index.html"))}">Playground</a>
+      <a href="../samples/">Samples</a>
+      <a href="../">Home</a>
+    </nav>
+  </header>
+  <main id="main">
+    <section class="section">
+      <div class="section-head">
+        <h1>Documentation</h1>
+        <p>Canonical docs built directly from <code>docs/*.md</code> with verified <code>mini://</code> links.</p>
+      </div>
+      <div class="docs">
+        ${cards}
+      </div>
+    </section>
+  </main>
+  <footer class="site-footer">
+    <p>${renderName("{{name}} is alpha software.")} <a href="${repo}/blob/main/LICENSE">Apache-2.0</a> licensed.</p>
+    ${renderSourceRevision()}
+  </footer>
 </body>
 </html>`;
 }
@@ -1073,6 +1329,15 @@ function main(): void {
     writeFileSync(join(output, "style.css"), readFileSync(join(root, "site", "style.css")));
     cpSync(join(root, "site", "highlight.js"), join(output, "highlight.js"));
     cpSync(join(root, "brand", "mini-favicon.svg"), join(output, "favicon.svg"));
+    const docsOutput = join(output, "docs");
+    mkdirSync(docsOutput, { recursive: true });
+    writeFileSync(join(docsOutput, "index.html"), renderDocsIndex());
+    for (const slug of resourceIndex.docOrder) {
+        const doc = resourceIndex.docs.get(slug);
+        if (doc !== undefined) {
+            writeFileSync(join(docsOutput, `${slug}.html`), renderDocPage(doc));
+        }
+    }
     const playground = join(output, "playground");
     mkdirSync(playground, { recursive: true });
     writeFileSync(join(playground, "compiler.js"), buildBrowserCompiler());

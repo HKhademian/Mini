@@ -1,0 +1,734 @@
+/// Shared canonical mini:// URI parser, resource index, resolver, and relative URL builder.
+
+import "core/file";
+import "core/json";
+import "core/list";
+import "core/map";
+import "core/number";
+import "core/path";
+import "core/text";
+import "core/value";
+import "util/path";
+import "util/result";
+
+/// Return ASCII-lowercased text.
+fn links_ascii_lower(value) {
+    upper := "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    lower := "abcdefghijklmnopqrstuvwxyz";
+    parts := list_new();
+    index := 0;
+    length := text_length(value);
+    while index < length {
+        ch := text_get(value, index);
+        found := text_find(upper, ch);
+        if found >= 0 {
+            list_push_back(parts, text_get(lower, found));
+        } else {
+            list_push_back(parts, ch);
+        }
+        index = index + 1;
+    }
+    return list_join("", parts);
+}
+
+/// Strip common inline Markdown formatting from a heading before slugifying.
+fn links_strip_inline_markdown(text) {
+    parts := list_new();
+    index := 0;
+    length := text_length(text);
+    while index < length {
+        ch := text_get(text, index);
+        if ch == "[" {
+            close_bracket := text_find_from(text, "]", index + 1);
+            if close_bracket > index && close_bracket + 1 < length && text_get(text, close_bracket + 1) == "(" {
+                close_paren := text_find_from(text, ")", close_bracket + 2);
+                if close_paren > close_bracket + 1 {
+                    label := text_slice(text, index + 1, close_bracket);
+                    list_push_back(parts, links_strip_inline_markdown(label));
+                    index = close_paren + 1;
+                } else {
+                    list_push_back(parts, ch);
+                    index = index + 1;
+                }
+            } else {
+                list_push_back(parts, ch);
+                index = index + 1;
+            }
+        } else {
+            if ch != "`" && ch != "*" {
+                list_push_back(parts, ch);
+            }
+            index = index + 1;
+        }
+    }
+    return list_join("", parts);
+}
+
+/// Return a GitHub-compatible heading slug for Markdown heading text.
+fn links_slugify(text) {
+    cleaned := links_ascii_lower(text_trim(links_strip_inline_markdown(text)));
+    allowed := "abcdefghijklmnopqrstuvwxyz0123456789-_";
+    parts := list_new();
+    index := 0;
+    length := text_length(cleaned);
+    while index < length {
+        ch := text_get(cleaned, index);
+        if ch == " " || ch == "\t" {
+            list_push_back(parts, "-");
+        } else {
+            if text_find(allowed, ch) >= 0 {
+                list_push_back(parts, ch);
+            }
+        }
+        index = index + 1;
+    }
+    return list_join("", parts);
+}
+
+/// Extract ATX headings outside fenced code blocks with deduplicated slugs.
+fn links_extract_headings(markdown) {
+    lines := text_split_lines(markdown);
+    headings := list_new();
+    counts := map_new();
+    in_fence := false;
+    fence_char := "";
+    fence_len := 0;
+    index := 0;
+    while index < list_length(lines) {
+        raw := list_get(lines, index);
+        trimmed := text_trim(raw);
+        if text_starts_with(trimmed, "```") || text_starts_with(trimmed, "~~~") {
+            marker := text_get(trimmed, 0);
+            run := 0;
+            while run < text_length(trimmed) && text_get(trimmed, run) == marker {
+                run = run + 1;
+            }
+            if !in_fence {
+                in_fence = true;
+                fence_char = marker;
+                fence_len = run;
+            } else {
+                if marker == fence_char && run >= fence_len && text_trim(text_slice(trimmed, run, text_length(trimmed)))
+                    == "" {
+                    in_fence = false;
+                }
+            }
+        } else {
+            if !in_fence && text_starts_with(raw, "#") {
+                level := 0;
+                while level < text_length(raw) && level < 6 && text_get(raw, level) == "#" {
+                    level = level + 1;
+                }
+                if level > 0 && level < text_length(raw) && text_get(raw, level) == " " {
+                    heading_text := text_trim(text_slice(raw, level + 1, text_length(raw)));
+                    while text_ends_with(heading_text, " #") {
+                        heading_text = text_trim_end(text_slice(heading_text, 0, text_length(heading_text) - 1));
+                    }
+                    base_slug := links_slugify(heading_text);
+                    if base_slug != "" {
+                        slug := base_slug;
+                        if map_has(counts, base_slug) {
+                            count := map_get(counts, base_slug);
+                            slug = base_slug + "-" + number_to_text(count);
+                            map_set(counts, base_slug, count + 1);
+                        } else {
+                            map_set(counts, base_slug, 1);
+                        }
+                        item := map_new();
+                        map_set(item, "level", level);
+                        map_set(item, "text", heading_text);
+                        map_set(item, "slug", slug);
+                        map_set(item, "line", index + 1);
+                        list_push_back(headings, item);
+                    }
+                }
+            }
+        }
+        index = index + 1;
+    }
+    return headings;
+}
+
+/// Return a failure result map for URI parsing or resolution.
+fn links_fail(message) {
+    result := map_new();
+    map_set(result, "ok", false);
+    map_set(result, "error", message);
+    return result;
+}
+
+/// Return whether text contains ASCII whitespace or control characters.
+fn links_has_forbidden_chars(value) {
+    index := 0;
+    length := text_length(value);
+    while index < length {
+        code := text_to_code(text_get(value, index));
+        if code <= 32 || code == 92 || code == 63 {
+            return true;
+        }
+        index = index + 1;
+    }
+    return false;
+}
+
+/// Return whether a URI segment contains path traversal or encoded separators.
+fn links_is_bad_segment(segment) {
+    if segment == "" || segment == "." || segment == ".." {
+        return true;
+    }
+    lower := links_ascii_lower(segment);
+    if text_find(lower, "%2e") >= 0 || text_find(lower, "%2f") >= 0 || text_find(lower, "%5c") >= 0 {
+        return true;
+    }
+    return false;
+}
+
+/// Parse a canonical mini:// (or alternate mini:/) URI with strict validation.
+fn links_parse_uri(raw) {
+    if !value_is_text(raw) || raw == "" {
+        return links_fail("empty mini URI");
+    }
+    if links_has_forbidden_chars(raw) {
+        return links_fail("invalid character in mini URI: " + raw);
+    }
+    rest := "";
+    if text_starts_with(raw, "mini://") {
+        rest = text_slice(raw, 7, text_length(raw));
+    } else {
+        if text_starts_with(raw, "mini:/") {
+            rest = text_slice(raw, 6, text_length(raw));
+            if text_starts_with(rest, "/") {
+                return links_fail("ambiguous leading slash in mini URI: " + raw);
+            }
+        } else {
+            return links_fail("invalid mini URI scheme: " + raw);
+        }
+    }
+    if rest == "" {
+        return links_fail("missing namespace in mini URI: " + raw);
+    }
+    fragment := "";
+    hash := text_find(rest, "#");
+    if hash >= 0 {
+        fragment = text_slice(rest, hash + 1, text_length(rest));
+        rest = text_slice(rest, 0, hash);
+        if fragment == "" {
+            return links_fail("empty fragment in mini URI: " + raw);
+        }
+        if text_find(fragment, "#") >= 0 {
+            return links_fail("multiple fragments in mini URI: " + raw);
+        }
+    }
+    if rest == "" {
+        return links_fail("missing target path in mini URI: " + raw);
+    }
+    if text_ends_with(rest, "/") {
+        return links_fail("trailing slash in mini URI: " + raw);
+    }
+    parts := text_split(rest, "/");
+    index := 0;
+    while index < list_length(parts) {
+        segment := list_get(parts, index);
+        if links_is_bad_segment(segment) {
+            return links_fail("invalid or traversal path segment in mini URI: " + raw);
+        }
+        index = index + 1;
+    }
+    namespace := list_get(parts, 0);
+    path_segments := list_new();
+    index = 1;
+    while index < list_length(parts) {
+        list_push_back(path_segments, list_get(parts, index));
+        index = index + 1;
+    }
+    res_path := list_join("/", path_segments);
+    canonical := "mini://" + namespace;
+    if res_path != "" {
+        canonical = canonical + "/" + res_path;
+    }
+    if fragment != "" {
+        canonical = canonical + "#" + fragment;
+    }
+    parsed := map_new();
+    map_set(parsed, "ok", true);
+    map_set(parsed, "canonical", canonical);
+    map_set(parsed, "namespace", namespace);
+    map_set(parsed, "path", res_path);
+    map_set(parsed, "segments", path_segments);
+    map_set(parsed, "fragment", fragment);
+    return parsed;
+}
+
+/// Build the shared resource index from docs/*.md and site/playground/samples.json.
+fn links_build_index(root) {
+    docs := map_new();
+    doc_order := list_new();
+    docs_dir := path_join(root, "docs");
+    if path_is_directory(docs_dir) {
+        entries := list_sorted(directory_list(docs_dir));
+        index := 0;
+        while index < list_length(entries) {
+            name := list_get(entries, index);
+            if text_ends_with(name, ".md") {
+                slug := text_slice(name, 0, text_length(name) - 3);
+                full_path := path_join(docs_dir, name);
+                content := file_read(full_path);
+                headings := links_extract_headings(content);
+                heading_map := map_new();
+                title := slug;
+                h_index := 0;
+                while h_index < list_length(headings) {
+                    heading := list_get(headings, h_index);
+                    if title == slug && map_get(heading, "level") == 1 {
+                        title = map_get(heading, "text");
+                    }
+                    map_set(heading_map, map_get(heading, "slug"), heading);
+                    h_index = h_index + 1;
+                }
+                doc := map_new();
+                map_set(doc, "slug", slug);
+                map_set(doc, "source_path", "docs/" + name);
+                map_set(doc, "route", "docs/" + slug + ".html");
+                map_set(doc, "title", title);
+                map_set(doc, "headings", headings);
+                map_set(doc, "heading_map", heading_map);
+                map_set(docs, slug, doc);
+                list_push_back(doc_order, slug);
+            }
+            index = index + 1;
+        }
+    }
+
+    samples := map_new();
+    sample_order := list_new();
+    samples_path := path_join(root, "site/playground/samples.json");
+    if path_is_file(samples_path) {
+        parsed := json_value(file_read(samples_path));
+        if result_is_ok(parsed) && value_is_list(result_get_value(parsed)) {
+            items := result_get_value(parsed);
+            index := 0;
+            while index < list_length(items) {
+                entry := list_get(items, index);
+                if value_is_map(entry) && map_has(entry, "id") {
+                    id := map_get(entry, "id");
+                    status := "";
+                    if map_has(entry, "status") && value_is_text(map_get(entry, "status")) {
+                        status = map_get(entry, "status");
+                    }
+                    sample := map_new();
+                    map_set(sample, "id", id);
+                    map_set(sample, "group", map_get(entry, "group"));
+                    map_set(sample, "label", map_get(entry, "label"));
+                    if map_has(entry, "file") && value_is_text(map_get(entry, "file")) {
+                        map_set(sample, "file", map_get(entry, "file"));
+                    } else {
+                        map_set(sample, "file", "");
+                    }
+                    map_set(sample, "status", status);
+                    if status == "" {
+                        map_set(sample, "route", "playground/?sample=" + id);
+                    } else {
+                        map_set(sample, "route", "");
+                    }
+                    map_set(samples, id, sample);
+                    list_push_back(sample_order, id);
+                }
+                index = index + 1;
+            }
+        }
+    }
+
+    index_map := map_new();
+    map_set(index_map, "root", root);
+    map_set(index_map, "docs", docs);
+    map_set(index_map, "doc_order", doc_order);
+    map_set(index_map, "samples", samples);
+    map_set(index_map, "sample_order", sample_order);
+    return index_map;
+}
+
+/// Resolve one mini:// or mini:/ URI against the resource index.
+fn links_resolve(index, raw_uri) {
+    parsed := links_parse_uri(raw_uri);
+    if !map_get(parsed, "ok") {
+        return parsed;
+    }
+    canonical := map_get(parsed, "canonical");
+    namespace := map_get(parsed, "namespace");
+    res_path := map_get(parsed, "path");
+    fragment := map_get(parsed, "fragment");
+
+    if namespace == "docs" {
+        if res_path == "" {
+            if fragment != "" {
+                return links_fail("docs index does not accept a fragment: " + raw_uri);
+            }
+            resolved := map_new();
+            map_set(resolved, "ok", true);
+            map_set(resolved, "canonical", canonical);
+            map_set(resolved, "kind", "docs-index");
+            map_set(resolved, "source_path", "docs");
+            map_set(resolved, "route", "docs/index.html");
+            map_set(resolved, "fragment", "");
+            map_set(resolved, "line", 1);
+            map_set(resolved, "title", "Documentation");
+            return resolved;
+        }
+        docs := map_get(index, "docs");
+        if !map_has(docs, res_path) {
+            return links_fail("unknown docs target: " + res_path);
+        }
+        doc := map_get(docs, res_path);
+        if fragment != "" {
+            heading_map := map_get(doc, "heading_map");
+            if !map_has(heading_map, fragment) {
+                return links_fail("unknown heading fragment #" + fragment + " in " + map_get(doc, "source_path"));
+            }
+            heading := map_get(heading_map, fragment);
+            resolved := map_new();
+            map_set(resolved, "ok", true);
+            map_set(resolved, "canonical", canonical);
+            map_set(resolved, "kind", "docs-heading");
+            map_set(resolved, "source_path", map_get(doc, "source_path"));
+            map_set(resolved, "route", map_get(doc, "route"));
+            map_set(resolved, "fragment", fragment);
+            map_set(resolved, "line", map_get(heading, "line"));
+            map_set(resolved, "title", map_get(heading, "text"));
+            return resolved;
+        }
+        resolved := map_new();
+        map_set(resolved, "ok", true);
+        map_set(resolved, "canonical", canonical);
+        map_set(resolved, "kind", "docs");
+        map_set(resolved, "source_path", map_get(doc, "source_path"));
+        map_set(resolved, "route", map_get(doc, "route"));
+        map_set(resolved, "fragment", "");
+        map_set(resolved, "line", 1);
+        map_set(resolved, "title", map_get(doc, "title"));
+        return resolved;
+    }
+
+    if namespace == "play" {
+        if res_path == "" {
+            if fragment != "" {
+                return links_fail("playground index does not accept a fragment: " + raw_uri);
+            }
+            resolved := map_new();
+            map_set(resolved, "ok", true);
+            map_set(resolved, "canonical", canonical);
+            map_set(resolved, "kind", "play-index");
+            map_set(resolved, "source_path", "site/playground/samples.json");
+            map_set(resolved, "route", "playground/index.html");
+            map_set(resolved, "fragment", "");
+            map_set(resolved, "line", 1);
+            map_set(resolved, "title", "Playground");
+            return resolved;
+        }
+        if fragment != "" {
+            return links_fail("play catalog link does not accept a fragment: " + raw_uri);
+        }
+        samples := map_get(index, "samples");
+        if !map_has(samples, res_path) {
+            return links_fail("unknown play sample: " + res_path);
+        }
+        sample := map_get(samples, res_path);
+        status := map_get(sample, "status");
+        if status != "" {
+            return links_fail("play sample is not browser-runnable (" + status + "): " + res_path);
+        }
+        resolved := map_new();
+        map_set(resolved, "ok", true);
+        map_set(resolved, "canonical", canonical);
+        map_set(resolved, "kind", "play-sample");
+        map_set(resolved, "source_path", map_get(sample, "file"));
+        map_set(resolved, "route", map_get(sample, "route"));
+        map_set(resolved, "fragment", "");
+        map_set(resolved, "line", 1);
+        map_set(resolved, "title", map_get(sample, "label"));
+        return resolved;
+    }
+
+    return links_fail("unsupported mini URI namespace: " + namespace);
+}
+
+/// Split a POSIX route path into directory segments (excluding the file name).
+fn links_route_dirs(route) {
+    clean := route;
+    q := text_find(clean, "?");
+    if q >= 0 {
+        clean = text_slice(clean, 0, q);
+    }
+    if text_starts_with(clean, "/") {
+        clean = text_slice(clean, 1, text_length(clean));
+    }
+    parts := text_split(clean, "/");
+    dirs := list_new();
+    index := 0;
+    limit := list_length(parts) - 1;
+    while index < limit {
+        part := list_get(parts, index);
+        if part != "" && part != "." {
+            list_push_back(dirs, part);
+        }
+        index = index + 1;
+    }
+    return dirs;
+}
+
+/// Compute a relative POSIX URL from one site page route to another route and fragment.
+fn links_relative_url(from_route, to_route, fragment) {
+    if from_route == to_route && fragment != "" {
+        return "#" + fragment;
+    }
+    query := "";
+    target_path := to_route;
+    q := text_find(target_path, "?");
+    if q >= 0 {
+        query = text_slice(target_path, q, text_length(target_path));
+        target_path = text_slice(target_path, 0, q);
+    }
+    if text_starts_with(target_path, "/") {
+        target_path = text_slice(target_path, 1, text_length(target_path));
+    }
+    from_dirs := links_route_dirs(from_route);
+    to_parts := text_split(target_path, "/");
+    to_dirs := list_new();
+    file_name := "";
+    if list_length(to_parts) > 0 {
+        file_name = list_get(to_parts, list_length(to_parts) - 1);
+        index := 0;
+        while index < list_length(to_parts) - 1 {
+            part := list_get(to_parts, index);
+            if part != "" && part != "." {
+                list_push_back(to_dirs, part);
+            }
+            index = index + 1;
+        }
+    }
+    if file_name == "index.html" {
+        file_name = "";
+    }
+    common := 0;
+    while common < list_length(from_dirs) && common < list_length(to_dirs)
+        && list_get(from_dirs, common) == list_get(to_dirs, common) {
+        common = common + 1;
+    }
+    rel := list_new();
+    up := common;
+    while up < list_length(from_dirs) {
+        list_push_back(rel, "..");
+        up = up + 1;
+    }
+    down := common;
+    while down < list_length(to_dirs) {
+        list_push_back(rel, list_get(to_dirs, down));
+        down = down + 1;
+    }
+    joined := list_join("/", rel);
+    url := "";
+    if joined == "" {
+        if file_name == "" {
+            url = "./";
+        } else {
+            url = "./" + file_name;
+        }
+    } else {
+        if file_name == "" {
+            url = joined + "/";
+        } else {
+            url = joined + "/" + file_name;
+        }
+        if !text_starts_with(url, ".") {
+            url = "./" + url;
+        }
+    }
+    if query != "" {
+        url = url + query;
+    }
+    if fragment != "" {
+        url = url + "#" + fragment;
+    }
+    return url;
+}
+
+/// Extract Markdown link targets on one line outside inline backtick spans.
+fn links_extract_line_targets(line) {
+    targets := list_new();
+    index := 0;
+    length := text_length(line);
+    in_code := false;
+    code_ticks := 0;
+    while index < length {
+        ch := text_get(line, index);
+        if ch == "`" {
+            run := 0;
+            while index + run < length && text_get(line, index + run) == "`" {
+                run = run + 1;
+            }
+            if !in_code {
+                in_code = true;
+                code_ticks = run;
+            } else {
+                if run == code_ticks {
+                    in_code = false;
+                    code_ticks = 0;
+                }
+            }
+            index = index + run;
+        } else {
+            if !in_code && ch == "]" && index + 1 < length && text_get(line, index + 1) == "(" {
+                start := index + 2;
+                end := text_find_from(line, ")", start);
+                if end < 0 {
+                    end = length;
+                }
+                raw_target := text_trim(text_slice(line, start, end));
+                if text_starts_with(raw_target, "<") && text_ends_with(raw_target, ">") && text_length(raw_target) >= 2 {
+                    raw_target = text_slice(raw_target, 1, text_length(raw_target) - 1);
+                }
+                space := text_find(raw_target, " ");
+                if space >= 0 {
+                    raw_target = text_slice(raw_target, 0, space);
+                }
+                if raw_target != "" {
+                    list_push_back(targets, raw_target);
+                }
+                index = end + 1;
+            } else {
+                index = index + 1;
+            }
+        }
+    }
+    return targets;
+}
+
+/// Check all mini: links in one Markdown document and return a list of error maps.
+fn links_check_markdown(index, file_path, content) {
+    errors := list_new();
+    lines := text_split_lines(content);
+    in_fence := false;
+    fence_char := "";
+    fence_len := 0;
+    line_idx := 0;
+    while line_idx < list_length(lines) {
+        line := list_get(lines, line_idx);
+        trimmed := text_trim(line);
+        if text_starts_with(trimmed, "```") || text_starts_with(trimmed, "~~~") {
+            marker := text_get(trimmed, 0);
+            run := 0;
+            while run < text_length(trimmed) && text_get(trimmed, run) == marker {
+                run = run + 1;
+            }
+            if !in_fence {
+                in_fence = true;
+                fence_char = marker;
+                fence_len = run;
+            } else {
+                if marker == fence_char && run >= fence_len && text_trim(text_slice(trimmed, run, text_length(trimmed)))
+                    == "" {
+                    in_fence = false;
+                }
+            }
+        } else {
+            if !in_fence {
+                targets := links_extract_line_targets(line);
+                t_idx := 0;
+                while t_idx < list_length(targets) {
+                    target := list_get(targets, t_idx);
+                    if text_starts_with(target, "mini:") {
+                        resolved := links_resolve(index, target);
+                        if !map_get(resolved, "ok") {
+                            err := map_new();
+                            map_set(err, "file", file_path);
+                            map_set(err, "line", line_idx + 1);
+                            map_set(err, "target", target);
+                            map_set(err, "error", map_get(resolved, "error"));
+                            list_push_back(errors, err);
+                        }
+                    }
+                    t_idx = t_idx + 1;
+                }
+            }
+        }
+        line_idx = line_idx + 1;
+    }
+    return errors;
+}
+
+/// Export the resource index as a serializable JSON-friendly map.
+fn links_export_index(index) {
+    out := map_new();
+    docs_list := list_new();
+    doc_order := map_get(index, "doc_order");
+    docs := map_get(index, "docs");
+    i := 0;
+    while i < list_length(doc_order) {
+        slug := list_get(doc_order, i);
+        doc := map_get(docs, slug);
+        entry := map_new();
+        map_set(entry, "slug", map_get(doc, "slug"));
+        map_set(entry, "source_path", map_get(doc, "source_path"));
+        map_set(entry, "route", map_get(doc, "route"));
+        map_set(entry, "title", map_get(doc, "title"));
+        map_set(entry, "headings", map_get(doc, "headings"));
+        list_push_back(docs_list, entry);
+        i = i + 1;
+    }
+    samples_list := list_new();
+    sample_order := map_get(index, "sample_order");
+    samples := map_get(index, "samples");
+    i = 0;
+    while i < list_length(sample_order) {
+        id := list_get(sample_order, i);
+        sample := map_get(samples, id);
+        list_push_back(samples_list, sample);
+        i = i + 1;
+    }
+    map_set(out, "docs", docs_list);
+    map_set(out, "samples", samples_list);
+    return out;
+}
+
+/// Rewrite mini:// Markdown links in prose to workspace file:// URIs for editor hover.
+fn links_rewrite_for_workspace(index, root, markdown) {
+    parts := list_new();
+    cursor := 0;
+    length := text_length(markdown);
+    while cursor < length {
+        open := text_find_from(markdown, "](", cursor);
+        if open < 0 {
+            list_push_back(parts, text_slice(markdown, cursor, length));
+            cursor = length;
+        } else {
+            close := text_find_from(markdown, ")", open + 2);
+            if close < 0 {
+                list_push_back(parts, text_slice(markdown, cursor, length));
+                cursor = length;
+            } else {
+                raw_target := text_trim(text_slice(markdown, open + 2, close));
+                if text_starts_with(raw_target, "mini:") {
+                    resolved := links_resolve(index, raw_target);
+                    if map_get(resolved, "ok") {
+                        source_path := map_get(resolved, "source_path");
+                        line := map_get(resolved, "line");
+                        target_uri := "file://" + path_join(root, source_path);
+                        if line > 1 {
+                            target_uri = target_uri + "#L" + number_to_text(line);
+                        }
+                        list_push_back(parts, text_slice(markdown, cursor, open + 2));
+                        list_push_back(parts, target_uri);
+                        list_push_back(parts, ")");
+                        cursor = close + 1;
+                    } else {
+                        list_push_back(parts, text_slice(markdown, cursor, close + 1));
+                        cursor = close + 1;
+                    }
+                } else {
+                    list_push_back(parts, text_slice(markdown, cursor, close + 1));
+                    cursor = close + 1;
+                }
+            }
+        }
+    }
+    return list_join("", parts);
+}

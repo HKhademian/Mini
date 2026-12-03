@@ -17,6 +17,7 @@ import "util/process";
 import "util/list";
 import "compiler/lexer";
 import "util/result";
+import "./links";
 
 /// Write one server log line.
 fn lsp_log(message) {
@@ -375,13 +376,29 @@ fn lsp_core_functions() {
     return functions;
 }
 
+/// Cache the shared mini:// resource index for hover link rewriting.
+lsp_links_index_cache := 0;
+
+/// Return the cached shared mini:// resource index.
+fn lsp_links_index() {
+    if value_is_map(lsp_links_index_cache) {
+        return lsp_links_index_cache;
+    }
+    lsp_links_index_cache = links_build_index(lsp_root());
+    return lsp_links_index_cache;
+}
+
 /// Format markdown hover content.
 fn lsp_markdown(signature, doc) {
     code := "```mini\n" + signature + "\n```";
     if list_length(doc) == 0 {
         return code;
     }
-    return code + "\n\n" + list_join("\n", doc);
+    prose := list_join("\n", doc);
+    if text_find(prose, "mini:") >= 0 {
+        prose = links_rewrite_for_workspace(lsp_links_index(), lsp_root(), prose);
+    }
+    return code + "\n\n" + prose;
 }
 
 /// Return the last declaration with a name.

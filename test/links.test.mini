@@ -1,0 +1,115 @@
+/// Verify canonical mini:// URI parsing, slugging, resolution, and relative URLs.
+
+import "core/io";
+import "core/list";
+import "core/map";
+import "core/path";
+import "core/process";
+import "tools/links";
+import "util/path";
+import "util/project";
+
+fn assert_true(condition, message) {
+    if !condition {
+        io_write_error("FAIL: " + message + "\n");
+        process_exit(1);
+    }
+    return 0;
+}
+
+fn assert_equal(actual, expected, message) {
+    if actual != expected {
+        io_write_error("FAIL: " + message + " (got '" + actual + "', expected '" + expected + "')\n");
+        process_exit(1);
+    }
+    return 0;
+}
+
+fn main() {
+    assert_equal(
+        links_slugify("Accepted form: `#intrinsic` declarations"),
+        "accepted-form-intrinsic-declarations",
+        "slugify inline code"
+    );
+    assert_equal(
+        links_slugify("Stage 0 — Baseline Benchmark & Metrics Snapshot (Before v2)"),
+        "stage-0--baseline-benchmark--metrics-snapshot-before-v2",
+        "slugify punctuation spacing"
+    );
+
+    md := "# Title\n\n## Section\n\n```mini\n# not a heading\n```\n\n## Section\n";
+    headings := links_extract_headings(md);
+    assert_true(list_length(headings) == 3, "three headings outside fence");
+    assert_equal(map_get(list_get(headings, 1), "slug"), "section", "first duplicate slug");
+    assert_equal(map_get(list_get(headings, 2), "slug"), "section-1", "second duplicate slug");
+
+    p1 := links_parse_uri("mini://docs/language#bindings");
+    assert_true(map_get(p1, "ok"), "canonical docs heading parses");
+    assert_equal(map_get(p1, "canonical"), "mini://docs/language#bindings", "canonical preserved");
+    assert_equal(map_get(p1, "namespace"), "docs", "namespace");
+    assert_equal(map_get(p1, "path"), "language", "path");
+    assert_equal(map_get(p1, "fragment"), "bindings", "fragment");
+
+    p2 := links_parse_uri("mini:/play/fibonacci");
+    assert_true(map_get(p2, "ok"), "alternate single-slash form parses");
+    assert_equal(map_get(p2, "canonical"), "mini://play/fibonacci", "alternate normalized to canonical");
+
+    assert_true(!map_get(links_parse_uri("mini://"), "ok"), "empty URI rejected");
+    assert_true(!map_get(links_parse_uri("mini:docs/language"), "ok"), "missing slash rejected");
+    assert_true(!map_get(links_parse_uri("mini://docs/../README"), "ok"), "dotdot traversal rejected");
+    assert_true(!map_get(links_parse_uri("mini://docs/./language"), "ok"), "dot segment rejected");
+    assert_true(!map_get(links_parse_uri("mini://docs/%2e%2e/README"), "ok"), "encoded traversal rejected");
+    assert_true(!map_get(links_parse_uri("mini://docs/language#a#b"), "ok"), "double hash rejected");
+    assert_true(!map_get(links_parse_uri("mini://docs/language#"), "ok"), "empty fragment rejected");
+    assert_true(!map_get(links_parse_uri("mini://docs/language/"), "ok"), "trailing slash rejected");
+
+    root := ".";
+    if !path_is_directory(path_join(root, "docs")) {
+        root = project_root();
+    }
+    index := links_build_index(root);
+    r_doc := links_resolve(index, "mini://docs/language#accepted-form-intrinsic-declarations");
+    assert_true(map_get(r_doc, "ok"), "valid doc heading resolves");
+    assert_equal(map_get(r_doc, "route"), "docs/language.html", "doc route");
+
+    r_play := links_resolve(index, "mini://play/fibonacci");
+    assert_true(map_get(r_play, "ok"), "valid play sample resolves");
+    assert_equal(map_get(r_play, "route"), "playground/?sample=fibonacci", "play route");
+
+    assert_true(!map_get(links_resolve(index, "mini://docs/does-not-exist"), "ok"), "missing doc rejected");
+    assert_true(
+        !map_get(links_resolve(index, "mini://docs/language#no-such-heading"), "ok"),
+        "missing fragment rejected"
+    );
+    assert_true(!map_get(links_resolve(index, "mini://play/does-not-exist"), "ok"), "missing sample rejected");
+    assert_true(!map_get(links_resolve(index, "mini://unknown/target"), "ok"), "unknown namespace rejected");
+
+    assert_equal(
+        links_relative_url("index.html", "docs/language.html", "bindings"),
+        "./docs/language.html#bindings",
+        "root to docs"
+    );
+    assert_equal(
+        links_relative_url("docs/language.html", "playground/?sample=fibonacci", ""),
+        "../playground/?sample=fibonacci",
+        "docs to playground"
+    );
+    assert_equal(
+        links_relative_url("docs/language.html", "docs/compiler.html", ""),
+        "./compiler.html",
+        "doc to sibling doc"
+    );
+    assert_equal(
+        links_relative_url("docs/language.html", "docs/index.html", ""),
+        "./",
+        "doc to docs index"
+    );
+    assert_equal(
+        links_relative_url("docs/language.html", "docs/language.html", "bindings"),
+        "#bindings",
+        "same page fragment"
+    );
+    return 0;
+}
+
+main();

@@ -1,0 +1,103 @@
+#!/usr/bin/env node
+/// Export the shared resource index, resolve mini:// URIs, and check Markdown links.
+/// Usage:
+///   node dist/docs.js index [ROOT]
+///   node dist/docs.js resolve URI [--from ROUTE] [--root ROOT]
+///   node dist/docs.js check-links FILE [--root ROOT]
+
+import "core/file";
+import "core/io";
+import "core/json";
+import "core/list";
+import "core/map";
+import "core/number";
+import "core/process";
+import "util/io";
+import "util/path";
+import "util/project";
+import "tools/links";
+
+/// Print an error and exit with status 1.
+fn docs_fail(message) {
+    io_write_error(message + "\n");
+    process_exit(1);
+    return 0;
+}
+
+/// CLI entry point for docs index, URI resolution, and link checking.
+fn main(args) {
+    if list_length(args) == 0 {
+        docs_fail("usage: docs <index|resolve|check-links> ...");
+    }
+    command := list_get(args, 0);
+    root := project_root();
+    if command == "index" {
+        if list_length(args) >= 2 {
+            root = list_get(args, 1);
+        }
+        index := links_build_index(root);
+        io_write_line(json_text(links_export_index(index)));
+        return 0;
+    }
+    if command == "resolve" {
+        if list_length(args) < 2 {
+            docs_fail("usage: docs resolve URI [--from ROUTE] [--root ROOT]");
+        }
+        uri := list_get(args, 1);
+        from_route := "";
+        i := 2;
+        while i < list_length(args) {
+            arg := list_get(args, i);
+            if arg == "--from" && i + 1 < list_length(args) {
+                from_route = list_get(args, i + 1);
+                i = i + 2;
+            } else {
+                if arg == "--root" && i + 1 < list_length(args) {
+                    root = list_get(args, i + 1);
+                    i = i + 2;
+                } else {
+                    docs_fail("unknown argument: " + arg);
+                }
+            }
+        }
+        index := links_build_index(root);
+        resolved := links_resolve(index, uri);
+        if map_get(resolved, "ok") && from_route != "" {
+            href := links_relative_url(from_route, map_get(resolved, "route"), map_get(resolved, "fragment"));
+            map_set(resolved, "href", href);
+        }
+        io_write_line(json_text(resolved));
+        if !map_get(resolved, "ok") {
+            process_exit(1);
+        }
+        return 0;
+    }
+    if command == "check-links" {
+        if list_length(args) < 2 {
+            docs_fail("usage: docs check-links FILE [--root ROOT]");
+        }
+        file_path := list_get(args, 1);
+        if list_length(args) >= 4 && list_get(args, 2) == "--root" {
+            root = list_get(args, 3);
+        }
+        index := links_build_index(root);
+        errors := links_check_markdown(index, file_path, file_read(file_path));
+        if list_length(errors) > 0 {
+            i := 0;
+            while i < list_length(errors) {
+                err := list_get(errors, i);
+                io_write_error(
+                    map_get(err, "file") + ":" + number_to_text(map_get(err, "line")) + ": " + map_get(err, "target")
+                    + " (" + map_get(err, "error") + ")\n"
+                );
+                i = i + 1;
+            }
+            process_exit(1);
+        }
+        return 0;
+    }
+    docs_fail("unknown command: " + command);
+    return 0;
+}
+
+main(fn_args());
