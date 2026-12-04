@@ -5,19 +5,19 @@
 ///        node dist/test.js --candidate COMPILER.js [--jobs N] [--verbose | --mute] [FILTER]
 /// Shows periodic progress by default; --verbose shows each result and --mute hides progress.
 
-io := import "core/io";
 fs := import "core/file";
+io := import "core/io";
 json := import "core/json";
 list := import "core/list";
 number := import "core/number";
+path := import "core/path";
 process := import "core/process";
 text := import "core/text";
+project := import "mini/project/repo";
 res := import "util/result";
 cases := import "./cases";
 cases_type := import "./type/cases";
 proc_type := import "./type/process";
-path := import "core/path";
-project := import "mini/project/repo";
 
 /// Run selected fixtures and return the process status.
 fn test_run(root, filter, file, candidate, verbose, mute, jobs, report_workers) {
@@ -59,7 +59,14 @@ fn test_run(root, filter, file, candidate, verbose, mute, jobs, report_workers) 
                 if !verbose && !mute {
                     io.write_line("PENDING " + id + "/" + name + ": " + reason);
                 }
-                list.set(tasks, list.length(tasks), cases_type.new_pending_task(id + "/" + name, reason));
+                list.set(
+                    tasks,
+                    list.length(tasks),
+                    cases_type.new_pending_task(
+                        id + "/" + name,
+                        reason
+                    )
+                );
             } else {
                 count = count + 1;
                 list.set(
@@ -136,7 +143,9 @@ fn test_candidate(fixtures, root, compiler, verbose, mute, jobs, report_workers)
     results := test_run_tasks(tasks, root, jobs, !verbose && !mute, !verbose, report_workers);
     failed := test_report_results(tasks, results, verbose, !verbose);
     passed := count - failed;
-    io.write(number.to_text(passed) + "/" + number.to_text(count) + " mini-source scenarios passed\n");
+    io.write(
+        number.to_text(passed) + "/" + number.to_text(count) + " mini-source scenarios passed\n"
+    );
     if pending > 0 {
         io.write(number.to_text(pending) + " cases pending\n");
     }
@@ -165,7 +174,9 @@ fn test_units(root, filter, verbose, mute, jobs, report_workers) {
     results := test_run_tasks(tasks, root, jobs, !verbose && !mute, !verbose, report_workers);
     failed := test_report_results(tasks, results, verbose, !verbose);
     passed := list.length(tasks) - failed;
-    io.write(number.to_text(passed) + "/" + number.to_text(list.length(tasks)) + " unit tests passed\n");
+    io.write(
+        number.to_text(passed) + "/" + number.to_text(list.length(tasks)) + " unit tests passed\n"
+    );
     if failed > 0 || list.length(tasks) == 0 {
         return 1;
     }
@@ -180,7 +191,12 @@ fn test_worker(task, root) {
             return loaded;
         }
         fixture := cases_type.get_fixture(loaded);
-        scenario := list.get(cases_type.get_cases(cases_type.get_definition(fixture)), cases_type.get_scenario(task));
+        scenario := list.get(
+            cases_type.get_cases(cases_type.get_definition(fixture)),
+            cases_type.get_scenario(
+                task
+            )
+        );
         return cases.case_verify_scenario(fixture, scenario, root, cases_type.get_compiler(task));
     }
     return test_unit_one(root, cases_type.get_name(task));
@@ -229,7 +245,14 @@ fn test_run_tasks(tasks, root, jobs, progress, report_failures, report_workers) 
     if worker == "" {
         worker = path.join(root, "dist/test.js");
     }
-    request := cases_type.new_pool_request(jobs, worker, tasks, progress, report_failures, report_workers);
+    request := cases_type.new_pool_request(
+        jobs,
+        worker,
+        tasks,
+        progress,
+        report_failures,
+        report_workers
+    );
     fs.write(request_path, json.text(request));
     result := process.spawn(
         proc_type.new_spawn_inherit(
@@ -278,7 +301,11 @@ fn test_report_results(tasks, results, verbose, failures_reported) {
         outcome := list.get(results, position);
         if cases_type.get_kind(task) == cases_type.TASK_PENDING {
             if verbose {
-                io.write_line("PENDING " + cases_type.get_label(task) + ": " + cases_type.get_message(task));
+                io.write_line(
+                    "PENDING " + cases_type.get_label(task) + ": " + cases_type.get_message(
+                        task
+                    )
+                );
             }
         } else {
             worker_result := res.fail("worker did not return a result");

@@ -3,22 +3,22 @@
 /// Prints one compact JSON object with source, compiler, generation, example,
 /// and artifact hashes. Exits 1 on any mismatch.
 
-io := import "core/io";
-json := import "core/json";
-number := import "core/number";
-map := import "core/map";
-val := import "core/value";
-list := import "core/list";
-text := import "core/text";
 file := import "core/file";
 hash := import "core/hash";
+io := import "core/io";
+json := import "core/json";
+list := import "core/list";
+map := import "core/map";
+number := import "core/number";
+path := import "core/path";
 process := import "core/process";
-res := import "util/result";
+text := import "core/text";
+val := import "core/value";
 symbols := import "mini/compiler/type/symbols";
+res := import "util/result";
 cases := import "./cases";
 cases_type := import "./type/cases";
 proc_type := import "./type/process";
-path := import "core/path";
 
 BOOTSTRAP_GENERATIONS := 3;
 
@@ -45,14 +45,19 @@ fn verify_text(value, key) {
 fn load_bootstrap_config(root) {
     bootstrap_path := path.join(root, "config/bootstrap.json");
     if !path.is_exists(bootstrap_path) {
-        verify_fail("Self-hosted bootstrap unavailable: finish and promote the mini-written compiler first.");
+        verify_fail(
+            "Self-hosted bootstrap unavailable: finish and promote the mini-written compiler first."
+        );
     }
     parsed := json.value(file.read(bootstrap_path));
     if res.is_fail(parsed) || val.kind(res.get_value(parsed)) != symbols.VAL_MAP {
         verify_fail("invalid config/bootstrap.json");
     }
     config := res.get_value(parsed);
-    if verify_text(config, cases_type.KEY_COMPILER) == "" || verify_text(config, cases_type.KEY_SOURCE) == ""
+    if verify_text(config, cases_type.KEY_COMPILER) == "" || verify_text(
+        config,
+        cases_type.KEY_SOURCE
+    ) == ""
         || verify_text(config, cases_type.KEY_EXAMPLE) == "" {
         verify_fail("bootstrap.json needs compiler, source, and example");
     }
@@ -63,7 +68,9 @@ fn load_bootstrap_config(root) {
     current := res.get_value(versions_parsed);
     if verify_text(current, "language") == "" || verify_text(current, cases_type.KEY_COMPILER) == ""
         || verify_text(current, cases_type.KEY_BOOTSTRAP) == "" {
-        verify_fail("assign the language, compiler, and bootstrap versions before verifying the bootstrap");
+        verify_fail(
+            "assign the language, compiler, and bootstrap versions before verifying the bootstrap"
+        );
     }
     return config;
 }
@@ -116,7 +123,12 @@ fn verify_example_case(root, work, example, compiler_path) {
     scenarios := cases_type.get_cases(definition);
     position := 0;
     while position < list.length(scenarios) {
-        verified := cases.case_verify_scenario(fixture, list.get(scenarios, position), root, compiler_path);
+        verified := cases.case_verify_scenario(
+            fixture,
+            list.get(scenarios, position),
+            root,
+            compiler_path
+        );
         if res.is_fail(verified) {
             path.remove(work);
             verify_fail(res.get_message(verified));

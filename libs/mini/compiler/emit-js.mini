@@ -8,13 +8,13 @@ map := import "core/map";
 number := import "core/number";
 text := import "core/text";
 value := import "core/value";
+host := import "./emit-js/host";
+js_reg := import "./emit-js/registry";
 ctext := import "./text";
 ast_type := import "./type/ast";
 emit_type := import "./type/emit";
 mir_type := import "./type/mir";
 symbols := import "./type/symbols";
-js_reg := import "./emit-js/registry";
-host := import "./emit-js/host";
 
 /// Return JS operator spelling for a MiniIR binary operator.
 fn emit_js_operator(op) {
@@ -29,11 +29,16 @@ fn emit_js_operator(op) {
 
 /// Return whether a string is a JavaScript reserved word that must not be emitted bare.
 fn emit_js_is_reserved(name) {
-    return name == "default" || name == "class" || name == "delete" || name == "in" || name == "new" || name == "switch"
-        || name == "case" || name == "break" || name == "continue" || name == "for" || name == "do" || name == "var"
-        || name == "let" || name == "const" || name == "function" || name == "try" || name == "catch" || name == "finally"
-        || name == "throw" || name == "typeof" || name == "void" || name == "this" || name == "super" || name == "export"
-        || name == "import" || name == "yield" || name == "await" || name == "async" || name == "with" || name == "debugger"
+    return name == "default" || name == "class" || name == "delete" || name == "in" || name == "new"
+        || name == "switch"
+        || name == "case" || name == "break" || name == "continue" || name == "for" || name == "do"
+        || name == "var"
+        || name == "let" || name == "const" || name == "function" || name == "try" || name == "catch"
+        || name == "finally"
+        || name == "throw" || name == "typeof" || name == "void" || name == "this" || name == "super"
+        || name == "export"
+        || name == "import" || name == "yield" || name == "await" || name == "async" || name == "with"
+        || name == "debugger"
         || name == "extends" || name == "instanceof" || name == "enum" || name == "null" || name == "arguments";
 }
 
@@ -154,7 +159,9 @@ fn emit_js_expr(ctx, expr, slot_names) {
         gname := list.get(emit_type.get_global_names(ctx), gid);
         if mir_type.get_check_init(expr) {
             emit_type.set_needs_global_check(ctx, true);
-            return "$mini_global($init_" + number.to_text(gid) + ", " + gname + ", " + json.text(gname) + ")";
+            return "$mini_global($init_" + number.to_text(gid) + ", " + gname + ", " + json.text(
+                gname
+            ) + ")";
         }
         return gname;
     }
@@ -275,7 +282,10 @@ fn emit_js_stmts(ctx, stmts, slot_names, depth, out) {
             } else {
                 list.push_back(out, pad + "for (;;) {");
                 emit_js_stmts(ctx, prelude, slot_names, depth + 1, out);
-                list.push_back(out, text.repeat("    ", depth + 1) + "if (!(" + cond_js + ")) break;");
+                list.push_back(
+                    out,
+                    text.repeat("    ", depth + 1) + "if (!(" + cond_js + ")) break;"
+                );
                 emit_js_stmts(ctx, mir_type.get_body(stmt), slot_names, depth + 1, out);
                 list.push_back(out, pad + "}");
             }
@@ -308,7 +318,10 @@ fn emit_js_append_host(emitted, out, logical_module, name, ref_mode) {
         list.push_back(out, "  const len = s.length;");
         list.push_back(out, "  if (len < 32) {");
         list.push_back(out, "    for (let i = 0; i < len; i++) {");
-        list.push_back(out, "      if ((s.charCodeAt(i) & 0xF800) === 0xD800) return Array.from(s);");
+        list.push_back(
+            out,
+            "      if ((s.charCodeAt(i) & 0xF800) === 0xD800) return Array.from(s);"
+        );
         list.push_back(out, "    }");
         list.push_back(out, "    return true;");
         list.push_back(out, "  }");
@@ -327,7 +340,12 @@ fn emit_js_append_host(emitted, out, logical_module, name, ref_mode) {
     lines := host.emit_js_host_function(logical_module, name, ref_mode);
     if list.length(lines) == 0 {
         list.push_back(out, "function " + emit_js_ident(name) + "() {");
-        list.push_back(out, "    throw new Error(" + json.text(name + " requires a host implementation") + ");");
+        list.push_back(
+            out,
+            "    throw new Error(" + json.text(
+                name + " requires a host implementation"
+            ) + ");"
+        );
         list.push_back(out, "}");
         return 0;
     }
@@ -354,9 +372,15 @@ fn emit_js_functions(ctx, functions, reserved, main_source, program_only, fn_lin
                 p = p + 1;
             }
             fname := emit_js_ident(mir_type.get_name(fn_rec));
-            list.push_back(fn_lines, "function " + fname + "(" + list.join(", ", param_defs) + ") {");
+            list.push_back(
+                fn_lines,
+                "function " + fname + "(" + list.join(", ", param_defs) + ") {"
+            );
             if mir_type.captures_args(fn_rec) {
-                list.push_back(fn_lines, "    const $mini_fn_args = Array.prototype.slice.call(arguments);");
+                list.push_back(
+                    fn_lines,
+                    "    const $mini_fn_args = Array.prototype.slice.call(arguments);"
+                );
             }
             emit_js_stmts(ctx, mir_type.get_body(fn_rec), slot_names, 1, fn_lines);
             list.push_back(fn_lines, "}");
@@ -448,7 +472,14 @@ fn emit_js_from_mir(mir_program, options) {
     ctx := emit_type.new_js_ctx(globals, global_names, ref_mode);
 
     fn_lines := list.new();
-    emit_js_functions(ctx, functions, reserved, mir_type.get_main_source(mir_program), program_only, fn_lines);
+    emit_js_functions(
+        ctx,
+        functions,
+        reserved,
+        mir_type.get_main_source(mir_program),
+        program_only,
+        fn_lines
+    );
 
     out := list.new();
     if !program_only {
@@ -500,7 +531,11 @@ fn emit_js_ast_expr(node) {
         return emit_js_ident(ast_type.get_name(node));
     }
     if kind == ast_type.KIND_MEMBER {
-        return emit_js_ident(ast_type.get_module_alias(node)) + "." + emit_js_ident(ast_type.get_member(node));
+        return emit_js_ident(ast_type.get_module_alias(node)) + "." + emit_js_ident(
+            ast_type.get_member(
+                node
+            )
+        );
     }
     if kind == ast_type.KIND_FN_ARGS {
         if ast_type.has_captures(node) && ast_type.get_captures(node) {
@@ -540,7 +575,11 @@ fn emit_js_ast_expr(node) {
             i = i + 1;
         }
         if ast_type.has_module_alias(node) && ast_type.get_module_alias(node) != "" {
-            return emit_js_ident(ast_type.get_module_alias(node)) + "." + emit_js_ident(ast_type.get_callee(node))
+            return emit_js_ident(ast_type.get_module_alias(node)) + "." + emit_js_ident(
+                ast_type.get_callee(
+                    node
+                )
+            )
                 + "(" + list.join(", ", arg_strs) + ")";
         }
         return emit_js_ident(ast_type.get_callee(node)) + "(" + list.join(", ", arg_strs) + ")";
@@ -567,7 +606,10 @@ fn emit_js_ast_stmt(stmt, depth, pad, out) {
         }
         list.push_back(
             out,
-            pad + "function " + emit_js_ident(ast_type.get_name(stmt)) + "(" + list.join(", ", pstrs) + ") {"
+            pad + "function " + emit_js_ident(ast_type.get_name(stmt)) + "(" + list.join(
+                ", ",
+                pstrs
+            ) + ") {"
         );
         if ast_type.has_captures_arguments(stmt) && ast_type.get_captures_arguments(stmt) {
             list.push_back(
@@ -590,7 +632,11 @@ fn emit_js_ast_stmt(stmt, depth, pad, out) {
     if kind == ast_type.KIND_ASSIGNMENT {
         list.push_back(
             out,
-            pad + emit_js_ident(ast_type.get_name(stmt)) + " = " + emit_js_ast_expr(ast_type.get_value(stmt)) + ";"
+            pad + emit_js_ident(ast_type.get_name(stmt)) + " = " + emit_js_ast_expr(
+                ast_type.get_value(
+                    stmt
+                )
+            ) + ";"
         );
         return 0;
     }
@@ -618,7 +664,10 @@ fn emit_js_ast_stmt(stmt, depth, pad, out) {
         return 0;
     }
     if kind == ast_type.KIND_WHILE {
-        list.push_back(out, pad + "while (" + emit_js_ast_expr(ast_type.get_condition(stmt)) + ") {");
+        list.push_back(
+            out,
+            pad + "while (" + emit_js_ast_expr(ast_type.get_condition(stmt)) + ") {"
+        );
         emit_js_ast_stmts(ast_type.get_statements(ast_type.get_body(stmt)), depth + 1, out);
         list.push_back(out, pad + "}");
         return 0;

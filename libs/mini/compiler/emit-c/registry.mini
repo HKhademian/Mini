@@ -101,7 +101,10 @@ fn emit_c_late_runtime_needed(name, used_hosts) {
         return map.has(used_hosts, "process_spawn");
     }
     if name == "process_script_path" {
-        return map.has(used_hosts, "process_script_path") || map.has(used_hosts, "process_executable_path");
+        return map.has(used_hosts, "process_script_path") || map.has(
+            used_hosts,
+            "process_executable_path"
+        );
     }
     if name == "display" {
         return map.has(used_hosts, "list_to_text") || map.has(used_hosts, "value_join");
@@ -137,13 +140,24 @@ fn emit_c_late_runtime_needed(name, used_hosts) {
 }
 
 /// Return registered context-dependent host runtime fragments filtered to used_hosts.
+/// Core container definitions (`list`, `map`) always precede dependent fragments regardless of module import order.
 fn emit_c_host_runtime_after_context_definitions_for(used_hosts) {
     output := list.new();
+    core_order := list.of("list", "map");
+    ci := 0;
+    while ci < list.length(core_order) {
+        cname := list.get(core_order, ci);
+        if map.has(c_host_late_runtime_definitions, cname)
+            && emit_c_late_runtime_needed(cname, used_hosts) {
+            list.push_back(output, map.get(c_host_late_runtime_definitions, cname));
+        }
+        ci = ci + 1;
+    }
     position := 0;
     while position < list.length(c_host_late_runtime_names) {
         name := list.get(c_host_late_runtime_names, position);
-        if emit_c_late_runtime_needed(name, used_hosts) {
-            list.set(output, list.length(output), map.get(c_host_late_runtime_definitions, name));
+        if name != "list" && name != "map" && emit_c_late_runtime_needed(name, used_hosts) {
+            list.push_back(output, map.get(c_host_late_runtime_definitions, name));
         }
         position = position + 1;
     }
@@ -177,7 +191,14 @@ fn emit_c_host_includes() {
     output := list.new();
     position := 0;
     while position < list.length(c_host_include_names) {
-        list.set(output, list.length(output), "#include <" + list.get(c_host_include_names, position) + ">");
+        list.set(
+            output,
+            list.length(output),
+            "#include <" + list.get(
+                c_host_include_names,
+                position
+            ) + ">"
+        );
         position = position + 1;
     }
     return output;

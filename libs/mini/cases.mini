@@ -3,22 +3,22 @@
 /// Results are maps with `ok` and a failure `message`; scenario mismatches never
 /// terminate the host process.
 
-map := import "core/map";
-val := import "core/value";
-list := import "core/list";
-text := import "core/text";
-process := import "core/process";
-json := import "core/json";
-res := import "util/result";
-project := import "mini/project/repo";
 fs := import "core/file";
 hash := import "core/hash";
-native_mod := import "util/native";
-native_2 := import "./native";
+json := import "core/json";
+list := import "core/list";
+map := import "core/map";
+fpath := import "core/path";
+process := import "core/process";
+text := import "core/text";
+val := import "core/value";
 symbols := import "mini/compiler/type/symbols";
+project := import "mini/project/repo";
+native_mod := import "util/native";
+res := import "util/result";
+native_2 := import "./native";
 cases_type := import "./type/cases";
 proc_type := import "./type/process";
-fpath := import "core/path";
 
 MAX_BYTE_VALUE := 255;
 MAX_EXIT_CODE := 255;
@@ -164,12 +164,20 @@ fn case_load_case(path) {
         }
     } else {
         source := cases_type.get_source(spec);
-        if !map.has(spec, cases_type.KEY_SOURCE) || !val.is_text(source) || !text.ends_with(source, ".mini")
+        if !map.has(spec, cases_type.KEY_SOURCE) || !val.is_text(source) || !text.ends_with(
+            source,
+            ".mini"
+        )
             || !fpath.is_exists(fpath.resolve(directory, source)) {
             return res.fail("case source missing: " + id);
         }
     }
-    if !map.has(spec, cases_type.KEY_FEATURES) || !list.is_text(map.get(spec, cases_type.KEY_FEATURES)) {
+    if !map.has(spec, cases_type.KEY_FEATURES) || !list.is_text(
+        map.get(
+            spec,
+            cases_type.KEY_FEATURES
+        )
+    ) {
         return res.fail("features must be a list: " + id);
     }
     if !map.has(spec, cases_type.KEY_CASES) || val.kind(cases_type.get_cases(spec)) != symbols.VAL_LIST
@@ -201,7 +209,8 @@ fn case_validate_scenario(spec, kind, scenario, directory) {
     id := cases_type.get_id(spec);
     name := cases_type.get_name(scenario);
     prefix := id + "/" + name + ": ";
-    if !map.has(scenario, cases_type.KEY_EXIT_CODE) || val.kind(cases_type.get_exit_code(scenario)) != symbols.VAL_NUMBER
+    if !map.has(scenario, cases_type.KEY_EXIT_CODE) || val.kind(cases_type.get_exit_code(scenario))
+        != symbols.VAL_NUMBER
         || cases_type.get_exit_code(scenario) < 0 || cases_type.get_exit_code(scenario) > MAX_EXIT_CODE {
         return res.fail(prefix + "invalid exit status");
     }
@@ -253,7 +262,9 @@ fn case_validate_scenario(spec, kind, scenario, directory) {
         }
     }
     if cases_type.has_artifact(scenario)
-        && (kind != cases_type.KIND_COMPILE || !case_stream_valid(cases_type.get_artifact(scenario))) {
+        && (kind != cases_type.KIND_COMPILE || !case_stream_valid(
+            cases_type.get_artifact(scenario)
+        )) {
         return res.fail(prefix + "only compile cases compare generated artifacts");
     }
     if cases_type.has_workspace(scenario) && kind != cases_type.KIND_TOOL {
@@ -261,8 +272,14 @@ fn case_validate_scenario(spec, kind, scenario, directory) {
     }
     if cases_type.has_tag(scenario) {
         tag := cases_type.get_tag(scenario);
-        if !cases_type.has_workspace(scenario) || !val.is_map(tag) || !map.has(tag, cases_type.KEY_NAME)
-            || val.kind(cases_type.get_name(tag)) != symbols.VAL_TEXT || !map.has(tag, cases_type.KEY_ANNOTATED)
+        if !cases_type.has_workspace(scenario) || !val.is_map(tag) || !map.has(
+            tag,
+            cases_type.KEY_NAME
+        )
+            || val.kind(cases_type.get_name(tag)) != symbols.VAL_TEXT || !map.has(
+            tag,
+            cases_type.KEY_ANNOTATED
+        )
             || val.kind(cases_type.is_annotated(tag)) != symbols.VAL_BOOLEAN {
             return res.fail(prefix + "invalid fixture tag");
         }
@@ -333,7 +350,9 @@ fn case_copy_tree(from, to) {
         while position < list.length(entries) {
             name := list.get(entries, position);
             if !case_entry_excluded(name)
-                && !((name == "release" || name == "site" || name == "native") && fpath.basename(from) == "dist") {
+                && !((name == "release" || name == "site" || name == "native") && fpath.basename(
+                    from
+                ) == "dist") {
                 case_copy_tree(fpath.join(from, name), fpath.join(to, name));
             }
             position = position + 1;
@@ -423,7 +442,8 @@ fn case_verify_scenario(fixture, scenario, project_root, compiler_override) {
         return res.fail(prefix + "cannot create a temporary directory");
     }
     result := case_verify_in_work(fixture, scenario, project_root, compiler_override, work, prefix);
-    if res.is_fail(result) && cases_type.has_target(definition) && cases_type.get_target(definition) == cases_type.TARGET_C {
+    if res.is_fail(result) && cases_type.has_target(definition) && cases_type.get_target(definition)
+        == cases_type.TARGET_C {
         cases_type.set_workspace(result, work);
         cases_type.set_message(result, res.get_message(result) + "\nNative artifacts: " + work);
         return result;
@@ -499,12 +519,19 @@ fn run_source_scenario(
         if res.is_fail(expected) {
             return res.fail(prefix + res.get_message(expected));
         }
-        if !fpath.is_exists(output) || !case_bytes_equal(fs.read_bytes(output), cases_type.get_bytes(expected)) {
+        if !fpath.is_exists(output) || !case_bytes_equal(
+            fs.read_bytes(output),
+            cases_type.get_bytes(
+                expected
+            )
+        ) {
             return res.fail(prefix + "generated artifact differs");
         }
     }
     if kind == cases_type.KIND_REJECT && (fpath.is_exists(output)
-        || (target == cases_type.TARGET_C && fpath.is_exists(native_mod.artifact_path(output, ".h")))) {
+        || (target == cases_type.TARGET_C && fpath.is_exists(
+                native_mod.artifact_path(output, ".h")
+            ))) {
         return res.fail(prefix + "rejection created an output artifact");
     }
     if kind != cases_type.KIND_REJECT && kind != cases_type.KIND_COMPILE {
@@ -523,7 +550,11 @@ fn run_source_scenario(
             executable = fpath.join(work, "program");
             native := native_2.native_build(output, executable, project_root);
             if proc_type.get_status(native) != 0 {
-                return res.fail(prefix + proc_type.get_stage(native) + " failed" + case_diagnostic(native));
+                return res.fail(
+                    prefix + proc_type.get_stage(native) + " failed" + case_diagnostic(
+                        native
+                    )
+                );
             }
             if !fpath.is_exists(executable) {
                 return res.fail(prefix + "C compilation created no executable");
@@ -679,7 +710,12 @@ fn case_check_output_files(scenario, directory, files, prefix) {
             return res.fail(prefix + res.get_message(expected));
         }
         target := fpath.join(files, name);
-        if !fpath.is_exists(target) || !case_bytes_equal(fs.read_bytes(target), cases_type.get_bytes(expected)) {
+        if !fpath.is_exists(target) || !case_bytes_equal(
+            fs.read_bytes(target),
+            cases_type.get_bytes(
+                expected
+            )
+        ) {
             return res.fail(prefix + "file " + name);
         }
         position = position + 1;
@@ -704,21 +740,63 @@ fn case_case_identity(fixture, project_root) {
         scenario := list.get(scenarios, position);
         entry := cases_type.new_stream_identity(
             cases_type.get_name(scenario),
-            hash.sha256(cases_type.get_bytes(case_stream_bytes(cases_type.get_stdin(scenario), directory))),
-            hash.sha256(cases_type.get_bytes(case_stream_bytes(cases_type.get_stdout(scenario), directory))),
-            hash.sha256(cases_type.get_bytes(case_stream_bytes(cases_type.get_stderr(scenario), directory)))
+            hash.sha256(
+                cases_type.get_bytes(
+                    case_stream_bytes(
+                        cases_type.get_stdin(scenario),
+                        directory
+                    )
+                )
+            ),
+            hash.sha256(
+                cases_type.get_bytes(
+                    case_stream_bytes(
+                        cases_type.get_stdout(scenario),
+                        directory
+                    )
+                )
+            ),
+            hash.sha256(
+                cases_type.get_bytes(
+                    case_stream_bytes(
+                        cases_type.get_stderr(scenario),
+                        directory
+                    )
+                )
+            )
         );
         if cases_type.has_artifact(scenario) {
             cases_type.set_artifact(
                 entry,
-                hash.sha256(cases_type.get_bytes(case_stream_bytes(cases_type.get_artifact(scenario), directory)))
+                hash.sha256(
+                    cases_type.get_bytes(
+                        case_stream_bytes(
+                            cases_type.get_artifact(scenario),
+                            directory
+                        )
+                    )
+                )
             );
         }
         if cases_type.has_input_files(scenario) {
-            cases_type.set_input_files(entry, case_file_hashes(cases_type.get_input_files(scenario), directory));
+            cases_type.set_input_files(
+                entry,
+                case_file_hashes(
+                    cases_type.get_input_files(scenario),
+                    directory
+                )
+            );
         }
         if cases_type.has_output_files(scenario) {
-            cases_type.set_output_files(entry, case_file_hashes(cases_type.get_output_files(scenario), directory));
+            cases_type.set_output_files(
+                entry,
+                case_file_hashes(
+                    cases_type.get_output_files(
+                        scenario
+                    ),
+                    directory
+                )
+            );
         }
         list.set(streams, list.length(streams), entry);
         position = position + 1;

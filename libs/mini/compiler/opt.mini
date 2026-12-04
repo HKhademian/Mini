@@ -7,10 +7,10 @@ map := import "core/map";
 number := import "core/number";
 text := import "core/text";
 value := import "core/value";
-mir_type := import "./type/mir";
-symbols := import "./type/symbols";
 opt_globals := import "./opt-globals";
 opt_inline := import "./opt-inline";
+mir_type := import "./type/mir";
+symbols := import "./type/symbols";
 
 /// Safe integer half-bound so folded a + b and a - b stay exact IEEE-754 integers.
 OPT_HALF_SAFE_INT := 4503599627370495;
@@ -75,7 +75,11 @@ fn opt_expr_is_pure(expr) {
     }
     if op == mir_type.OP_BINARY {
         if symbols.is_equality_op(mir_type.get_operator(expr)) {
-            return opt_expr_is_pure(mir_type.get_left(expr)) && opt_expr_is_pure(mir_type.get_right(expr));
+            return opt_expr_is_pure(mir_type.get_left(expr)) && opt_expr_is_pure(
+                mir_type.get_right(
+                    expr
+                )
+            );
         }
         return false;
     }
@@ -348,7 +352,9 @@ fn opt_count_stmts_rw(stmts, reads, writes) {
 
 /// Return true if expr is directly MIR_LOCAL(slot).
 fn opt_is_local_slot(expr, slot) {
-    return value.is_map(expr) && mir_type.get_op(expr) == mir_type.OP_LOCAL && mir_type.get_slot(expr) == slot;
+    return value.is_map(expr) && mir_type.get_op(expr) == mir_type.OP_LOCAL && mir_type.get_slot(
+        expr
+    ) == slot;
 }
 
 /// Substitute slot -> replacement across a left-associative MIR_BINARY chain.
@@ -474,7 +480,11 @@ fn opt_try_fold_temp(decl_stmt, next_stmt, reads, writes) {
 
     // Case A: next statement consumes $tN as its sole direct RHS — safe for ANY init_expr!
     if nop == mir_type.OP_DECL_LOCAL && opt_is_local_slot(mir_type.get_init(next_stmt), slot) {
-        return mir_type.new_decl_local(mir_type.get_slot(next_stmt), mir_type.get_name(next_stmt), init_expr);
+        return mir_type.new_decl_local(
+            mir_type.get_slot(next_stmt),
+            mir_type.get_name(next_stmt),
+            init_expr
+        );
     }
     if nop == mir_type.OP_SET_LOCAL && opt_is_local_slot(mir_type.get_value(next_stmt), slot) {
         return mir_type.new_set_local(mir_type.get_slot(next_stmt), init_expr);
@@ -508,7 +518,12 @@ fn opt_try_fold_temp(decl_stmt, next_stmt, reads, writes) {
         } else if nop == mir_type.OP_SET_GLOBAL {
             sub := opt_subst_expr(mir_type.get_value(next_stmt), slot, init_expr);
             if mir_type.is_replaced(sub) {
-                return mir_type.new_set_global(mir_type.get_global_id(next_stmt), mir_type.get_expr(sub));
+                return mir_type.new_set_global(
+                    mir_type.get_global_id(next_stmt),
+                    mir_type.get_expr(
+                        sub
+                    )
+                );
             }
         } else if nop == mir_type.OP_RETURN {
             sub := opt_subst_expr(mir_type.get_value(next_stmt), slot, init_expr);
@@ -563,7 +578,18 @@ fn opt_if_stmt(s, reads, writes, stats, out) {
     }
     then_opt := opt_stmts(mir_type.get_then_body(s), reads, writes, stats);
     else_opt := opt_stmts(mir_type.get_else_body(s), reads, writes, stats);
-    list.push_back(out, copy_line(s, mir_type.new_if(cond, mir_type.get_cond_hint(s), then_opt, else_opt)));
+    list.push_back(
+        out,
+        copy_line(
+            s,
+            mir_type.new_if(
+                cond,
+                mir_type.get_cond_hint(s),
+                then_opt,
+                else_opt
+            )
+        )
+    );
     return false;
 }
 
@@ -613,7 +639,15 @@ fn opt_stmts(stmts, reads, writes, stats) {
                 if folded_next != 0 {
                     copy_line(list.get(stmts, i + 1), folded_next);
                     mir_type.bump_stat(stats, mir_type.KEY_TEMPS_FOLDED);
-                    if append_and_check_return(out, opt_stmts(list.of(folded_next), reads, writes, stats)) {
+                    if append_and_check_return(
+                        out,
+                        opt_stmts(
+                            list.of(folded_next),
+                            reads,
+                            writes,
+                            stats
+                        )
+                    ) {
                         terminated = true;
                     }
                     i = i + 2;
@@ -626,7 +660,13 @@ fn opt_stmts(stmts, reads, writes, stats) {
                     out,
                     copy_line(
                         s,
-                        mir_type.new_set_local(mir_type.get_slot(s), opt_expr(mir_type.get_value(s), stats))
+                        mir_type.new_set_local(
+                            mir_type.get_slot(s),
+                            opt_expr(
+                                mir_type.get_value(s),
+                                stats
+                            )
+                        )
                     )
                 );
                 i = i + 1;
@@ -635,7 +675,15 @@ fn opt_stmts(stmts, reads, writes, stats) {
                     out,
                     copy_line(
                         s,
-                        mir_type.new_set_global(mir_type.get_global_id(s), opt_expr(mir_type.get_value(s), stats))
+                        mir_type.new_set_global(
+                            mir_type.get_global_id(s),
+                            opt_expr(
+                                mir_type.get_value(
+                                    s
+                                ),
+                                stats
+                            )
+                        )
                     )
                 );
                 i = i + 1;
@@ -648,7 +696,18 @@ fn opt_stmts(stmts, reads, writes, stats) {
                 }
                 i = i + 1;
             } else if op == mir_type.OP_RETURN {
-                list.push_back(out, copy_line(s, mir_type.new_return(opt_expr(mir_type.get_value(s), stats))));
+                list.push_back(
+                    out,
+                    copy_line(
+                        s,
+                        mir_type.new_return(
+                            opt_expr(
+                                mir_type.get_value(s),
+                                stats
+                            )
+                        )
+                    )
+                );
                 terminated = true;
                 i = i + 1;
             } else if op == mir_type.OP_IF {
@@ -715,7 +774,12 @@ fn mir_optimize_opts(program, options) {
         if map.has(options, mir_type.KEY_KEEP_ALL_FUNCTIONS) {
             keep_all = map.get(options, mir_type.KEY_KEEP_ALL_FUNCTIONS) == true;
         }
-        if map.has(options, mir_type.KEY_EXPORT_FNS) && value.is_list(map.get(options, mir_type.KEY_EXPORT_FNS)) {
+        if map.has(options, mir_type.KEY_EXPORT_FNS) && value.is_list(
+            map.get(
+                options,
+                mir_type.KEY_EXPORT_FNS
+            )
+        ) {
             export_fns = map.get(options, mir_type.KEY_EXPORT_FNS);
         }
     }

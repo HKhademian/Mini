@@ -1,15 +1,15 @@
-io := import "core/io";
-value := import "core/value";
-text := import "core/text";
-list := import "core/list";
-process := import "core/process";
-json := import "core/json";
-project := import "mini/project/repo";
 file := import "core/file";
-res := import "util/result";
+io := import "core/io";
+json := import "core/json";
+list := import "core/list";
 fpath := import "core/path";
-proc_type := import "./type/process";
+process := import "core/process";
+text := import "core/text";
+value := import "core/value";
+project := import "mini/project/repo";
+res := import "util/result";
 cases_type := import "./type/cases";
+proc_type := import "./type/process";
 
 /// Report a build failure and stop.
 fn build_fail(message) {
@@ -63,7 +63,9 @@ fn build_compile(root, compiler, source) {
 fn build_launcher(launcher) {
     if value.kind(cases_type.get_tool(launcher)) == "text" {
         return "#!/usr/bin/env node\nimport { pathToFileURL } from 'node:url';\nimport { join } from 'node:path';\n"
-            + "await import(pathToFileURL(join(import.meta.dirname, '..', '" + cases_type.get_tool(launcher) + "')).href);\n";
+            + "await import(pathToFileURL(join(import.meta.dirname, '..', '" + cases_type.get_tool(
+            launcher
+        ) + "')).href);\n";
     }
     return "#!/usr/bin/env node\nimport { pathToFileURL } from 'node:url';\nimport { join } from 'node:path';\n"
         + "await import(pathToFileURL(join(import.meta.dirname, '..', 'dist/mini.js')).href);\n";
@@ -121,7 +123,9 @@ fn build_check(root) {
     while position < list.length(launchers) {
         launcher := list.get(launchers, position);
         name := "bin/" + cases_type.get_name(launcher);
-        if !fpath.is_exists(fpath.join(root, name)) || file.read(fpath.join(root, name)) != build_launcher(launcher) {
+        if !fpath.is_exists(fpath.join(root, name)) || file.read(fpath.join(root, name)) != build_launcher(
+            launcher
+        ) {
             build_fail(name + " is stale; run dist/build.js");
         }
         position = position + 1;
@@ -133,11 +137,21 @@ fn build_check(root) {
 fn build_native_tool(root, compiler, source, out_bin) {
     work := fpath.temp_directory();
     c_path := fpath.join(work, "tool.c");
-    compile_args := list.of(compiler, "--target", cases_type.TARGET_C, fpath.join(root, source), c_path);
+    compile_args := list.of(
+        compiler,
+        "--target",
+        cases_type.TARGET_C,
+        fpath.join(root, source),
+        c_path
+    );
     compiled := process.capture("node", compile_args, root, list.new());
     if proc_type.get_status(compiled) != 0 {
         fpath.remove(work);
-        build_fail(source + " C emission failed:\n" + text.from_bytes(proc_type.get_stderr(compiled)));
+        build_fail(
+            source + " C emission failed:\n" + text.from_bytes(
+                proc_type.get_stderr(compiled)
+            )
+        );
     }
     cc_args := list.of("-std=c11", "-O3", c_path, "-o", out_bin);
     built := process.capture("cc", cc_args, root, list.new());

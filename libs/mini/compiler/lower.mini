@@ -87,7 +87,13 @@ fn lower_host_target_name(logical_module, name) {
         return map.get(HOST_SPECIAL_NAMES, key);
     }
     if text.starts_with(logical_module, CORE_MODULE_PREFIX) {
-        mod_name := text.slice(logical_module, text.length(CORE_MODULE_PREFIX), text.length(logical_module));
+        mod_name := text.slice(
+            logical_module,
+            text.length(CORE_MODULE_PREFIX),
+            text.length(
+                logical_module
+            )
+        );
         prefix := text.replace(mod_name, "/", "_") + "_";
         if !text.starts_with(name, prefix) && !text.starts_with(name, "directory_") {
             return prefix + name;
@@ -369,7 +375,10 @@ fn lower_expr_binary_chain(ctx, fn_ctx, chain, leaf_node, out_stmts) {
 /// Lower a global read by global id, eliding init-guard checks when already initialized.
 fn lower_global_read(ctx, fn_ctx, gid) {
     check_init := true;
-    if mir_type.is_init(fn_ctx) && map.has(mir_type.get_initialized_globals(ctx), number.to_text(gid)) {
+    if mir_type.is_init(fn_ctx) && map.has(
+        mir_type.get_initialized_globals(ctx),
+        number.to_text(gid)
+    ) {
         check_init = false;
     }
     if check_init {
@@ -393,14 +402,27 @@ fn lower_short_circuit(ctx, fn_ctx, op, left_node, right_node, out_stmts) {
     if op == symbols.OP_AND {
         list.push_back(
             out_stmts,
-            mir_type.new_decl_local(res_slot, res_name, mir_type.new_const(symbols.VAL_BOOLEAN,
-            false))
+            mir_type.new_decl_local(
+                res_slot,
+                res_name,
+                mir_type.new_const(
+                    symbols.VAL_BOOLEAN,
+                    false
+                )
+            )
         );
         list.push_back(out_stmts, mir_type.new_if(lhs_expr, lhs_hint, rhs_stmts, list.new()));
     } else {
         list.push_back(
             out_stmts,
-            mir_type.new_decl_local(res_slot, res_name, mir_type.new_const(symbols.VAL_BOOLEAN, true))
+            mir_type.new_decl_local(
+                res_slot,
+                res_name,
+                mir_type.new_const(
+                    symbols.VAL_BOOLEAN,
+                    true
+                )
+            )
         );
         list.push_back(out_stmts, mir_type.new_if(lhs_expr, lhs_hint, list.new(), rhs_stmts));
     }
@@ -485,7 +507,14 @@ fn lower_expr(ctx, fn_ctx, node, out_stmts) {
     if kind == ast_type.KIND_LITERAL {
         lk := ast_type.get_literal_kind(node);
         if lk == symbols.VAL_TEXT {
-            return mir_type.new_const(symbols.VAL_TEXT, ctext.text_unescape_literal(ast_type.get_raw(node)));
+            return mir_type.new_const(
+                symbols.VAL_TEXT,
+                ctext.text_unescape_literal(
+                    ast_type.get_raw(
+                        node
+                    )
+                )
+            );
         }
         return mir_type.new_const(lk, ast_type.get_value(node));
     }
@@ -508,7 +537,11 @@ fn lower_expr(ctx, fn_ctx, node, out_stmts) {
     if kind == ast_type.KIND_UNARY {
         operand_node := ast_type.get_operand(node);
         operand := lower_expr(ctx, fn_ctx, operand_node, out_stmts);
-        return mir_type.new_unary(ast_type.get_operator(node), operand, lower_kind_hint(operand_node));
+        return mir_type.new_unary(
+            ast_type.get_operator(node),
+            operand,
+            lower_kind_hint(operand_node)
+        );
     }
     if kind == ast_type.KIND_BINARY {
         op := ast_type.get_operator(node);
@@ -576,7 +609,10 @@ fn lower_stmt(ctx, fn_ctx, stmt, out_stmts, at_top_level) {
         init_expr := lower_expr(ctx, fn_ctx, ast_type.get_initializer(stmt), out_stmts);
         if at_top_level && ast_type.is_top_level(stmt) {
             gid := lower_resolve_global_id(ctx, mir_type.get_current_module(fn_ctx), name);
-            list.push_back(out_stmts, lower_with_line(mir_type.new_set_global(gid, init_expr), stmt));
+            list.push_back(
+                out_stmts,
+                lower_with_line(mir_type.new_set_global(gid, init_expr), stmt)
+            );
             map.set(mir_type.get_initialized_globals(ctx), number.to_text(gid), true);
             return 0;
         }
@@ -895,8 +931,10 @@ fn assign_mir_fn_names(
             lkey := logical + "::" + fname;
             if map.has(play_mod_hooks, lkey) {
                 map.set(fn_mir_names, qkey, map.get(play_mod_hooks, lkey));
-            } else if map.get(fn_name_counts, fname) == 1 || canon == entry_module || map.has(export_set,
-                fname)
+            } else if map.get(fn_name_counts, fname) == 1 || canon == entry_module || map.has(
+                export_set,
+                fname
+            )
                 || map.has(play_hook_set, fname) {
                 map.set(fn_mir_names, qkey, fname);
             } else {
@@ -1045,7 +1083,12 @@ fn lower_program(checked, options) {
         if map.has(options, mir_type.KEY_KEEP_ALL_FUNCTIONS) {
             keep_all = map.get(options, mir_type.KEY_KEEP_ALL_FUNCTIONS);
         }
-        if map.has(options, mir_type.KEY_EXPORT_FNS) && value.is_list(map.get(options, mir_type.KEY_EXPORT_FNS)) {
+        if map.has(options, mir_type.KEY_EXPORT_FNS) && value.is_list(
+            map.get(
+                options,
+                mir_type.KEY_EXPORT_FNS
+            )
+        ) {
             export_fns = map.get(options, mir_type.KEY_EXPORT_FNS);
         }
     }
@@ -1071,7 +1114,11 @@ fn lower_program(checked, options) {
             kind := ast_type.get_kind(stmt);
             if kind != ast_type.KIND_FUNCTION && kind != ast_type.KIND_IMPORT {
                 is_unused_const := canonical != entry_module && kind == ast_type.KIND_BINDING
-                    && ast_type.is_top_level(stmt) && lower_is_pure_literal(ast_type.get_initializer(stmt));
+                    && ast_type.is_top_level(stmt) && lower_is_pure_literal(
+                    ast_type.get_initializer(
+                        stmt
+                    )
+                );
                 if !is_unused_const {
                     lower_mark_stmt(reach, stmt);
                 }

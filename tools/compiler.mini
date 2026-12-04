@@ -11,32 +11,32 @@ path := import "core/path";
 process := import "core/process";
 text := import "core/text";
 value := import "core/value";
-native := import "util/native";
-project := import "mini/project/repo";
-diag := import "mini/compiler/diagnostic";
-lexer := import "mini/compiler/lexer";
-modules := import "mini/compiler/modules";
-project_config := import "mini/project/config";
 check := import "mini/compiler/check";
-mir := import "mini/compiler/mir";
-lower := import "mini/compiler/lower";
-opt := import "mini/compiler/opt";
-bytecode := import "mini/vm/bytecode";
-js_reg := import "mini/compiler/emit-js/registry";
-emit_js := import "mini/compiler/emit-js";
-c_reg := import "mini/compiler/emit-c/registry";
+diag := import "mini/compiler/diagnostic";
 emit_c := import "mini/compiler/emit-c";
-tok_type := import "mini/compiler/type/token";
-lex_type := import "mini/compiler/type/lexer";
-diag_type := import "mini/compiler/type/diagnostic";
+c_reg := import "mini/compiler/emit-c/registry";
+emit_js := import "mini/compiler/emit-js";
+js_reg := import "mini/compiler/emit-js/registry";
+lexer := import "mini/compiler/lexer";
+lower := import "mini/compiler/lower";
+mir := import "mini/compiler/mir";
+modules := import "mini/compiler/modules";
+opt := import "mini/compiler/opt";
 ast_type := import "mini/compiler/type/ast";
-module_type := import "mini/compiler/type/module";
 check_type := import "mini/compiler/type/check";
-config_type := import "mini/project/type/config";
-mir_type := import "mini/compiler/type/mir";
+diag_type := import "mini/compiler/type/diagnostic";
 emit_type := import "mini/compiler/type/emit";
-vm_type := import "mini/vm/type/vm";
+lex_type := import "mini/compiler/type/lexer";
+mir_type := import "mini/compiler/type/mir";
+module_type := import "mini/compiler/type/module";
+tok_type := import "mini/compiler/type/token";
+project_config := import "mini/project/config";
+project := import "mini/project/repo";
+config_type := import "mini/project/type/config";
 cli_type := import "mini/type/cli";
+bytecode := import "mini/vm/bytecode";
+vm_type := import "mini/vm/type/vm";
+native := import "util/native";
 
 MINI_EXT := ".mini";
 DEFAULT_TARGET := cli_type.TARGET_JS;
@@ -203,7 +203,13 @@ fn load_and_check_opts(
         }
         check_opts := map.new();
         map.set(check_opts, check_type.KEY_WARN, warn_enabled);
-        project_config.project_apply_lint_opts(check_opts, cli_type.get_manifest_lint(opts), cli_lint, 0, 0);
+        project_config.project_apply_lint_opts(
+            check_opts,
+            cli_type.get_manifest_lint(opts),
+            cli_lint,
+            0,
+            0
+        );
         checked := check.check_program(program, check_opts);
         checked_val = check_type.get_checked(checked);
         check_diags := check_type.get_diagnostics(checked);
@@ -243,7 +249,9 @@ fn lower_and_validate_mir(checked, lower_opts, run_opt) {
     }
     validated := mir.mir_validate(mir_prog);
     if !mir_type.is_ok(validated) {
-        io.write_error("MIR validation failed: " + list.join("; ", mir_type.get_errors(validated)) + "\n");
+        io.write_error(
+            "MIR validation failed: " + list.join("; ", mir_type.get_errors(validated)) + "\n"
+        );
         process.exit(1);
     }
     return mir_prog;
@@ -266,7 +274,12 @@ fn run_dump_tokens(args) {
     if source_path == "" || !path.is_exists(source_path) {
         fail_usage();
     }
-    lexed := lexer.lex_tokenize_opts(file.read(source_path), path.basename(source_path), include_comments, false);
+    lexed := lexer.lex_tokenize_opts(
+        file.read(source_path),
+        path.basename(source_path),
+        include_comments,
+        false
+    );
     if !lex_type.is_ok(lexed) {
         io.write_error(diag.diag_format_all(lex_type.get_diagnostics(lexed)));
         process.exit(1);
@@ -361,14 +374,28 @@ fn run_inspect_mode(first, args) {
     lower_opts := map.new();
     map.set(lower_opts, mir_type.KEY_REFERENCE, cli_type.is_reference(cfg));
     map.set(lower_opts, mir_type.KEY_EXPORT_FNS, cli_type.get_export_fns(cfg));
-    mir_prog := lower_and_validate_mir(cli_type.get_checked(res), lower_opts, cli_type.is_opt_enabled(cfg));
+    mir_prog := lower_and_validate_mir(
+        cli_type.get_checked(res),
+        lower_opts,
+        cli_type.is_opt_enabled(
+            cfg
+        )
+    );
     if first == "--dump-code" {
         code_opts := map.new();
         map.set(code_opts, vm_type.KEY_FUSE, !cli_type.is_no_fuse(cfg));
         code_mod := bytecode.minicode_compile_opts(mir_prog, code_opts);
         binary_out := cli_type.get_binary_out(cfg);
         if binary_out != "" {
-            file.write_bytes(binary_out, bytecode.minicode_encode_opts(code_mod, !cli_type.is_strip_debug(cfg)));
+            file.write_bytes(
+                binary_out,
+                bytecode.minicode_encode_opts(
+                    code_mod,
+                    !cli_type.is_strip_debug(
+                        cfg
+                    )
+                )
+            );
         } else {
             io.write(bytecode.minicode_format(code_mod));
         }
@@ -463,7 +490,12 @@ fn run_tokens_subcommand(positional, target_name) {
     if count < MIN_TOKENS_ARGS || count > MAX_TOKENS_ARGS || !text.ends_with(token_source, MINI_EXT) {
         fail_usage();
     }
-    lexed := lexer.lex_tokenize_opts(file.read(token_source), path.basename(token_source), include_comments, false);
+    lexed := lexer.lex_tokenize_opts(
+        file.read(token_source),
+        path.basename(token_source),
+        include_comments,
+        false
+    );
     if !lex_type.is_ok(lexed) {
         io.write_error(diag.diag_format_all(lex_type.get_diagnostics(lexed)));
         process.exit(1);
@@ -491,7 +523,13 @@ fn emit_compiled_output(res, cfg, target) {
     if target_name == cli_type.TARGET_C {
         map.set(lower_opts, mir_type.KEY_HOST_OVERRIDES, c_reg.emit_c_host_overrides());
     } else {
-        map.set(lower_opts, mir_type.KEY_HOST_OVERRIDES, js_reg.emit_js_host_overrides(reference_mode));
+        map.set(
+            lower_opts,
+            mir_type.KEY_HOST_OVERRIDES,
+            js_reg.emit_js_host_overrides(
+                reference_mode
+            )
+        );
     }
     map.set(lower_opts, mir_type.KEY_KEEP_ALL_FUNCTIONS, program_only);
     map.set(lower_opts, mir_type.KEY_EXPORT_FNS, export_fns);
@@ -505,7 +543,16 @@ fn emit_compiled_output(res, cfg, target) {
         map.set(c_opts, emit_type.KEY_LIBRARY, cli_type.is_library(cfg));
         map.set(c_opts, emit_type.KEY_EXPORT_FNS, export_fns);
         code := emit_c.emit_c_from_mir(mir_prog, path.basename(header), c_opts);
-        file.write(header, list.join("\n", emit_c.emit_c_header_opts(path.basename(header), export_fns)));
+        file.write(
+            header,
+            list.join(
+                "\n",
+                emit_c.emit_c_header_opts(
+                    path.basename(header),
+                    export_fns
+                )
+            )
+        );
         file.write(target, list.join("\n", code));
         return 0;
     }
@@ -559,7 +606,9 @@ fn main(args) {
 
     cfg := parse_compile_args(args);
     target_name := cli_type.get_target_name(cfg);
-    if target_name == cli_type.TARGET_C && (cli_type.is_reference(cfg) || cli_type.is_program_only(cfg)) {
+    if target_name == cli_type.TARGET_C && (cli_type.is_reference(cfg) || cli_type.is_program_only(
+            cfg
+        )) {
         io.write_error("C target does not support --reference or --program-only\n");
         process.exit(1);
     }
@@ -583,7 +632,10 @@ fn main(args) {
     } else if list.length(positional) <= MAX_COMPILE_POSITIONAL {
         source = list.get(positional, 0);
     }
-    if source == "" || list.length(positional) > MAX_COMPILE_POSITIONAL || !text.ends_with(source, MINI_EXT) {
+    if source == "" || list.length(positional) > MAX_COMPILE_POSITIONAL || !text.ends_with(
+        source,
+        MINI_EXT
+    ) {
         fail_usage();
     }
     target := source + "." + target_name;

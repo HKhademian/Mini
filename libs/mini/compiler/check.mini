@@ -5,11 +5,11 @@ list := import "core/list";
 map := import "core/map";
 number := import "core/number";
 value := import "core/value";
+config_type := import "mini/project/type/config";
 diag := import "./diagnostic";
 lint := import "./lint";
 ast_type := import "./type/ast";
 check_type := import "./type/check";
-config_type := import "mini/project/type/config";
 diag_type := import "./type/diagnostic";
 mod_type := import "./type/module";
 symbols := import "./type/symbols";
@@ -37,7 +37,12 @@ fn check_error(state, anchor, message) {
 /// Record a semantic warning diagnostic anchored to an AST node or token.
 fn check_warn(state, anchor, message) {
     if check_type.get_warn(state) {
-        diag.diag_push_warning(check_type.get_diagnostics(state), diag_type.PHASE_CHECK, anchor, message);
+        diag.diag_push_warning(
+            check_type.get_diagnostics(state),
+            diag_type.PHASE_CHECK,
+            anchor,
+            message
+        );
     }
     return 0;
 }
@@ -54,7 +59,8 @@ fn check_binary_op(state, anchor, op, left_kind, right_kind) {
     if symbols.is_equality_op(op) {
         if left_kind == symbols.VAL_LIST || right_kind == symbols.VAL_LIST
             || left_kind == symbols.VAL_MAP || right_kind == symbols.VAL_MAP
-            || (left_kind != symbols.VAL_UNKNOWN && right_kind != symbols.VAL_UNKNOWN && left_kind != right_kind) {
+            || (left_kind != symbols.VAL_UNKNOWN && right_kind != symbols.VAL_UNKNOWN && left_kind
+            != right_kind) {
             check_error(state, anchor, "equality needs matching scalar kinds");
         }
         return symbols.VAL_BOOLEAN;
@@ -75,7 +81,8 @@ fn check_binary_op(state, anchor, op, left_kind, right_kind) {
     }
     if op == symbols.OP_ADD {
         if !check_additive_kind(left_kind) || !check_additive_kind(right_kind)
-            || (left_kind != symbols.VAL_UNKNOWN && right_kind != symbols.VAL_UNKNOWN && left_kind != right_kind) {
+            || (left_kind != symbols.VAL_UNKNOWN && right_kind != symbols.VAL_UNKNOWN && left_kind
+            != right_kind) {
             check_error(state, anchor, "+ needs two numbers or two texts");
         }
         if left_kind == symbols.VAL_UNKNOWN {
@@ -103,7 +110,13 @@ fn check_binary_chain(state, node) {
         if ast_type.has_operator_token(bnode) {
             anchor = ast_type.get_operator_token(bnode);
         }
-        res_kind := check_binary_op(state, anchor, ast_type.get_operator(bnode), left_kind, right_kind);
+        res_kind := check_binary_op(
+            state,
+            anchor,
+            ast_type.get_operator(bnode),
+            left_kind,
+            right_kind
+        );
         ast_type.set_value_kind(bnode, res_kind);
         left_kind = res_kind;
         idx = idx - 1;
@@ -210,7 +223,11 @@ fn check_member_expr(state, node) {
             return symbols.VAL_UNKNOWN;
         }
         if map.has(mod_type.get_export_functions(exp), member) {
-            check_error(state, mem_tok, "module member '" + alias + "." + member + "' is a function and must be called");
+            check_error(
+                state,
+                mem_tok,
+                "module member '" + alias + "." + member + "' is a function and must be called"
+            );
             return symbols.VAL_UNKNOWN;
         }
     }
@@ -222,7 +239,11 @@ fn check_member_expr(state, node) {
 fn check_name_expr(state, node) {
     name := ast_type.get_name(node);
     if map.has(check_type.get_module_aliases(state), name) {
-        check_error(state, node, "module alias '" + name + "' is compile-time only and cannot be used as a value");
+        check_error(
+            state,
+            node,
+            "module alias '" + name + "' is compile-time only and cannot be used as a value"
+        );
         ast_type.set_value_kind(node, symbols.VAL_UNKNOWN);
         return symbols.VAL_UNKNOWN;
     }
@@ -425,7 +446,11 @@ fn check_assignment_stmt(state, stmt) {
     if ast_type.has_module_alias(stmt) && ast_type.get_module_alias(stmt) != "" {
         alias := ast_type.get_module_alias(stmt);
         if map.has(aliases, alias) {
-            check_error(state, stmt, "cannot mutate variable '" + name + "' of imported module '" + alias + "'");
+            check_error(
+                state,
+                stmt,
+                "cannot mutate variable '" + name + "' of imported module '" + alias + "'"
+            );
         } else {
             check_error(state, stmt, "'" + alias + "' is not a module alias");
         }
@@ -435,7 +460,11 @@ fn check_assignment_stmt(state, stmt) {
         return 0;
     }
     if map.has(aliases, name) {
-        check_error(state, stmt, "module alias '" + name + "' is compile-time only and cannot be assigned");
+        check_error(
+            state,
+            stmt,
+            "module alias '" + name + "' is compile-time only and cannot be assigned"
+        );
         if has_value {
             check_expression(state, ast_type.get_value(stmt));
         }
@@ -533,7 +562,11 @@ fn collect_module_aliases(state, imports) {
             map.set(
                 aliases,
                 alias,
-                check_type.new_alias_info(ast_type.get_resolved_path(imp), ast_type.get_path(imp), imp)
+                check_type.new_alias_info(
+                    ast_type.get_resolved_path(imp),
+                    ast_type.get_path(imp),
+                    imp
+                )
             );
         }
         ii = ii + 1;
@@ -569,8 +602,15 @@ fn check_module(state, canonical, record, module_exports) {
     check_type.set_variables(state, init_module_globals(module_exports, canonical, aliases));
     check_type.set_declared(state, map.new());
     if check_type.get_warn(state)
-        && (check_type.get_warn_all_modules(state) || canonical == check_type.get_entry_module(state)) {
-        lint.lint_module(check_type.get_diagnostics(state), check_type.get_lint_limits(state), canonical, record);
+        && (check_type.get_warn_all_modules(state) || canonical == check_type.get_entry_module(
+            state
+        )) {
+        lint.lint_module(
+            check_type.get_diagnostics(state),
+            check_type.get_lint_limits(state),
+            canonical,
+            record
+        );
     }
     body := ast_type.get_body(ast_mod);
     s := 0;
@@ -671,7 +711,9 @@ fn check_identifier_token_at(checked, canonical_path, offset) {
     i := 0;
     while i < list.length(tokens) {
         tok := list.get(tokens, i);
-        if token_type.is_identifier(tok) && token_type.get_start(tok) <= offset && offset < token_type.get_end(tok) {
+        if token_type.is_identifier(tok) && token_type.get_start(tok) <= offset && offset < token_type.get_end(
+            tok
+        ) {
             return tok;
         }
         i = i + 1;
@@ -691,7 +733,9 @@ fn check_definition_at(checked, canonical_path, offset) {
     i := 0;
     while i < list.length(tokens) {
         tok := list.get(tokens, i);
-        if token_type.is_identifier(tok) && token_type.get_start(tok) <= offset && offset < token_type.get_end(tok) {
+        if token_type.is_identifier(tok) && token_type.get_start(tok) <= offset && offset < token_type.get_end(
+            tok
+        ) {
             idx = i;
         }
         i = i + 1;

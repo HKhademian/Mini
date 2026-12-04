@@ -276,7 +276,9 @@ fn format_is_word(token) {
 /// Return whether text is a binary operator.
 fn format_is_binary(text) {
     return text == symbols.OP_ASSIGN || text == symbols.OP_DECLARE || symbols.is_additive_op(text)
-        || symbols.is_equality_op(text) || symbols.is_comparison_op(text) || symbols.is_logical_op(text);
+        || symbols.is_equality_op(text) || symbols.is_comparison_op(text) || symbols.is_logical_op(
+        text
+    );
 }
 
 /// Return whether text precedes a unary minus.
@@ -326,7 +328,9 @@ fn format_start_line(state) {
 
 /// Preserve at most one blank line before a construct.
 fn format_maybe_blank(state, token) {
-    if !fmt_type.has_previous(state) || fmt_type.get_current(state) != "" || !fmt_type.is_statement_start(state) {
+    if !fmt_type.has_previous(state) || fmt_type.get_current(state) != "" || !fmt_type.is_statement_start(
+        state
+    ) {
         return 0;
     }
     text := token_type.get_text(token);
@@ -480,21 +484,73 @@ fn format_needs_space(state, token, unary) {
     return format_is_binary(text);
 }
 
+/// Compute approximate rendered prefix width on the current line before `tok_index`.
+fn format_stmt_prefix_len(tokens, tok_index, brace_depth, indent_width) {
+    start_line := token_type.get_line(list.get(tokens, tok_index));
+    width := number.mul(brace_depth, indent_width);
+    j := tok_index - 1;
+    scanning := true;
+    while j >= 0 && scanning {
+        t := list.get(tokens, j);
+        tk := token_type.get_kind(t);
+        tt := token_type.get_text(t);
+        if token_type.get_line(t) != start_line || tk == token_type.KIND_SHEBANG
+            || tk == token_type.KIND_COMMENT || tt == symbols.SYM_SEMI
+            || tt == symbols.SYM_LBRACE || tt == symbols.SYM_RBRACE {
+            if token_type.get_line(t) != start_line && tt != symbols.SYM_SEMI
+                && tt != symbols.SYM_LBRACE && tt != symbols.SYM_RBRACE
+                && tk != token_type.KIND_COMMENT && tk != token_type.KIND_SHEBANG {
+                width = width + indent_width;
+            }
+            scanning = false;
+        } else {
+            width = width + str.length(tt);
+            if tt == symbols.SYM_COMMA {
+                width = width + 1;
+            } else if format_is_binary(tt) {
+                width = width + 2;
+            }
+            j = j - 1;
+        }
+    }
+    return width;
+}
+
 /// Mark calls whose flattened argument list exceeds the formatter's line width.
-fn format_vertical_calls(tokens, max_width) {
+fn format_vertical_calls(tokens, max_width, indent_width) {
     calls := map.new();
+    paren_stack := list.new();
+    brace_depth := 0;
     index := 0;
     while index < list.length(tokens) {
         token := list.get(tokens, index);
-        if token_type.has_text(token, symbols.SYM_LPAREN) {
+        ttext := token_type.get_text(token);
+        if ttext == symbols.SYM_LBRACE {
+            brace_depth = brace_depth + 1;
+        } else if ttext == symbols.SYM_RBRACE {
+            if brace_depth > 0 {
+                brace_depth = brace_depth - 1;
+            }
+        } else if ttext == symbols.SYM_RPAREN {
+            if list.length(paren_stack) > 0 {
+                list.pop_back(paren_stack);
+            }
+        } else if ttext == symbols.SYM_LPAREN {
             previous_index := index - 1;
             while previous_index >= 0 && token_type.is_comment(list.get(tokens, previous_index)) {
                 previous_index = previous_index - 1;
             }
+            call_id := -1;
             if previous_index >= 0 && token_type.is_identifier(list.get(tokens, previous_index)) {
+                call_id = index;
                 cursor := previous_index;
                 depth := 0;
-                flat_length := 0;
+                flat_length := format_stmt_prefix_len(
+                    tokens,
+                    previous_index,
+                    brace_depth,
+                    indent_width
+                );
                 finished := false;
                 source_break := false;
                 previous_line := token_type.get_line(list.get(tokens, previous_index));
@@ -503,7 +559,12 @@ fn format_vertical_calls(tokens, max_width) {
                     if !token_type.is_comment(current) && !token_type.is_eof(current) {
                         ctext := token_type.get_text(current);
                         cline := token_type.get_line(current);
-                        flat_length = flat_length + str.length(ctext) + 1;
+                        flat_length = flat_length + str.length(ctext);
+                        if ctext == symbols.SYM_COMMA {
+                            flat_length = flat_length + 1;
+                        } else if format_is_binary(ctext) {
+                            flat_length = flat_length + 2;
+                        }
                         if cline > previous_line {
                             source_break = true;
                         }
@@ -520,8 +581,17 @@ fn format_vertical_calls(tokens, max_width) {
                 }
                 if finished && (flat_length > max_width || source_break) {
                     map.set(calls, number.to_text(index), true);
+                    si := 0;
+                    while si < list.length(paren_stack) {
+                        enclosing := list.get(paren_stack, si);
+                        if enclosing >= 0 {
+                            map.set(calls, number.to_text(enclosing), true);
+                        }
+                        si = si + 1;
+                    }
                 }
             }
+            list.push_back(paren_stack, call_id);
         }
         index = index + 1;
     }
@@ -538,7 +608,7 @@ fn format_state_opts(tokens, line_width, indent_width) {
     indent_unit := str.repeat(" ", indent_width);
     return fmt_type.new_state_opts(
         tokens,
-        format_vertical_calls(tokens, line_width),
+        format_vertical_calls(tokens, line_width, indent_width),
         shebang,
         line_width,
         indent_width,
@@ -636,8 +706,13 @@ fn format_vertical_token(state, token, index) {
         fmt_type.set_paren_depth(state, depth + 1);
         if is_vertical {
             format_newline(state);
-            fmt_type.set_continuation_extra(state, format_continuation_spaces(depth + 1,
-                indent_width));
+            fmt_type.set_continuation_extra(
+                state,
+                format_continuation_spaces(
+                    depth + 1,
+                    indent_width
+                )
+            );
         }
         return 0;
     }

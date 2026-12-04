@@ -431,20 +431,21 @@ function browserCompilerSource(): string {
         + "export { lex_tokenize, lex_tokenize_opts, modules_load, check_program, check_hover_at, diag_format_all, diag_has_errors, lower_program, mir_optimize, mir_format, minicode_compile, minicode_encode, minicode_encode_opts, minicode_format, emit_js_host_overrides, emit_js_from_mir, emit_js_program_only_ast, emit_c_host_overrides, emit_c_from_mir, emit_c_header_opts };\n";
 }
 
-/// Return the generated formatter as a browser module exporting format_source.
+/// Return the generated formatter as a browser module exporting format_source and format_source_opts.
 function buildBrowserFormatter(): string {
     const path = join(root, "dist", "format.js");
     if (!existsSync(path)) {
         throw new Error("dist/format.js is missing; run ./bin/bootstrap first");
     }
     const source = readFileSync(path, "utf8");
-    if (!source.includes("    main(process.argv.slice(2));\n") || !source.includes("function format_source(")) {
+    if (!source.includes("    main(process.argv.slice(2));\n") || !source.includes("function format_source_opts(")) {
         throw new Error("formatter entry shape changed; update the playground build");
     }
     return source
         .replace("    main(process.argv.slice(2));\n", "")
         .replace('from "node:fs"', `from "./shim.js?rev=${sourceCommit}"`)
-        + "\nexport { format_source };\n";
+        + "\nfunction format_source(source, name) { return format_source_opts(source, name, 0); }\n"
+        + "export { format_source, format_source_opts };\n";
 }
 
 /// Return the generated MiniVM runtime as a browser module for live bytecode stepping.

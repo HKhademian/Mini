@@ -8,8 +8,8 @@ number := import "core/number";
 path := import "core/path";
 str := import "core/text";
 val := import "core/value";
-res := import "util/result";
 symbols := import "mini/compiler/type/symbols";
+res := import "util/result";
 links_type := import "./type/links";
 
 MAX_HEADING_LEVEL := 6;
@@ -39,7 +39,10 @@ fn links_strip_inline_markdown(text) {
         handled := false;
         if ch == "[" {
             close_bracket := str.find_from(text, "]", index + 1);
-            if close_bracket > index && close_bracket + 1 < length && str.get(text, close_bracket + 1) == "(" {
+            if close_bracket > index && close_bracket + 1 < length && str.get(
+                text,
+                close_bracket + 1
+            ) == "(" {
                 close_paren := str.find_from(text, ")", close_bracket + 2);
                 if close_paren > close_bracket + 1 {
                     label := str.slice(text, index + 1, close_bracket);
@@ -105,7 +108,10 @@ fn links_extract_headings(markdown) {
     index := 0;
     while index < list.length(lines) {
         raw := list.get(lines, index);
-        if !update_fence_state(str.trim(raw), fence) && !links_type.is_in_fence(fence) && str.starts_with(raw, "#") {
+        if !update_fence_state(str.trim(raw), fence) && !links_type.is_in_fence(fence) && str.starts_with(
+            raw,
+            "#"
+        ) {
             level := 0;
             while level < str.length(raw) && level < MAX_HEADING_LEVEL && str.get(raw, level) == "#" {
                 level = level + 1;
@@ -113,7 +119,13 @@ fn links_extract_headings(markdown) {
             if level > 0 && level < str.length(raw) && str.get(raw, level) == " " {
                 heading_text := str.trim(str.slice(raw, level + 1, str.length(raw)));
                 while str.ends_with(heading_text, " #") {
-                    heading_text = str.trim_end(str.slice(heading_text, 0, str.length(heading_text) - 1));
+                    heading_text = str.trim_end(
+                        str.slice(
+                            heading_text,
+                            0,
+                            str.length(heading_text) - 1
+                        )
+                    );
                 }
                 base_slug := links_slugify(heading_text);
                 if base_slug != "" {
@@ -125,7 +137,15 @@ fn links_extract_headings(markdown) {
                     } else {
                         map.set(counts, base_slug, 1);
                     }
-                    list.push_back(headings, links_type.new_heading(level, heading_text, slug, index + 1));
+                    list.push_back(
+                        headings,
+                        links_type.new_heading(
+                            level,
+                            heading_text,
+                            slug,
+                            index + 1
+                        )
+                    );
                 }
             }
         }
@@ -258,7 +278,12 @@ fn index_docs(root) {
             name := list.get(entries, i);
             if str.ends_with(name, MD_EXT) {
                 slug := str.slice(name, 0, str.length(name) - ext_len);
-                doc := index_markdown_doc(path.join(docs_dir, name), slug, "docs/" + name, "docs/" + slug + ".html");
+                doc := index_markdown_doc(
+                    path.join(docs_dir, name),
+                    slug,
+                    "docs/" + name,
+                    "docs/" + slug + ".html"
+                );
                 map.set(docs, slug, doc);
                 list.push_back(doc_order, slug);
             }
@@ -283,11 +308,21 @@ fn index_samples(root) {
                 if val.is_map(entry) && map.has(entry, links_type.KEY_ID) {
                     id := map.get(entry, links_type.KEY_ID);
                     status := "";
-                    if map.has(entry, links_type.KEY_STATUS) && val.is_text(map.get(entry, links_type.KEY_STATUS)) {
+                    if map.has(entry, links_type.KEY_STATUS) && val.is_text(
+                        map.get(
+                            entry,
+                            links_type.KEY_STATUS
+                        )
+                    ) {
                         status = map.get(entry, links_type.KEY_STATUS);
                     }
                     sample_file := "";
-                    if map.has(entry, links_type.KEY_FILE) && val.is_text(map.get(entry, links_type.KEY_FILE)) {
+                    if map.has(entry, links_type.KEY_FILE) && val.is_text(
+                        map.get(
+                            entry,
+                            links_type.KEY_FILE
+                        )
+                    ) {
                         sample_file = map.get(entry, links_type.KEY_FILE);
                     }
                     route := "";
@@ -331,11 +366,24 @@ fn index_brand(root) {
             if path.is_file(full) {
                 if str.ends_with(name, MD_EXT) {
                     slug := str.slice(name, 0, str.length(name) - ext_len);
-                    b_doc := index_markdown_doc(full, slug, "brand/" + name, "brand/" + slug + ".html");
+                    b_doc := index_markdown_doc(
+                        full,
+                        slug,
+                        "brand/" + name,
+                        "brand/" + slug + ".html"
+                    );
                     map.set(brand_docs, slug, b_doc);
                     list.push_back(brand_order, slug);
                 } else {
-                    map.set(brand_assets, name, links_type.new_brand_asset(name, "brand/" + name, "brand/" + name));
+                    map.set(
+                        brand_assets,
+                        name,
+                        links_type.new_brand_asset(
+                            name,
+                            "brand/" + name,
+                            "brand/" + name
+                        )
+                    );
                 }
             }
             i = i + 1;
@@ -378,7 +426,12 @@ fn index_snippets(root, docs, doc_order) {
                                 map.set(
                                     snippets,
                                     sid,
-                                    links_type.new_snippet(sid, source_path, li + 1, "playground/?snippet=" + sid)
+                                    links_type.new_snippet(
+                                        sid,
+                                        source_path,
+                                        li + 1,
+                                        "playground/?snippet=" + sid
+                                    )
                                 );
                             }
                             pi = pi + 1;
@@ -414,14 +467,33 @@ fn scan_module_symbols(source_text) {
             paren := str.find(fn_rest, "(");
             if paren > 0 {
                 sym_name := str.trim(str.slice(fn_rest, 0, paren));
-                map.set(syms, sym_name, links_type.new_module_symbol(sym_name, symbols.DECL_FUNCTION, i + 1));
+                map.set(
+                    syms,
+                    sym_name,
+                    links_type.new_module_symbol(
+                        sym_name,
+                        symbols.DECL_FUNCTION,
+                        i + 1
+                    )
+                );
             }
         } else {
             assign := str.find(ml, " :=");
-            if assign > 0 && !str.starts_with(ml, " ") && !str.starts_with(ml, "\t") && !str.starts_with(ml, "//") {
+            if assign > 0 && !str.starts_with(ml, " ") && !str.starts_with(ml, "\t") && !str.starts_with(
+                ml,
+                "//"
+            ) {
                 sym_name := str.trim(str.slice(ml, 0, assign));
                 if sym_name != "" && str.find(sym_name, " ") < 0 {
-                    map.set(syms, sym_name, links_type.new_module_symbol(sym_name, symbols.DECL_VARIABLE, i + 1));
+                    map.set(
+                        syms,
+                        sym_name,
+                        links_type.new_module_symbol(
+                            sym_name,
+                            symbols.DECL_VARIABLE,
+                            i + 1
+                        )
+                    );
                 }
             }
         }
@@ -471,10 +543,38 @@ fn index_modules(root) {
 /// Build the CLI tool command registry mapped to canonical documentation headings.
 fn build_tool_registry() {
     tools := map.new();
-    links_add_tool(tools, "check", "docs/tooling.md", "docs/tooling.html", "mini-check-sourcemini", "mini check");
-    links_add_tool(tools, "format", "docs/tooling.md", "docs/tooling.html", "mini-format--mini-fmt", "mini format");
-    links_add_tool(tools, "fmt", "docs/tooling.md", "docs/tooling.html", "mini-format--mini-fmt", "mini fmt");
-    links_add_tool(tools, "doc", "docs/tooling.md", "docs/tooling.html", "mini-document--mini-doc", "mini doc");
+    links_add_tool(
+        tools,
+        "check",
+        "docs/tooling.md",
+        "docs/tooling.html",
+        "mini-check-sourcemini",
+        "mini check"
+    );
+    links_add_tool(
+        tools,
+        "format",
+        "docs/tooling.md",
+        "docs/tooling.html",
+        "mini-format--mini-fmt",
+        "mini format"
+    );
+    links_add_tool(
+        tools,
+        "fmt",
+        "docs/tooling.md",
+        "docs/tooling.html",
+        "mini-format--mini-fmt",
+        "mini fmt"
+    );
+    links_add_tool(
+        tools,
+        "doc",
+        "docs/tooling.md",
+        "docs/tooling.html",
+        "mini-document--mini-doc",
+        "mini doc"
+    );
     links_add_tool(
         tools,
         "document",
@@ -483,7 +583,14 @@ fn build_tool_registry() {
         "mini-document--mini-doc",
         "mini document"
     );
-    links_add_tool(tools, "help", "docs/tooling.md", "docs/tooling.html", "mini-help--mini-help", "mini help");
+    links_add_tool(
+        tools,
+        "help",
+        "docs/tooling.md",
+        "docs/tooling.html",
+        "mini-help--mini-help",
+        "mini help"
+    );
     links_add_tool(
         tools,
         "lang-server",
@@ -493,10 +600,31 @@ fn build_tool_registry() {
         "mini lang-server"
     );
     links_add_tool(tools, "compile", "docs/compiler.md", "docs/compiler.html", "", "mini compile");
-    links_add_tool(tools, "run", "docs/tooling.md", "docs/tooling.html", "generated-tools", "mini run");
-    links_add_tool(tools, "test", "docs/tooling.md", "docs/tooling.html", "generated-tools", "mini test");
+    links_add_tool(
+        tools,
+        "run",
+        "docs/tooling.md",
+        "docs/tooling.html",
+        "generated-tools",
+        "mini run"
+    );
+    links_add_tool(
+        tools,
+        "test",
+        "docs/tooling.md",
+        "docs/tooling.html",
+        "generated-tools",
+        "mini test"
+    );
     links_add_tool(tools, "verify", "docs/bootstrap.md", "docs/bootstrap.html", "", "mini verify");
-    links_add_tool(tools, "bench", "docs/tooling.md", "docs/tooling.html", "generated-tools", "mini bench");
+    links_add_tool(
+        tools,
+        "bench",
+        "docs/tooling.md",
+        "docs/tooling.html",
+        "generated-tools",
+        "mini bench"
+    );
     links_add_tool(tools, "release", "docs/releases.md", "docs/releases.html", "", "mini release");
     return tools;
 }
@@ -670,7 +798,9 @@ fn resolve_brand_uri(index, canonical, res_path, fragment, raw_uri) {
             hmap := links_type.get_heading_map(b_doc);
             if !map.has(hmap, fragment) {
                 return links_fail(
-                    "unknown heading fragment #" + fragment + " in " + links_type.get_source_path(b_doc)
+                    "unknown heading fragment #" + fragment + " in " + links_type.get_source_path(
+                        b_doc
+                    )
                 );
             }
             h := map.get(hmap, fragment);
@@ -944,7 +1074,9 @@ fn links_extract_line_targets(line) {
                 end = length;
             }
             raw_target := str.trim(str.slice(line, start, end));
-            if str.starts_with(raw_target, "<") && str.ends_with(raw_target, ">") && str.length(raw_target) >= 2 {
+            if str.starts_with(raw_target, "<") && str.ends_with(raw_target, ">") && str.length(
+                raw_target
+            ) >= 2 {
                 raw_target = str.slice(raw_target, 1, str.length(raw_target) - 1);
             }
             space := str.find(raw_target, " ");
@@ -972,7 +1104,14 @@ fn check_line_mini_targets(index, file_path, line_num, targets, errors) {
             if !links_type.is_ok(resolved) {
                 list.push_back(
                     errors,
-                    links_type.new_link_error(file_path, line_num, target, links_type.get_error(resolved))
+                    links_type.new_link_error(
+                        file_path,
+                        line_num,
+                        target,
+                        links_type.get_error(
+                            resolved
+                        )
+                    )
                 );
             }
         }
@@ -990,7 +1129,13 @@ fn links_check_markdown(index, file_path, content) {
     while line_idx < list.length(lines) {
         line := list.get(lines, line_idx);
         if !update_fence_state(str.trim(line), fence) && !links_type.is_in_fence(fence) {
-            check_line_mini_targets(index, file_path, line_idx + 1, links_extract_line_targets(line), errors);
+            check_line_mini_targets(
+                index,
+                file_path,
+                line_idx + 1,
+                links_extract_line_targets(line),
+                errors
+            );
         }
         line_idx = line_idx + 1;
     }
@@ -1058,7 +1203,15 @@ fn links_check_mini_docs(index, file_path, content) {
     while line_idx < list.length(lines) {
         trimmed := str.trim(list.get(lines, line_idx));
         if str.starts_with(trimmed, "///") {
-            check_line_mini_targets(index, file_path, line_idx + 1, links_extract_line_targets(trimmed), errors);
+            check_line_mini_targets(
+                index,
+                file_path,
+                line_idx + 1,
+                links_extract_line_targets(
+                    trimmed
+                ),
+                errors
+            );
         }
         line_idx = line_idx + 1;
     }
@@ -1087,7 +1240,12 @@ fn links_rewrite_for_workspace(index, root, markdown) {
                     resolved := links_resolve(index, raw_target);
                     if links_type.is_ok(resolved) {
                         line := links_type.get_line(resolved);
-                        target_uri := "file://" + path.join(root, links_type.get_source_path(resolved));
+                        target_uri := "file://" + path.join(
+                            root,
+                            links_type.get_source_path(
+                                resolved
+                            )
+                        );
                         if line > 1 {
                             target_uri = target_uri + "#L" + number.to_text(line);
                         }

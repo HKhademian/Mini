@@ -2,35 +2,35 @@
 /// Usage: node dist/lang-server.js [--version]
 /// Standard output carries only protocol frames; logs go to standard error.
 
+file := import "core/file";
 io := import "core/io";
 json := import "core/json";
-number := import "core/number";
-map := import "core/map";
-val := import "core/value";
 list := import "core/list";
-str := import "core/text";
+map := import "core/map";
+number := import "core/number";
+fpath := import "core/path";
 process := import "core/process";
-project := import "mini/project/repo";
-file := import "core/file";
+str := import "core/text";
+val := import "core/value";
+check := import "mini/compiler/check";
 lexer := import "mini/compiler/lexer";
 modules := import "mini/compiler/modules";
-project_config := import "mini/project/config";
-check := import "mini/compiler/check";
 ctext := import "mini/compiler/text";
 ast_type := import "mini/compiler/type/ast";
 check_type := import "mini/compiler/type/check";
-config_type := import "mini/project/type/config";
 diag_type := import "mini/compiler/type/diagnostic";
 lexer_type := import "mini/compiler/type/lexer";
 module_type := import "mini/compiler/type/module";
 symbols := import "mini/compiler/type/symbols";
 token_type := import "mini/compiler/type/token";
+project_config := import "mini/project/config";
+project := import "mini/project/repo";
+config_type := import "mini/project/type/config";
 res := import "util/result";
 format := import "./format";
 links := import "./links";
 fmt_type := import "./type/format";
 lsp_type := import "./type/lsp";
-fpath := import "core/path";
 
 DECIMAL_BASE := 10;
 DECIMAL_DIGITS := "0123456789";
@@ -238,7 +238,9 @@ fn lsp_token_at(tokens, offset) {
     position := 0;
     while position < list.length(tokens) {
         token := list.get(tokens, position);
-        if !token_type.is_eof(token) && token_type.get_start(token) <= offset && offset < token_type.get_end(token) {
+        if !token_type.is_eof(token) && token_type.get_start(token) <= offset && offset < token_type.get_end(
+            token
+        ) {
             return token;
         }
         position = position + 1;
@@ -253,11 +255,22 @@ fn lsp_doc_above(tokens, index) {
     done := false;
     while cursor >= 0 && !done {
         token := list.get(tokens, cursor);
-        if !token_type.is_comment(token) || !str.starts_with(token_type.get_text(token), symbols.DOC_COMMENT_PREFIX) {
+        if !token_type.is_comment(token) || !str.starts_with(
+            token_type.get_text(token),
+            symbols.DOC_COMMENT_PREFIX
+        ) {
             done = true;
         } else {
             raw := token_type.get_text(token);
-            comment := str.trim(str.slice(raw, str.length(symbols.DOC_COMMENT_PREFIX), str.length(raw)));
+            comment := str.trim(
+                str.slice(
+                    raw,
+                    str.length(symbols.DOC_COMMENT_PREFIX),
+                    str.length(
+                        raw
+                    )
+                )
+            );
             list.set(lines, list.length(lines), comment);
             cursor = cursor - 1;
         }
@@ -276,14 +289,29 @@ fn lsp_declarations(tokens) {
             name := list.get(tokens, position + 1);
             if token_type.is_identifier(name) {
                 doc_index := position;
-                if doc_index > 0 && token_type.has_text(list.get(tokens, doc_index - 1), symbols.KW_INTRINSIC) {
+                if doc_index > 0 && token_type.has_text(
+                    list.get(tokens, doc_index - 1),
+                    symbols.KW_INTRINSIC
+                ) {
                     doc_index = doc_index - 1;
                 }
                 parameters := list.new();
                 cursor := position + 2;
-                while cursor < list.length(tokens) && !token_type.has_text(list.get(tokens, cursor), symbols.SYM_RPAREN) {
+                while cursor < list.length(tokens) && !token_type.has_text(
+                    list.get(tokens, cursor),
+                    symbols.SYM_RPAREN
+                ) {
                     if token_type.is_identifier(list.get(tokens, cursor)) {
-                        list.set(parameters, list.length(parameters), token_type.get_text(list.get(tokens, cursor)));
+                        list.set(
+                            parameters,
+                            list.length(parameters),
+                            token_type.get_text(
+                                list.get(
+                                    tokens,
+                                    cursor
+                                )
+                            )
+                        );
                     }
                     cursor = cursor + 1;
                 }
@@ -301,7 +329,10 @@ fn lsp_declarations(tokens) {
                 );
             }
         }
-        if token_type.is_identifier(token) && token_type.has_text(list.get(tokens, position + 1), symbols.OP_DECLARE) {
+        if token_type.is_identifier(token) && token_type.has_text(
+            list.get(tokens, position + 1),
+            symbols.OP_DECLARE
+        ) {
             is_import_alias := position + 2 < list.length(tokens)
                 && token_type.has_text(list.get(tokens, position + 2), symbols.KW_IMPORT);
             if !is_import_alias {
@@ -429,7 +460,12 @@ fn lsp_hover_from_import(program, imp, token) {
             }
         }
     }
-    return lsp_type.new_hover(lsp_markdown(alias + " := import \"" + spec + "\"", doc_lines), lsp_range_of(token));
+    return lsp_type.new_hover(
+        lsp_markdown(alias + " := import \"" + spec + "\"", doc_lines),
+        lsp_range_of(
+            token
+        )
+    );
 }
 
 /// Cache the shared mini:// resource index for hover link rewriting.
@@ -518,7 +554,17 @@ fn append_export_completions(items, seen, decls_map, prefix, kind, include_doc) 
             if include_doc {
                 doc_lines = module_type.get_decl_doc(decl);
             }
-            list.push_back(items, make_completion_item(name, kind, module_type.get_decl_signature(decl), doc_lines));
+            list.push_back(
+                items,
+                make_completion_item(
+                    name,
+                    kind,
+                    module_type.get_decl_signature(
+                        decl
+                    ),
+                    doc_lines
+                )
+            );
         }
         i = i + 1;
     }
@@ -616,7 +662,10 @@ fn lsp_completions(tokens, text, offset, program, entry) {
             map.set(seen, alias, true);
             imp := map.get(imports, alias);
             detail := alias + " := import \"" + ast_type.get_path(imp) + "\"";
-            list.push_back(items, make_completion_item(alias, lsp_type.COMPLETION_MODULE, detail, 0));
+            list.push_back(
+                items,
+                make_completion_item(alias, lsp_type.COMPLETION_MODULE, detail, 0)
+            );
         }
         ai = ai + 1;
     }
@@ -646,7 +695,9 @@ fn lsp_completions(tokens, text, offset, program, entry) {
 
 /// Send one framed protocol message.
 fn lsp_send(body) {
-    io.write("Content-Length: " + number.to_text(list.length(str.to_bytes(body))) + "\r\n\r\n" + body);
+    io.write(
+        "Content-Length: " + number.to_text(list.length(str.to_bytes(body))) + "\r\n\r\n" + body
+    );
     return 0;
 }
 
@@ -659,7 +710,9 @@ fn lsp_reply(id, result) {
 /// Reply with a protocol error.
 fn lsp_reply_error(id, code, message) {
     lsp_send(
-        "{\"jsonrpc\":\"2.0\",\"id\":" + json.text(id) + ",\"error\":{\"code\":" + number.to_text(code)
+        "{\"jsonrpc\":\"2.0\",\"id\":" + json.text(id) + ",\"error\":{\"code\":" + number.to_text(
+            code
+        )
         + ",\"message\":" + json.text(message) + "}}"
     );
     return 0;
@@ -669,7 +722,9 @@ fn lsp_reply_error(id, code, message) {
 fn lsp_publish(uri, version, diagnostics) {
     params := lsp_type.new_publish_params(uri, version, diagnostics);
     lsp_send(
-        "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":" + json.text(params) + "}"
+        "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":" + json.text(
+            params
+        ) + "}"
     );
     return 0;
 }
@@ -740,7 +795,10 @@ fn lsp_formatting(documents, params) {
     if !val.is_text(formatted) || formatted == text {
         return "null";
     }
-    range := lsp_type.new_range(lsp_type.new_position(0, 0), lsp_position_at(text, str.length(text)));
+    range := lsp_type.new_range(
+        lsp_type.new_position(0, 0),
+        lsp_position_at(text, str.length(text))
+    );
     edits := list.of(lsp_type.new_text_edit(range, formatted));
     return json.text(edits);
 }
@@ -773,7 +831,12 @@ fn lsp_hover_from_decl_info(info, token) {
     } else if val.is_text(doc_raw) && doc_raw != "" {
         doc_lines = str.split(doc_raw, "\n");
     }
-    return lsp_type.new_hover(lsp_markdown(module_type.get_decl_signature(info), doc_lines), lsp_range_of(token));
+    return lsp_type.new_hover(
+        lsp_markdown(module_type.get_decl_signature(info), doc_lines),
+        lsp_range_of(
+            token
+        )
+    );
 }
 
 /// Handle a hover request (local declarations, module aliases, and dot-qualified members).
@@ -798,7 +861,12 @@ fn lsp_hover_reply(documents, params) {
     if token != 0 && token_type.is_identifier(token) {
         qual := lsp_dot_qualifier(tokens, token);
         if qual != "" {
-            member_info := lsp_lookup_module_member(program, entry, qual, token_type.get_text(token));
+            member_info := lsp_lookup_module_member(
+                program,
+                entry,
+                qual,
+                token_type.get_text(token)
+            );
             if member_info != 0 {
                 return json.text(lsp_hover_from_decl_info(member_info, token));
             }
@@ -938,7 +1006,15 @@ fn lsp_document_symbol_reply(documents, params) {
         }
         list.push_back(
             out_symbols,
-            lsp_type.new_document_symbol(lsp_type.get_name(d), sym_kind, lsp_range_of(lsp_type.get_token(d)))
+            lsp_type.new_document_symbol(
+                lsp_type.get_name(d),
+                sym_kind,
+                lsp_range_of(
+                    lsp_type.get_token(
+                        d
+                    )
+                )
+            )
         );
         i = i + 1;
     }
@@ -980,7 +1056,14 @@ fn lsp_references_reply(documents, params) {
             if in_stdlib || stdlib_dir == "" || !str.starts_with(mod_path, stdlib_dir) {
                 rec := map.get(mods, mod_path);
                 mod_src := module_type.get_source(rec);
-                mod_tokens := lexer_type.get_tokens(lexer.lex_tokenize_opts(mod_src, mod_path, false, false));
+                mod_tokens := lexer_type.get_tokens(
+                    lexer.lex_tokenize_opts(
+                        mod_src,
+                        mod_path,
+                        false,
+                        false
+                    )
+                );
                 ti := 0;
                 while ti < list.length(mod_tokens) {
                     tok := list.get(mod_tokens, ti);
@@ -1063,7 +1146,11 @@ fn lsp_request(documents, shutting_down, id, method, params) {
             if lsp_type.has_root_uri(params) && val.is_text(lsp_type.get_root_uri(params))
                 && lsp_type.get_root_uri(params) != "" {
                 LSP_WORKSPACE_ROOT = lsp_uri_to_path(lsp_type.get_root_uri(params));
-            } else if lsp_type.has_workspace_folders(params) && val.is_list(lsp_type.get_workspace_folders(params))
+            } else if lsp_type.has_workspace_folders(params) && val.is_list(
+                lsp_type.get_workspace_folders(
+                    params
+                )
+            )
                 && list.length(lsp_type.get_workspace_folders(params)) > 0 {
                 wf := list.get(lsp_type.get_workspace_folders(params), 0);
                 if val.is_map(wf) && lsp_type.has_uri(wf) && val.is_text(lsp_type.get_uri(wf)) {
@@ -1115,7 +1202,17 @@ fn lsp_read_message() {
         if line == "" {
             done = true;
         } else if str.starts_with(line, CONTENT_LENGTH_HEADER) {
-            length = lsp_number(str.trim(str.slice(line, str.length(CONTENT_LENGTH_HEADER), str.length(line))));
+            length = lsp_number(
+                str.trim(
+                    str.slice(
+                        line,
+                        str.length(CONTENT_LENGTH_HEADER),
+                        str.length(
+                            line
+                        )
+                    )
+                )
+            );
         }
     }
     if length < 0 {
@@ -1132,7 +1229,16 @@ fn lsp_read_message() {
 
 /// Return the language-server version label.
 fn lsp_version() {
-    versions := res.get_value(json.value(file.read(fpath.join(project.root(), "config/versions.json"))));
+    versions := res.get_value(
+        json.value(
+            file.read(
+                fpath.join(
+                    project.root(),
+                    "config/versions.json"
+                )
+            )
+        )
+    );
     return "lsp-v" + map.get(versions, "group") + "-v" + map.get(versions, "lsp");
 }
 

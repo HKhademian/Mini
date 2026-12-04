@@ -68,7 +68,11 @@ fn count_expr_nodes(expr) {
         return 1 + count_expr_nodes(mir_type.get_operand(expr));
     }
     if op == mir_type.OP_BINARY {
-        return 1 + count_expr_nodes(mir_type.get_left(expr)) + count_expr_nodes(mir_type.get_right(expr));
+        return 1 + count_expr_nodes(mir_type.get_left(expr)) + count_expr_nodes(
+            mir_type.get_right(
+                expr
+            )
+        );
     }
     if op == mir_type.OP_CHECK_BOOL {
         return 1 + count_expr_nodes(mir_type.get_expr(expr));
@@ -443,7 +447,14 @@ fn inline_callee_with_prelude(callee, args, local_names, prelude_out, stats) {
             map.set(slot_expr_map, k, arg);
         } else {
             slot := alloc_caller_slot(local_names);
-            list.push_back(prelude_out, mir_type.new_decl_local(slot, list.get(local_names, slot), arg));
+            list.push_back(
+                prelude_out,
+                mir_type.new_decl_local(
+                    slot,
+                    list.get(local_names, slot),
+                    arg
+                )
+            );
             map.set(slot_expr_map, k, mir_type.new_local(slot));
         }
         i = i + 1;
@@ -457,15 +468,40 @@ fn inline_callee_with_prelude(callee, args, local_names, prelude_out, stats) {
         if op == mir_type.OP_DECL_LOCAL {
             new_slot := alloc_caller_slot(local_names);
             init_expr := clone_expr_with_slots(mir_type.get_init(s), slot_expr_map);
-            list.push_back(prelude_out, mir_type.new_decl_local(new_slot, list.get(local_names, new_slot), init_expr));
-            map.set(slot_expr_map, number.to_text(mir_type.get_slot(s)), mir_type.new_local(new_slot));
+            list.push_back(
+                prelude_out,
+                mir_type.new_decl_local(
+                    new_slot,
+                    list.get(
+                        local_names,
+                        new_slot
+                    ),
+                    init_expr
+                )
+            );
+            map.set(
+                slot_expr_map,
+                number.to_text(mir_type.get_slot(s)),
+                mir_type.new_local(
+                    new_slot
+                )
+            );
         } else if op == mir_type.OP_SET_LOCAL {
             target_expr := map.get(slot_expr_map, number.to_text(mir_type.get_slot(s)));
             val_expr := clone_expr_with_slots(mir_type.get_value(s), slot_expr_map);
-            list.push_back(prelude_out, mir_type.new_set_local(mir_type.get_slot(target_expr), val_expr));
+            list.push_back(
+                prelude_out,
+                mir_type.new_set_local(
+                    mir_type.get_slot(target_expr),
+                    val_expr
+                )
+            );
         } else if op == mir_type.OP_SET_GLOBAL {
             val_expr := clone_expr_with_slots(mir_type.get_value(s), slot_expr_map);
-            list.push_back(prelude_out, mir_type.new_set_global(mir_type.get_global_id(s), val_expr));
+            list.push_back(
+                prelude_out,
+                mir_type.new_set_global(mir_type.get_global_id(s), val_expr)
+            );
         } else if op == mir_type.OP_EXPR {
             e := clone_expr_with_slots(mir_type.get_expr(s), slot_expr_map);
             list.push_back(prelude_out, mir_type.new_expr_stmt(e));
@@ -485,15 +521,38 @@ fn inline_expr(expr, candidates, local_names, allow_prelude, prelude_out, stats)
     if op == mir_type.OP_UNARY {
         return mir_type.new_unary(
             mir_type.get_operator(expr),
-            inline_expr(mir_type.get_operand(expr), candidates, local_names, allow_prelude, prelude_out, stats),
+            inline_expr(
+                mir_type.get_operand(expr),
+                candidates,
+                local_names,
+                allow_prelude,
+                prelude_out,
+                stats
+            ),
             mir_type.get_kind_hint(expr)
         );
     }
     if op == mir_type.OP_BINARY {
         bop := mir_type.get_operator(expr);
-        left := inline_expr(mir_type.get_left(expr), candidates, local_names, allow_prelude, prelude_out, stats);
-        right_prelude := allow_prelude && bop != symbols.OP_AND && bop != symbols.OP_OR && is_pure_expr(left);
-        right := inline_expr(mir_type.get_right(expr), candidates, local_names, right_prelude, prelude_out, stats);
+        left := inline_expr(
+            mir_type.get_left(expr),
+            candidates,
+            local_names,
+            allow_prelude,
+            prelude_out,
+            stats
+        );
+        right_prelude := allow_prelude && bop != symbols.OP_AND && bop != symbols.OP_OR && is_pure_expr(
+            left
+        );
+        right := inline_expr(
+            mir_type.get_right(expr),
+            candidates,
+            local_names,
+            right_prelude,
+            prelude_out,
+            stats
+        );
         return mir_type.new_binary(
             bop,
             left,
@@ -505,7 +564,14 @@ fn inline_expr(expr, candidates, local_names, allow_prelude, prelude_out, stats)
     }
     if op == mir_type.OP_CHECK_BOOL {
         return mir_type.new_check_bool(
-            inline_expr(mir_type.get_expr(expr), candidates, local_names, allow_prelude, prelude_out, stats)
+            inline_expr(
+                mir_type.get_expr(expr),
+                candidates,
+                local_names,
+                allow_prelude,
+                prelude_out,
+                stats
+            )
         );
     }
     if op == mir_type.OP_CALL {
@@ -515,7 +581,14 @@ fn inline_expr(expr, candidates, local_names, allow_prelude, prelude_out, stats)
         i := 0;
         while i < list.length(args) {
             arg_allow := allow_prelude && all_prev_pure;
-            na := inline_expr(list.get(args, i), candidates, local_names, arg_allow, prelude_out, stats);
+            na := inline_expr(
+                list.get(args, i),
+                candidates,
+                local_names,
+                arg_allow,
+                prelude_out,
+                stats
+            );
             if !is_pure_expr(na) {
                 all_prev_pure = false;
             }
@@ -542,11 +615,24 @@ fn inline_expr(expr, candidates, local_names, allow_prelude, prelude_out, stats)
                     }
                 }
                 if allow_prelude {
-                    return inline_callee_with_prelude(callee, new_args, local_names, prelude_out, stats);
+                    return inline_callee_with_prelude(
+                        callee,
+                        new_args,
+                        local_names,
+                        prelude_out,
+                        stats
+                    );
                 }
             }
         }
-        return mir_type.new_call(callee_name, mir_type.get_module(expr), new_args, mir_type.is_host(expr));
+        return mir_type.new_call(
+            callee_name,
+            mir_type.get_module(expr),
+            new_args,
+            mir_type.is_host(
+                expr
+            )
+        );
     }
     return expr;
 }
@@ -562,14 +648,30 @@ fn inline_stmts(stmts, candidates, local_names, stats) {
             init_e := inline_expr(mir_type.get_init(s), candidates, local_names, true, out, stats);
             list.push_back(
                 out,
-                copy_line(s, mir_type.new_decl_local(mir_type.get_slot(s), mir_type.get_name(s), init_e))
+                copy_line(
+                    s,
+                    mir_type.new_decl_local(
+                        mir_type.get_slot(s),
+                        mir_type.get_name(s),
+                        init_e
+                    )
+                )
             );
         } else if op == mir_type.OP_SET_LOCAL {
             val_e := inline_expr(mir_type.get_value(s), candidates, local_names, true, out, stats);
             list.push_back(out, copy_line(s, mir_type.new_set_local(mir_type.get_slot(s), val_e)));
         } else if op == mir_type.OP_SET_GLOBAL {
             val_e := inline_expr(mir_type.get_value(s), candidates, local_names, true, out, stats);
-            list.push_back(out, copy_line(s, mir_type.new_set_global(mir_type.get_global_id(s), val_e)));
+            list.push_back(
+                out,
+                copy_line(
+                    s,
+                    mir_type.new_set_global(
+                        mir_type.get_global_id(s),
+                        val_e
+                    )
+                )
+            );
         } else if op == mir_type.OP_EXPR {
             e := inline_expr(mir_type.get_expr(s), candidates, local_names, true, out, stats);
             list.push_back(out, copy_line(s, mir_type.new_expr_stmt(e)));
@@ -580,12 +682,36 @@ fn inline_stmts(stmts, candidates, local_names, stats) {
             cond_e := inline_expr(mir_type.get_cond(s), candidates, local_names, true, out, stats);
             then_b := inline_stmts(mir_type.get_then_body(s), candidates, local_names, stats);
             else_b := inline_stmts(mir_type.get_else_body(s), candidates, local_names, stats);
-            list.push_back(out, copy_line(s, mir_type.new_if(cond_e, mir_type.get_cond_hint(s), then_b, else_b)));
+            list.push_back(
+                out,
+                copy_line(
+                    s,
+                    mir_type.new_if(
+                        cond_e,
+                        mir_type.get_cond_hint(s),
+                        then_b,
+                        else_b
+                    )
+                )
+            );
         } else if op == mir_type.OP_WHILE {
             cp := inline_stmts(mir_type.get_cond_prelude(s), candidates, local_names, stats);
             cond_e := inline_expr(mir_type.get_cond(s), candidates, local_names, true, cp, stats);
             wb := inline_stmts(mir_type.get_body(s), candidates, local_names, stats);
-            list.push_back(out, copy_line(s, mir_type.new_while(cp, cond_e, mir_type.get_cond_hint(s), wb)));
+            list.push_back(
+                out,
+                copy_line(
+                    s,
+                    mir_type.new_while(
+                        cp,
+                        cond_e,
+                        mir_type.get_cond_hint(
+                            s
+                        ),
+                        wb
+                    )
+                )
+            );
         } else {
             list.push_back(out, s);
         }

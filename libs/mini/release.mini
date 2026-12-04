@@ -2,20 +2,20 @@
 /// Usage: node dist/release.js OUTPUT [COMPONENT_TAG]
 /// Never creates or publishes tags. Prints nothing on success.
 
-io := import "core/io";
-map := import "core/map";
-val := import "core/value";
-list := import "core/list";
-text := import "core/text";
-process := import "core/process";
-json := import "core/json";
-res := import "util/result";
-project := import "mini/project/repo";
 fs := import "core/file";
 hash := import "core/hash";
+io := import "core/io";
+json := import "core/json";
+list := import "core/list";
+map := import "core/map";
 fpath := import "core/path";
-proc_type := import "./type/process";
+process := import "core/process";
+text := import "core/text";
+val := import "core/value";
+project := import "mini/project/repo";
+res := import "util/result";
 cases_type := import "./type/cases";
+proc_type := import "./type/process";
 
 TAG_PART_COUNT := 3;
 SHORT_COMMIT_LEN := 7;
@@ -35,7 +35,11 @@ fn release_run(command, args, directory) {
     if proc_type.get_status(result) != 0 {
         release_fail(
             command + " " + list.join(" ", args) + " failed:\n"
-            + text.from_bytes(proc_type.get_stdout(result)) + text.from_bytes(proc_type.get_stderr(result))
+            + text.from_bytes(proc_type.get_stdout(result)) + text.from_bytes(
+                proc_type.get_stderr(
+                    result
+                )
+            )
         );
     }
     return cases_type.new_run_streams_ok(proc_type.get_stdout(result), proc_type.get_stderr(result));
@@ -47,7 +51,11 @@ fn release_check(check, directory) {
     if proc_type.get_status(result) != 0 {
         release_fail(
             fpath.basename(check) + " failed:\n"
-            + text.from_bytes(proc_type.get_stdout(result)) + text.from_bytes(proc_type.get_stderr(result))
+            + text.from_bytes(proc_type.get_stdout(result)) + text.from_bytes(
+                proc_type.get_stderr(
+                    result
+                )
+            )
         );
     }
     return 0;
@@ -254,7 +262,8 @@ fn release_component_table(current) {
             list.set(
                 rows,
                 list.length(rows),
-                "| `" + tag_name + "` | `v" + version + "` | `" + tag_name + "-v" + group + "-v" + version + "` |"
+                "| `" + tag_name + "` | `v" + version + "` | `" + tag_name + "-v" + group + "-v" + version
+                + "` |"
             );
         }
         position = position + 1;
@@ -271,7 +280,8 @@ fn release_notes(output, label, commit, current, archive, vsix, changelog) {
     commit_ref := "`" + short_commit + "`";
     history_ref := "CHANGELOG.md";
     if repository != "" {
-        commit_ref = "[`" + short_commit + "`](https://github.com/" + repository + "/commit/" + commit + ")";
+        commit_ref = "[`" + short_commit + "`](https://github.com/" + repository + "/commit/" + commit
+            + ")";
         history_ref = "[CHANGELOG.md](https://github.com/" + repository + "/blob/" + commit + "/CHANGELOG.md)";
     }
     header := "> **Group:** `" + cases_type.get_group(current) + "` · **Tag:** `" + label
@@ -408,13 +418,25 @@ fn release_prepare(directory, output, tag) {
     }
     title := release_title(released, label);
     vsix := 0;
-    if released != 0 && (cases_type.get_component(released) == "vscode" || cases_type.get_component(released) == "mini") {
+    if released != 0 && (cases_type.get_component(released) == "vscode" || cases_type.get_component(
+            released
+        ) == "mini") {
         vsix = release_vscode(source, output, directory);
     }
     if fpath.is_exists(fpath.join(source, "RELEASE.json")) {
         release_fail("RELEASE.json is reserved for packaged metadata");
     }
-    record := build_release_manifest(directory, tag, commit, title, current, released, active, bootstrap, vsix);
+    record := build_release_manifest(
+        directory,
+        tag,
+        commit,
+        title,
+        current,
+        released,
+        active,
+        bootstrap,
+        vsix
+    );
     fs.write(fpath.join(source, "RELEASE.json"), record);
 
     archive := "minilang-" + label + ".tar.gz";

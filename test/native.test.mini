@@ -1,18 +1,18 @@
 #!/usr/bin/env node
 /// Exercise the public compiler target flags and generated native program.
 
-io := import "core/io";
-value := import "core/value";
-map := import "core/map";
-text := import "core/text";
-list := import "core/list";
 file := import "core/file";
+io := import "core/io";
+list := import "core/list";
+map := import "core/map";
+fpath := import "core/path";
 process := import "core/process";
+text := import "core/text";
+value := import "core/value";
 cases := import "mini/cases";
+native_mod := import "mini/native";
 native := import "util/native";
 res := import "util/result";
-fpath := import "core/path";
-native_mod := import "mini/native";
 
 /// Remove the workspace and report one integration failure.
 fn native_fail(work, name, message) {
@@ -79,7 +79,16 @@ fn native_macro_host(root, work, custom) {
     list.set(flags, list.length(flags), binary);
     built := process.capture("cc", flags, work, list.new());
     if map.get(built, "status") != 0 {
-        native_fail(work, name, "macro host build failed: " + text.from_bytes(map.get(built, "stderr")));
+        native_fail(
+            work,
+            name,
+            "macro host build failed: " + text.from_bytes(
+                map.get(
+                    built,
+                    "stderr"
+                )
+            )
+        );
     }
     ran := process.capture(binary, list.new(), work, list.new());
     if map.get(ran, "status") != 0 || text.from_bytes(map.get(ran, "stdout")) != "$mini_payload|native\n"
@@ -122,7 +131,13 @@ fn native_program_arguments(root, work) {
     source := fpath.join(root, "cases/native/014-001-fn-args.mini");
     output := fpath.join(work, "program-args.c");
     binary := fpath.join(work, "program-args");
-    native_compile(root, work, "program argument source", list.of("--target", "c", source, output), output);
+    native_compile(
+        root,
+        work,
+        "program argument source",
+        list.of("--target", "c", source, output),
+        output
+    );
     built := native_mod.native_build(output, binary, root);
     if map.get(built, "status") != 0 {
         native_fail(work, "program argument build", text.from_bytes(map.get(built, "stderr")));
@@ -141,15 +156,32 @@ fn native_script_path(root, work) {
     source := fpath.join(work, "script-path.mini");
     output := fpath.join(work, "script-path.c");
     binary := fpath.join(work, "script-path");
-    file.write(source, "io := import \"core/io\";\nproc := import \"core/process\";\nio.write_line(proc.script_path());\n");
-    native_compile(root, work, "script path source", list.of("--target", "c", source, output), output);
+    file.write(
+        source,
+        "io := import \"core/io\";\nproc := import \"core/process\";\nio.write_line(proc.script_path());\n"
+    );
+    native_compile(
+        root,
+        work,
+        "script path source",
+        list.of("--target", "c", source, output),
+        output
+    );
     built := native_mod.native_build(output, binary, root);
     if map.get(built, "status") != 0 {
         native_fail(work, "script path build", text.from_bytes(map.get(built, "stderr")));
     }
     ran := process.capture("./" + fpath.basename(binary), list.new(), work, list.new());
     script_path := text.from_bytes(map.get(ran, "stdout"));
-    if map.get(ran, "status") != 0 || !fpath.is_absolute(text.slice(script_path, 0, text.length(script_path) - 1))
+    if map.get(ran, "status") != 0 || !fpath.is_absolute(
+        text.slice(
+            script_path,
+            0,
+            text.length(
+                script_path
+            ) - 1
+        )
+    )
         || !text.ends_with(script_path, "/script-path\n")
         || text.from_bytes(map.get(ran, "stderr")) != "" {
         native_fail(work, "script path output", "process_script_path() differs from argv[0]");
@@ -178,7 +210,13 @@ fn main(args) {
         "{\"id\":\"tool-target\",\"kind\":\"tool\",\"target\":\"c\",\"tool\":\"mini\",\"features\":[],\"cases\":[{\"name\":\"default\",\"stdin\":{\"text\":\"\"},\"stdout\":{\"text\":\"\"},\"stderr\":{\"text\":\"\"},\"exitCode\":0}]}"
     );
     explicit_c := fpath.join(work, "explicit.c");
-    native_compile(root, work, "explicit C output", list.of("--target", "c", source, explicit_c), explicit_c);
+    native_compile(
+        root,
+        work,
+        "explicit C output",
+        list.of("--target", "c", source, explicit_c),
+        explicit_c
+    );
     native_compile(root, work, "default C output", list.of("--target", "c", source), source + ".c");
     header := native.artifact_path(explicit_c, ".h");
     if !fpath.is_exists(header) || !fpath.is_exists(source + ".h") {
@@ -186,9 +224,19 @@ fn main(args) {
     }
     original_c := file.read(explicit_c);
     original_header := file.read(header);
-    if text.find(original_c, "MINI_ID(arguments_") >= 0 || text.find(original_c, "MINI_ID(assignment_") >= 0
-        || text.find(original_c, "MINI_ID(add_right_") >= 0 || text.find(original_c, "MINI_ID(value) t") < 0 {
-        native_fail(work, "C local names", "generated local names should use ordinary C identifiers");
+    if text.find(original_c, "MINI_ID(arguments_") >= 0 || text.find(
+        original_c,
+        "MINI_ID(assignment_"
+    ) >= 0
+        || text.find(original_c, "MINI_ID(add_right_") >= 0 || text.find(
+        original_c,
+        "MINI_ID(value) t"
+    ) < 0 {
+        native_fail(
+            work,
+            "C local names",
+            "generated local names should use ordinary C identifiers"
+        );
     }
     preprocessed := native.artifact_path(explicit_c, ".i");
     if fpath.is_exists(preprocessed) {
@@ -201,7 +249,11 @@ fn main(args) {
     }
     if !fpath.is_exists(preprocessed) || file.read(explicit_c) != original_c
         || file.read(header) != original_header {
-        native_fail(work, "C preprocessing", "expanded artifact missing or original source/header changed");
+        native_fail(
+            work,
+            "C preprocessing",
+            "expanded artifact missing or original source/header changed"
+        );
     }
     expanded := file.read(preprocessed);
     if text.find(expanded, "MINI_ID(") >= 0 || text.find(expanded, "MINI_VALUE_TEXT(") >= 0
@@ -219,7 +271,13 @@ fn main(args) {
         native_fail(work, "default C build", text.from_bytes(map.get(default_build, "stderr")));
     }
     default_run := process.capture(default_binary, list.new(), work, list.new());
-    if map.get(default_run, "status") != 0 || !cases.case_bytes_equal(map.get(ran, "stdout"), map.get(default_run, "stdout")) {
+    if map.get(default_run, "status") != 0 || !cases.case_bytes_equal(
+        map.get(ran, "stdout"),
+        map.get(
+            default_run,
+            "stdout"
+        )
+    ) {
         native_fail(work, "C output paths", "explicit and default programs differ");
     }
     file.write(fpath.join(work, "generated.c"), file.read(explicit_c));
@@ -251,7 +309,13 @@ fn main(args) {
         native_fail(work, "JS execution", "output or status differs");
     }
     rejected := fpath.join(work, "rejected.c");
-    native_reject(root, work, "unknown target", list.of("--target", "other", source, rejected), rejected);
+    native_reject(
+        root,
+        work,
+        "unknown target",
+        list.of("--target", "other", source, rejected),
+        rejected
+    );
     native_reject(root, work, "missing target", list.of("--target"), rejected);
     native_reject(
         root,
@@ -275,7 +339,10 @@ fn main(args) {
         rejected
     );
     unsupported := fpath.join(work, "unsupported.mini");
-    file.write(unsupported, "io := import \"core/io\";\nio.write(\"must not run\");\nvalue := text_length(\"x\");\n");
+    file.write(
+        unsupported,
+        "io := import \"core/io\";\nio.write(\"must not run\");\nvalue := text_length(\"x\");\n"
+    );
     native_reject(
         root,
         work,
