@@ -405,7 +405,7 @@ function browserCompilerSource(): string {
         "function diag_format_all(",
         "function diag_has_errors(",
         "function lower_program(",
-        "function mir_optimize(",
+        "function mir_optimize_opts(",
         "function mir_format(",
         "function minicode_compile_opts(",
         "function minicode_encode_opts(",
@@ -425,6 +425,7 @@ function browserCompilerSource(): string {
     return source
         .replace("    main(process.argv.slice(2));\n", "")
         + "\nfunction lex_tokenize(source, name, comments) { return lex_tokenize_opts(source, name, comments, false).tokens; }\n"
+        + "function mir_optimize(mir) { return mir_optimize_opts(mir, {}); }\n"
         + "function minicode_compile(mir) { return minicode_compile_opts(mir, {}); }\n"
         + "function minicode_encode(mod) { return minicode_encode_opts(mod, true); }\n"
         + "export { lex_tokenize, lex_tokenize_opts, modules_load, check_program, check_hover_at, diag_format_all, diag_has_errors, lower_program, mir_optimize, mir_format, minicode_compile, minicode_encode, minicode_encode_opts, minicode_format, emit_js_host_overrides, emit_js_from_mir, emit_js_program_only_ast, emit_c_host_overrides, emit_c_from_mir, emit_c_header_opts };\n";
