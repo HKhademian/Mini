@@ -1,5 +1,36 @@
 # Changes
 
+## mini 0.4.0-alpha.1 / group 0.7.0
+
+- Ship the staged self-hosted v2 compiler pipeline (`compiler 0.6.0-alpha.1`,
+  `bootstrap 0.4.0-alpha.1`, `ast 0.2.0-alpha.1`) with MiniIR lowering,
+  constant-folding and dead-code optimization passes, MiniCode (`MICO` v2)
+  bytecode with debug line tables and jump-safe superinstructions, and a
+  3-tier portable VM architecture.
+- Deliver the zero-global multi-instance freestanding C11 embedding library
+  `libminivm` (`embed/minivm.h` and `embed/libminivm.mini`) with host
+  extension calls, SSO strings, SWAR text operations, demand-driven MiniRT
+  code emission, and strict GCC/Clang `_FORTIFY_SOURCE=3` compatibility.
+- Finalize the `language 0.6.0-alpha.1` pass-by-sharing semantics contract
+  with zero pending test cases and add `#intrinsic` function declarations.
+- Expand the unified CLI (`cli 0.2.0-alpha.1`) with standalone `mini.json`
+  projects (`mini new`, `mini run`, `mini build`, `mini test`), zero-Node
+  native executable builds (`mini build --native`), unified execution
+  engines (`mini-run`, `mini-run-ir`, `mini-run-vm`), interactive `mini repl`,
+  module documentation (`mini doc`), offline help (`mini help`), and
+  `mini lsp`.
+- Upgrade the language server (`lsp 0.2.0-alpha.1`) with an early-cutoff AST
+  cache, workspace `rootUri` resolution, live virtual filesystem edits,
+  cross-file hover and go-to-definition, `import` path jumps,
+  `documentSymbol`, and `references`.
+- Improve repository tooling (`check 0.1.0-alpha.14`, `format 0.1.0-alpha.10`,
+  `test 0.1.0-alpha.11`, `verify 0.1.0-alpha.11`, `release 0.1.0-alpha.9`)
+  with in-process v2 formatting, canonical `mini://` link checks, bounded
+  heavy-test concurrency, and deduplicated release verification.
+- Overhaul documentation and web experience with a beginner's guide, task
+  how-to guide, quick reference, complete tool inventory, curated sample
+  tracks, a 5-track docs portal, and browser Playground bytecode debugging.
+
 ## mini 0.3.0-alpha.57 / group 0.6.1
 
 - Release the documented C11 target subset with readable multiline C and
