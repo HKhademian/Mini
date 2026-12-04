@@ -1,6 +1,6 @@
 # Local Compile-Time Module Imports, Stdlib Flattening & Legacy Purge Plan (`group 0.8.0`)
 
-Status: **Planned (ready for review & execution).** Follows the tagged **`Mini 0.7.0 (v0.4.0-alpha.2)`** baseline (`ad5272a`) and completed roadmaps [`embedding-native-cli-lsp-and-vm-v2.md`](embedding-native-cli-lsp-and-vm-v2.md) and [`tooling-consolidation-and-docs-overhaul.md`](tooling-consolidation-and-docs-overhaul.md).
+Status: **Completed (`Stages M1–M5`, `group 0.8.0`).** Follows the tagged **`Mini 0.7.0 (v0.4.0-alpha.2)`** baseline (`ad5272a`) and completed roadmaps [`embedding-native-cli-lsp-and-vm-v2.md`](embedding-native-cli-lsp-and-vm-v2.md) and [`tooling-consolidation-and-docs-overhaul.md`](tooling-consolidation-and-docs-overhaul.md).
 
 > [!NOTE]
 > **Goal:** Eliminate global imports completely. Every import binds a **purely compile-time** local namespace alias (`io := import "core/io";`) with **zero runtime visibility** and **no exceptions**. Flatten the overlapping `libs/core/*` + `libs/util/*` modules, strip redundant `io_`/`list_`/`map_`/`text_` prefixes (`io.write_error`, `list.get`), preserve single-pass non-cyclic module resolution (keeping mutual imports like `list <-> text` safe), and purge all remaining legacy compatibility shims across the compiler and toolchain.
