@@ -44,11 +44,20 @@ function measure(variant: Variant, fixture: Fixture, inputPath: string, mode: 'c
 
 function build(application: Application, assets: string, selected: string) {
   const parts = [...(sharedLexer.has(application) ? ['lexer.mini'] : []), `${application}.mini`];
-  const source = parts.map(path => readFileSync(join(directory, path), 'utf8')).join('\n');
+  const raw = parts.map(path => readFileSync(join(directory, path), 'utf8')).join('\n');
+  const seenImports = new Set<string>();
+  const source = raw.split('\n').filter(line => {
+    const trimmed = line.trim();
+    if (/^[A-Za-z_][A-Za-z0-9_]*\s*:=\s*import\s+"[^"]+";$/.test(trimmed)) {
+      if (seenImports.has(trimmed)) return false;
+      seenImports.add(trimmed);
+    }
+    return true;
+  }).join('\n');
   const input = join(assets, `${application}.mini`);
   const output = join(assets, `${application}.generated.js`);
   writeFileSync(input, source);
-  const result = child([selected, input, output]);
+  const result = child([selected, '--export-fn', 'app_run', input, output]);
   assert.equal(result.stdout, ''); assert.equal(result.stderr, '');
   const emitted = readFileSync(output, 'utf8');
   writeFileSync(output, emitted + '\nexport { app_run };\n');

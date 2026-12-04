@@ -1,6 +1,6 @@
 /// Tokenize mini source using named token maps and explicit lexer state, following T0's scanner.
 
-text := import "core/text";
+str := import "core/text";
 list := import "core/list";
 map := import "core/map";
 process := import "core/process";
@@ -8,8 +8,8 @@ process := import "core/process";
 /// Return whether a single character is in choices; empty text is never a member.
 fn lex_contains(choices, character) {
     index := 0;
-    while index < text.length(choices) {
-        if text.get(choices, index) == character {
+    while index < str.length(choices) {
+        if str.get(choices, index) == character {
             return true;
         }
         index = index + 1;
@@ -21,8 +21,8 @@ fn lex_contains(choices, character) {
 fn lex_slice(source, start, end) {
     output := "";
     position := start;
-    while position < end && position < text.length(source) {
-        output = output + text.get(source, position);
+    while position < end && position < str.length(source) {
+        output = output + str.get(source, position);
         position = position + 1;
     }
     return output;
@@ -33,11 +33,11 @@ fn lex_lines(source) {
     lines := list.new();
     line := "";
     position := 0;
-    while position <= text.length(source) {
-        character := text.get(source, position);
+    while position <= str.length(source) {
+        character := str.get(source, position);
         if character == "\n" || character == "" {
-            if text.get(line, text.length(line) - 1) == "\r" && character == "\n" {
-                line = lex_slice(line, 0, text.length(line) - 1);
+            if str.get(line, str.length(line) - 1) == "\r" && character == "\n" {
+                line = lex_slice(line, 0, str.length(line) - 1);
             }
             list.set(lines, list.length(lines), line);
             line = "";
@@ -51,7 +51,7 @@ fn lex_lines(source) {
 
 /// Consume one character and update position, line, and column in state.
 fn lex_advance(state) {
-    character := text.get(map.get(state, "source"), map.get(state, "position"));
+    character := str.get(map.get(state, "source"), map.get(state, "position"));
     map.set(state, "position", map.get(state, "position") + 1);
     if character == "\n" {
         map.set(state, "line", map.get(state, "line") + 1);
@@ -94,15 +94,15 @@ fn lex_tokenize(source) {
     map.set(state, "position", 0);
     map.set(state, "line", 1);
     map.set(state, "column", 1);
-    while map.get(state, "position") < text.length(source) {
-        character := text.get(source, map.get(state, "position"));
+    while map.get(state, "position") < str.length(source) {
+        character := str.get(source, map.get(state, "position"));
         skipped := false;
         if lex_contains(" \t\r\n", character) {
             lex_advance(state);
             skipped = true;
         } else {
-            if character == "/" && text.get(source, map.get(state, "position") + 1) == "/" {
-                while map.get(state, "position") < text.length(source) && text.get(source, map.get(state, "position")) != "\r" && text.get(source, map.get(state, "position")) != "\n" {
+            if character == "/" && str.get(source, map.get(state, "position") + 1) == "/" {
+                while map.get(state, "position") < str.length(source) && str.get(source, map.get(state, "position")) != "\r" && str.get(source, map.get(state, "position")) != "\n" {
                     lex_advance(state);
                 }
                 skipped = true;
@@ -112,7 +112,7 @@ fn lex_tokenize(source) {
             token := lex_start(state, lines);
             if lex_contains("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_", character) {
                 map.set(token, "kind", "identifier");
-                while map.get(state, "position") < text.length(source) && lex_contains("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789", text.get(source, map.get(state, "position"))) {
+                while map.get(state, "position") < str.length(source) && lex_contains("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789", str.get(source, map.get(state, "position"))) {
                     lex_advance(state);
                 }
                 if map.has(keywords, lex_slice(source, map.get(token, "start"), map.get(state, "position"))) {
@@ -121,27 +121,27 @@ fn lex_tokenize(source) {
             } else {
                 if lex_contains("0123456789", character) {
                     map.set(token, "kind", "number");
-                    while map.get(state, "position") < text.length(source) && lex_contains("0123456789", text.get(source, map.get(state, "position"))) {
+                    while map.get(state, "position") < str.length(source) && lex_contains("0123456789", str.get(source, map.get(state, "position"))) {
                         lex_advance(state);
                     }
                 } else {
                     if character == "\"" {
                         map.set(token, "kind", "text");
                         lex_advance(state);
-                        while map.get(state, "position") < text.length(source) && text.get(source, map.get(state, "position")) != "\"" {
-                            current := text.get(source, map.get(state, "position"));
+                        while map.get(state, "position") < str.length(source) && str.get(source, map.get(state, "position")) != "\"" {
+                            current := str.get(source, map.get(state, "position"));
                             if current == "\n" || current == "\r" {
                                 process.exit(1);
                             }
                             if current == "\\" {
                                 lex_advance(state);
-                                if !lex_contains("\"\\nrt", text.get(source, map.get(state, "position"))) {
+                                if !lex_contains("\"\\nrt", str.get(source, map.get(state, "position"))) {
                                     process.exit(1);
                                 }
                             }
                             lex_advance(state);
                         }
-                        if map.get(state, "position") == text.length(source) {
+                        if map.get(state, "position") == str.length(source) {
                             process.exit(1);
                         }
                         lex_advance(state);
