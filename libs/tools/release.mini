@@ -268,7 +268,6 @@ fn release_prepare(directory, output, tag) {
     extract_args := list_of("-xf", tracked, "-C", source);
     release_run("tar", extract_args, work);
     release_bootstrap(source);
-    release_check(path_join(source, "bin/mini-check"), source);
     bootstrap := 0;
     if available {
         verify_args := list_of(path_join(source, "dist/verify.js"), "--root", source);
@@ -310,13 +309,15 @@ fn release_prepare(directory, output, tag) {
     record := json_text(manifest) + "\n";
     file_write(path_join(source, "RELEASE.json"), record);
     archive := "minilang-" + label + ".tar.gz";
-    pack_args := list_of("-czf", path_join(output, archive), "-C", source, ".");
+    staged_archive := path_join(work, archive);
+    pack_args := list_of("-czf", staged_archive, "-C", source, ".");
     release_run("tar", pack_args, work);
     extracted := path_join(work, "extracted");
     directory_create(extracted);
-    unpack_args := list_of("-xf", path_join(output, archive), "-C", extracted);
+    unpack_args := list_of("-xf", staged_archive, "-C", extracted);
     release_run("tar", unpack_args, work);
     release_check(path_join(extracted, "bin/mini-check"), extracted);
+    path_copy(staged_archive, path_join(output, archive));
     file_write(path_join(output, "manifest.json"), record);
     release_notes(output, title, label, commit, file_read(path_join(source, "CHANGELOG.md")));
     release_checksums(output);

@@ -59,13 +59,6 @@ fn build_compile(root, compiler, source) {
     return generated;
 }
 
-/// Make a file executable.
-fn build_executable(root, path) {
-    args := list_of("755", path_join(root, path));
-    process_capture("chmod", args, root, list_new());
-    return 0;
-}
-
 /// Return launcher text for a manifest entry.
 fn build_launcher(launcher) {
     if value_kind(map_get(launcher, "tool")) == "text" {
@@ -81,6 +74,7 @@ fn build_all(root) {
     manifest := build_manifest(root);
     compiler := build_compiler(root);
     tools := map_get(manifest, "tools");
+    chmod_args := list_of("755");
     position := 0;
     while position < list_length(tools) {
         tool := list_get(tools, position);
@@ -88,7 +82,7 @@ fn build_all(root) {
         target := path_join(root, map_get(tool, "generated"));
         directory_create(path_parent(target));
         file_write(target, generated);
-        build_executable(root, map_get(tool, "generated"));
+        list_push_back(chmod_args, target);
         position = position + 1;
     }
     launchers := map_get(manifest, "launchers");
@@ -96,9 +90,13 @@ fn build_all(root) {
     while position < list_length(launchers) {
         launcher := list_get(launchers, position);
         name := "bin/" + map_get(launcher, "name");
-        file_write(path_join(root, name), build_launcher(launcher));
-        build_executable(root, name);
+        launcher_path := path_join(root, name);
+        file_write(launcher_path, build_launcher(launcher));
+        list_push_back(chmod_args, launcher_path);
         position = position + 1;
+    }
+    if list_length(chmod_args) > 1 {
+        process_capture("chmod", chmod_args, root, list_new());
     }
     return 0;
 }
