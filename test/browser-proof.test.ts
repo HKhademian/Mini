@@ -25,7 +25,7 @@ test("browser compiler artifact runs VFS CLI, Play canvas/audio, --reference, C1
     try {
         const raw = readFileSync(join(root, "dist", "compile.js"), "utf8");
         const stripped = raw.replace("    main(process.argv.slice(2));\n", "");
-        const moduleSource = `${stripped}\nexport { lex_tokenize_result, modules_load, check_program, lower_program, emit_js_from_mir, emit_js_host_overrides, emit_c_from_mir, emit_c_header, emit_c_host_overrides, mir_format, mir_validate };\n`;
+        const moduleSource = `${stripped}\nexport { lex_tokenize_result, modules_load, check_program, lower_program, emit_js_from_mir, emit_js_host_overrides, emit_c_from_mir, emit_c_header_opts, emit_c_host_overrides, mir_format, mir_validate };\n`;
         const modPath = join(work, "compiler-browser.mjs");
         writeFileSync(modPath, moduleSource);
         const compiler = await import(pathToFileURL(modPath).href) as {
@@ -38,7 +38,7 @@ test("browser compiler artifact runs VFS CLI, Play canvas/audio, --reference, C1
             readonly emit_js_from_mir: (mir: unknown, opts: Record<string, unknown>) => string;
             readonly emit_c_host_overrides: () => Record<string, boolean>;
             readonly emit_c_from_mir: (mir: unknown, header: string, opts: Record<string, unknown>) => string[];
-            readonly emit_c_header: (header: string) => string[];
+            readonly emit_c_header_opts: (header: string, exportFns: string[]) => string[];
         };
 
         const baseVfs = loadPublicLibsVfs();
