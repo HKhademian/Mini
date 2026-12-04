@@ -31,7 +31,7 @@ const concurrency = Math.max(1, appliedJobs);
 const progressInterval = Math.max(3, Math.ceil(runnableCount / 12));
 const outcomes: Outcome[] = new Array(request.tasks.length);
 // Schedule heavy release tasks with bounded concurrency alongside normal parallel tasks
-// so heavy clones never stampede disk/CPU past the 30s per-process timeout while keeping
+// so heavy clones never stampede disk/CPU on low-vCPU CI runners while keeping
 // every worker busy and preserving deterministic index-ordered outcomes.
 const heavyQueue: number[] = [];
 const normalQueue: number[] = [];
@@ -48,7 +48,7 @@ for (let i = 0; i < request.tasks.length; i++) {
     normalQueue.push(i);
   }
 }
-const maxHeavy = Math.max(1, Math.min(3, Math.ceil(concurrency / 2)));
+const maxHeavy = concurrency <= 4 ? 1 : Math.min(3, Math.floor(concurrency / 3));
 let heavyNext = 0;
 let normalNext = 0;
 let serialNext = 0;
