@@ -133,19 +133,70 @@ fn check_expression(state, node) {
     }
     if kind == AST_CALL {
         callee := map_get(node, "callee");
-        functions := map_get(state, "functions");
         anchor := node;
         if map_has(node, "callee_token") {
             anchor = map_get(node, "callee_token");
         }
         result_kind := "unknown";
-        if !map_has(functions, callee) {
-            check_error(state, anchor, "unknown function " + callee);
+        alias := "";
+        if map_has(node, "module_alias") {
+            alias = map_get(node, "module_alias");
+        }
+        if alias != "" {
+            aliases := map_get(state, "module_aliases");
+            mod_tok := anchor;
+            if map_has(node, "module_token") {
+                mod_tok = map_get(node, "module_token");
+            }
+            if !map_has(aliases, alias) {
+                check_error(state, mod_tok, "'" + alias + "' is not a module alias");
+            } else {
+                alias_info := map_get(aliases, alias);
+                target_canon := map_get(alias_info, "canonical_module");
+                module_exports := map_get(state, "module_exports");
+                found_fn := 0;
+                if map_has(module_exports, target_canon) {
+                    target_fns := map_get(map_get(module_exports, target_canon), "functions");
+                    if map_has(target_fns, callee) {
+                        found_fn = map_get(target_fns, callee);
+                    }
+                }
+                if found_fn == 0 {
+                    check_error(state, anchor, "unknown function " + alias + "." + callee);
+                } else {
+                    map_set(node, "resolved_module", map_get(found_fn, "canonical_module"));
+                    map_set(node, "resolved_name", callee);
+                    map_set(node, "resolved_qkey", map_get(found_fn, "qkey"));
+                    if map_has(found_fn, "result_kind") {
+                        result_kind = map_get(found_fn, "result_kind");
+                    }
+                }
+            }
         } else {
-            fn_info := map_get(functions, callee);
-            map_set(node, "resolved_module", map_get(fn_info, "canonical_module"));
-            if map_has(fn_info, "result_kind") {
-                result_kind = map_get(fn_info, "result_kind");
+            cur_mod := map_get(state, "current_module");
+            module_exports := map_get(state, "module_exports");
+            found_fn := 0;
+            if map_has(module_exports, cur_mod) {
+                cur_fns := map_get(map_get(module_exports, cur_mod), "functions");
+                if map_has(cur_fns, callee) {
+                    found_fn = map_get(cur_fns, callee);
+                }
+            }
+            if found_fn == 0 && map_get(state, "has_legacy_imports") {
+                functions := map_get(state, "functions");
+                if map_has(functions, callee) {
+                    found_fn = map_get(functions, callee);
+                }
+            }
+            if found_fn == 0 {
+                check_error(state, anchor, "unknown function " + callee);
+            } else {
+                map_set(node, "resolved_module", map_get(found_fn, "canonical_module"));
+                map_set(node, "resolved_name", callee);
+                map_set(node, "resolved_qkey", map_get(found_fn, "qkey"));
+                if map_has(found_fn, "result_kind") {
+                    result_kind = map_get(found_fn, "result_kind");
+                }
             }
         }
         args := map_get(node, "arguments");
@@ -157,8 +208,57 @@ fn check_expression(state, node) {
         map_set(node, "value_kind", result_kind);
         return result_kind;
     }
+    if kind == AST_MEMBER {
+        alias := map_get(node, "module_alias");
+        member := map_get(node, "member");
+        mod_tok := node;
+        if map_has(node, "module_token") {
+            mod_tok = map_get(node, "module_token");
+        }
+        mem_tok := node;
+        if map_has(node, "member_token") {
+            mem_tok = map_get(node, "member_token");
+        }
+        aliases := map_get(state, "module_aliases");
+        if !map_has(aliases, alias) {
+            check_error(state, mod_tok, "'" + alias + "' is not a module alias");
+            map_set(node, "value_kind", "unknown");
+            return "unknown";
+        }
+        alias_info := map_get(aliases, alias);
+        target_canon := map_get(alias_info, "canonical_module");
+        spec := map_get(alias_info, "path");
+        module_exports := map_get(state, "module_exports");
+        if map_has(module_exports, target_canon) {
+            exp := map_get(module_exports, target_canon);
+            target_globals := map_get(exp, "globals");
+            if map_has(target_globals, member) {
+                ginfo := map_get(target_globals, member);
+                map_set(node, "resolved_module", target_canon);
+                map_set(node, "resolved_name", member);
+                map_set(node, "resolved_qkey", map_get(ginfo, "qkey"));
+                map_set(node, "value_kind", "unknown");
+                return "unknown";
+            }
+            target_fns := map_get(exp, "functions");
+            if map_has(target_fns, member) {
+                check_error(state, mem_tok, "module member '" + alias + "." + member + "' is a function and must be called");
+                map_set(node, "value_kind", "unknown");
+                return "unknown";
+            }
+        }
+        check_error(state, mem_tok, "module '" + spec + "' has no member '" + member + "'");
+        map_set(node, "value_kind", "unknown");
+        return "unknown";
+    }
     if kind == AST_NAME {
         name := map_get(node, "name");
+        aliases := map_get(state, "module_aliases");
+        if map_has(aliases, name) {
+            check_error(state, node, "module alias '" + name + "' is compile-time only and cannot be used as a value");
+            map_set(node, "value_kind", "unknown");
+            return "unknown";
+        }
         variables := map_get(state, "variables");
         if !map_has(variables, name) {
             check_error(state, node, "expected expression");
@@ -243,6 +343,10 @@ fn check_statement(state, stmt) {
     }
     if kind == AST_FUNCTION {
         name := map_get(stmt, "name");
+        aliases := map_get(state, "module_aliases");
+        if name != "" && map_has(aliases, name) {
+            check_error(state, stmt, "cannot shadow module alias '" + name + "'");
+        }
         body := map_get(stmt, "body");
         map_set(stmt, "captures_arguments", false);
         map_set(stmt, "result_kind", "unknown");
@@ -258,7 +362,12 @@ fn check_statement(state, stmt) {
         params := map_get(stmt, "parameters");
         p := 0;
         while p < list_length(params) {
-            map_set(fn_vars, map_get(list_get(params, p), "name"), "unknown");
+            pnode := list_get(params, p);
+            pname := map_get(pnode, "name");
+            if map_has(aliases, pname) {
+                check_error(state, pnode, "cannot shadow module alias '" + pname + "'");
+            }
+            map_set(fn_vars, pname, "unknown");
             p = p + 1;
         }
         map_set(state, "variables", fn_vars);
@@ -267,11 +376,15 @@ fn check_statement(state, stmt) {
         map_set(state, "current_function", stmt);
         check_block(state, body);
         map_set(stmt, "has_final_return", map_get(body, "ends_with_return"));
-        functions := map_get(state, "functions");
-        if name != "" && map_has(functions, name) {
-            fn_info := map_get(functions, name);
-            map_set(fn_info, "result_kind", map_get(stmt, "result_kind"));
-            map_set(fn_info, "captures_arguments", map_get(stmt, "captures_arguments"));
+        cur_mod := map_get(state, "current_module");
+        module_exports := map_get(state, "module_exports");
+        if name != "" && map_has(module_exports, cur_mod) {
+            cur_fns := map_get(map_get(module_exports, cur_mod), "functions");
+            if map_has(cur_fns, name) {
+                fn_info := map_get(cur_fns, name);
+                map_set(fn_info, "result_kind", map_get(stmt, "result_kind"));
+                map_set(fn_info, "captures_arguments", map_get(stmt, "captures_arguments"));
+            }
         }
         map_set(state, "variables", outer_vars);
         map_set(state, "declared", outer_decl);
@@ -296,6 +409,10 @@ fn check_statement(state, stmt) {
     }
     if kind == AST_BINDING {
         name := map_get(stmt, "name");
+        aliases := map_get(state, "module_aliases");
+        if map_has(aliases, name) {
+            check_error(state, stmt, "cannot shadow module alias '" + name + "'");
+        }
         declared := map_get(state, "declared");
         if map_has(declared, name) {
             check_error(state, stmt, "duplicate binding " + name);
@@ -308,6 +425,27 @@ fn check_statement(state, stmt) {
     }
     if kind == AST_ASSIGNMENT {
         name := map_get(stmt, "name");
+        if map_has(stmt, "module_alias") && map_get(stmt, "module_alias") != "" {
+            alias := map_get(stmt, "module_alias");
+            aliases := map_get(state, "module_aliases");
+            if map_has(aliases, alias) {
+                check_error(state, stmt, "cannot mutate variable '" + name + "' of imported module '" + alias + "'");
+            } else {
+                check_error(state, stmt, "'" + alias + "' is not a module alias");
+            }
+            if !map_get(stmt, "missing_equals") {
+                check_expression(state, map_get(stmt, "value"));
+            }
+            return 0;
+        }
+        aliases := map_get(state, "module_aliases");
+        if map_has(aliases, name) {
+            check_error(state, stmt, "module alias '" + name + "' is compile-time only and cannot be assigned");
+            if !map_get(stmt, "missing_equals") {
+                check_expression(state, map_get(stmt, "value"));
+            }
+            return 0;
+        }
         variables := map_get(state, "variables");
         if !map_has(variables, name) {
             check_error(state, stmt, "unknown binding " + name);
@@ -338,19 +476,15 @@ fn check_program(program, options) {
     decl_index := map_get(program, "decl_index");
     functions := map_get(decl_index, "functions");
     globals := map_get(decl_index, "globals");
-
-    // Pre-register top-level globals so functions declared above a global binding can reference it.
-    variables := map_new();
-    global_keys := map_keys(globals);
-    i := 0;
-    while i < list_length(global_keys) {
-        map_set(variables, list_get(global_keys, i), "unknown");
-        i = i + 1;
-    }
+    module_exports := map_get(decl_index, "module_exports");
 
     state := map_new();
     map_set(state, "functions", functions);
-    map_set(state, "variables", variables);
+    map_set(state, "module_exports", module_exports);
+    map_set(state, "current_module", "");
+    map_set(state, "module_aliases", map_new());
+    map_set(state, "has_legacy_imports", false);
+    map_set(state, "variables", map_new());
     map_set(state, "declared", map_new());
     map_set(state, "diagnostics", list_new());
     map_set(state, "warn", warn);
@@ -364,7 +498,69 @@ fn check_program(program, options) {
     while m < list_length(order) {
         canonical := list_get(order, m);
         record := map_get(modules_map, canonical);
-        body := map_get(map_get(record, "ast"), "body");
+        ast_mod := map_get(record, "ast");
+        imports := map_get(ast_mod, "imports");
+        aliases := map_new();
+        has_legacy := false;
+        ii := 0;
+        while ii < list_length(imports) {
+            imp := list_get(imports, ii);
+            alias := "";
+            if map_has(imp, "alias") {
+                alias = map_get(imp, "alias");
+            }
+            if alias == "" {
+                has_legacy = true;
+            } else {
+                if map_has(aliases, alias) {
+                    check_error(state, imp, "duplicate import alias '" + alias + "'");
+                } else {
+                    ainfo := map_new();
+                    map_set(ainfo, "canonical_module", map_get(imp, "resolved_path"));
+                    map_set(ainfo, "path", map_get(imp, "path"));
+                    map_set(ainfo, "node", imp);
+                    map_set(aliases, alias, ainfo);
+                }
+            }
+            ii = ii + 1;
+        }
+        if list_length(map_keys(aliases)) == 0 {
+            has_legacy = true;
+        }
+
+        // Pre-register this module's own top-level globals (plus legacy globals when bare imports exist).
+        variables := map_new();
+        if has_legacy {
+            global_keys := map_keys(globals);
+            gi := 0;
+            while gi < list_length(global_keys) {
+                gname := list_get(global_keys, gi);
+                if !map_has(aliases, gname) {
+                    map_set(variables, gname, "unknown");
+                }
+                gi = gi + 1;
+            }
+        }
+        if map_has(module_exports, canonical) {
+            own_globals := map_get(map_get(module_exports, canonical), "globals");
+            own_keys := map_keys(own_globals);
+            gi := 0;
+            while gi < list_length(own_keys) {
+                gname := list_get(own_keys, gi);
+                if !map_has(aliases, gname) {
+                    map_set(variables, gname, "unknown");
+                }
+                gi = gi + 1;
+            }
+        }
+
+        map_set(state, "current_module", canonical);
+        map_set(state, "module_aliases", aliases);
+        map_set(state, "has_legacy_imports", has_legacy);
+        map_set(state, "variables", variables);
+        map_set(state, "declared", map_new());
+
+        body := map_get(ast_mod, "body");
         s := 0;
         while s < list_length(body) {
             check_statement(state, list_get(body, s));

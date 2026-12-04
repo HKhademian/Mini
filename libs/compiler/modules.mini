@@ -196,7 +196,16 @@ fn modules_export_signature(ast_mod) {
     imports := map_get(ast_mod, "imports");
     i := 0;
     while i < list_length(imports) {
-        list_push_back(parts, "imp:" + map_get(list_get(imports, i), "path"));
+        imp := list_get(imports, i);
+        alias := "";
+        if map_has(imp, "alias") {
+            alias = map_get(imp, "alias");
+        }
+        if alias != "" {
+            list_push_back(parts, "imp:" + alias + "=" + map_get(imp, "path"));
+        } else {
+            list_push_back(parts, "imp:" + map_get(imp, "path"));
+        }
         i = i + 1;
     }
     body := map_get(ast_mod, "body");
@@ -358,16 +367,25 @@ fn modules_visit(loader, canonical_path, display_name, is_entry, import_node) {
     return 0;
 }
 
-/// Build DeclIndex from loaded modules in postorder.
+/// Build DeclIndex from loaded modules in postorder, including per-module export tables.
 fn modules_build_decl_index(modules_map, order) {
     functions := map_new();
     globals := map_new();
+    functions_by_key := map_new();
+    globals_by_key := map_new();
+    module_exports := map_new();
     declarations := list_new();
     i := 0;
     while i < list_length(order) {
         canonical := list_get(order, i);
         record := map_get(modules_map, canonical);
         logical := map_get(record, "logical_path");
+        mod_fns := map_new();
+        mod_globals := map_new();
+        mod_exp := map_new();
+        map_set(mod_exp, "functions", mod_fns);
+        map_set(mod_exp, "globals", mod_globals);
+        map_set(module_exports, canonical, mod_exp);
         body := map_get(map_get(record, "ast"), "body");
         j := 0;
         while j < list_length(body) {
@@ -376,9 +394,11 @@ fn modules_build_decl_index(modules_map, order) {
             if kind == AST_FUNCTION {
                 name := map_get(stmt, "name");
                 if name != "" {
+                    qkey := canonical + "::" + name;
                     info := map_new();
                     map_set(info, "kind", "function");
                     map_set(info, "name", name);
+                    map_set(info, "qkey", qkey);
                     map_set(info, "canonical_module", canonical);
                     map_set(info, "logical_module", logical);
                     map_set(info, "parameters", modules_parameter_names(stmt));
@@ -395,15 +415,19 @@ fn modules_build_decl_index(modules_map, order) {
                     }
                     map_set(info, "node", stmt);
                     map_set(functions, name, info);
+                    map_set(functions_by_key, qkey, info);
+                    map_set(mod_fns, name, info);
                     list_push_back(declarations, info);
                 }
             } else {
                 if kind == AST_BINDING && map_get(stmt, "top_level") {
                     name := map_get(stmt, "name");
                     if name != "" {
+                        qkey := canonical + "::" + name;
                         info := map_new();
                         map_set(info, "kind", "variable");
                         map_set(info, "name", name);
+                        map_set(info, "qkey", qkey);
                         map_set(info, "canonical_module", canonical);
                         map_set(info, "logical_module", logical);
                         map_set(info, "intrinsic_kind", "none");
@@ -420,6 +444,12 @@ fn modules_build_decl_index(modules_map, order) {
                         if !map_has(globals, name) {
                             map_set(globals, name, info);
                         }
+                        if !map_has(globals_by_key, qkey) {
+                            map_set(globals_by_key, qkey, info);
+                        }
+                        if !map_has(mod_globals, name) {
+                            map_set(mod_globals, name, info);
+                        }
                         list_push_back(declarations, info);
                     }
                 }
@@ -431,6 +461,9 @@ fn modules_build_decl_index(modules_map, order) {
     index := map_new();
     map_set(index, "functions", functions);
     map_set(index, "globals", globals);
+    map_set(index, "functions_by_key", functions_by_key);
+    map_set(index, "globals_by_key", globals_by_key);
+    map_set(index, "module_exports", module_exports);
     map_set(index, "declarations", declarations);
     return index;
 }

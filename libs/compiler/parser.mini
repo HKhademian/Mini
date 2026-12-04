@@ -270,6 +270,53 @@ fn parser_primary(parser) {
         ast_finish(node, close);
         return node;
     }
+    if kind == "identifier" && map_get(parser_peek(parser, 1), "text") == "." {
+        obj_tok := parser_take(parser);
+        parser_take(parser);
+        member_tok := parser_identifier(parser, "expected member name");
+        member_text := "";
+        if member_tok != 0 {
+            member_text = map_get(member_tok, "text");
+        }
+        if map_get(parser_token(parser), "text") == "." {
+            parser_error(parser, parser_token(parser), "chained member access is not supported");
+        }
+        if map_get(parser_token(parser), "text") == "(" {
+            parser_expect(parser, "(");
+            args := list_new();
+            if map_get(parser_token(parser), "text") != ")" && map_get(parser_token(parser), "kind") != "eof" {
+                list_push_back(args, parser_expression(parser));
+                while map_get(parser_token(parser), "text") == "," {
+                    parser_take(parser);
+                    list_push_back(args, parser_expression(parser));
+                }
+            }
+            close := parser_expect(parser, ")");
+            node := ast_node(AST_CALL, obj_tok);
+            map_set(node, "module_alias", map_get(obj_tok, "text"));
+            map_set(node, "module_token", obj_tok);
+            map_set(node, "callee", member_text);
+            if member_tok != 0 {
+                map_set(node, "callee_token", member_tok);
+            } else {
+                map_set(node, "callee_token", obj_tok);
+            }
+            map_set(node, "arguments", args);
+            ast_finish(node, close);
+            return node;
+        }
+        node := ast_node(AST_MEMBER, obj_tok);
+        map_set(node, "module_alias", map_get(obj_tok, "text"));
+        map_set(node, "module_token", obj_tok);
+        map_set(node, "member", member_text);
+        if member_tok != 0 {
+            map_set(node, "member_token", member_tok);
+            ast_finish(node, member_tok);
+        } else {
+            map_set(node, "member_token", obj_tok);
+        }
+        return node;
+    }
     if kind == "identifier" && map_get(parser_peek(parser, 1), "text") == "(" {
         parser_take(parser);
         parser_expect(parser, "(");
@@ -426,6 +473,37 @@ fn parser_statement(parser) {
     text := map_get(token, "text");
     kind := map_get(token, "kind");
 
+    if kind == "identifier" && map_get(parser_peek(parser, 1), "text") == ":="
+        && map_get(parser_peek(parser, 2), "kind") == "identifier"
+        && map_get(parser_peek(parser, 2), "text") == "import" {
+        alias_tok := parser_take(parser);
+        parser_take(parser);
+        import_tok := parser_take(parser);
+        if map_get(parser, "depth") != 0 {
+            parser_error(parser, alias_tok, "import must be top-level");
+        }
+        path_tok := parser_token(parser);
+        if map_get(path_tok, "kind") != "text" {
+            parser_error(parser, path_tok, "expected import path");
+            parser_synchronize(parser);
+            return 0;
+        }
+        parser_take(parser);
+        semi := parser_expect(parser, ";");
+        raw_path := map_get(path_tok, "text");
+        spec := text_slice(raw_path, 1, text_length(raw_path) - 1);
+        node := ast_node(AST_IMPORT, alias_tok);
+        map_set(node, "alias", map_get(alias_tok, "text"));
+        map_set(node, "alias_token", alias_tok);
+        map_set(node, "import_token", import_tok);
+        map_set(node, "path", spec);
+        map_set(node, "raw_path", raw_path);
+        map_set(node, "path_token", path_tok);
+        map_set(node, "doc", doc);
+        ast_finish(node, semi);
+        return node;
+    }
+
     if kind == "identifier" && text == "import" && map_get(parser_peek(parser, 1), "kind") == "text"
         && map_get(parser_peek(parser, 2), "text") == ";" {
         parser_take(parser);
@@ -437,8 +515,10 @@ fn parser_statement(parser) {
         raw_path := map_get(path_tok, "text");
         spec := text_slice(raw_path, 1, text_length(raw_path) - 1);
         node := ast_node(AST_IMPORT, token);
+        map_set(node, "alias", "");
         map_set(node, "path", spec);
         map_set(node, "raw_path", raw_path);
+        map_set(node, "path_token", path_tok);
         map_set(node, "doc", doc);
         ast_finish(node, semi);
         return node;
@@ -509,6 +589,46 @@ fn parser_statement(parser) {
         semi := parser_expect(parser, ";");
         node := ast_node(AST_RETURN, token);
         map_set(node, "value", value);
+        ast_finish(node, semi);
+        return node;
+    }
+
+    if kind == "identifier" && map_get(parser_peek(parser, 1), "text") == "." {
+        if map_get(parser_peek(parser, 2), "kind") == "identifier" && map_get(parser_peek(parser, 3), "text") == "(" {
+            call_expr := parser_expression(parser);
+            semi := parser_expect(parser, ";");
+            node := ast_derive(AST_CALL_STATEMENT, call_expr);
+            map_set(node, "expression", call_expr);
+            ast_finish(node, semi);
+            return node;
+        }
+        obj_tok := parser_take(parser);
+        parser_take(parser);
+        member_tok := parser_identifier(parser, "expected member name");
+        member_text := "";
+        if member_tok != 0 {
+            member_text = map_get(member_tok, "text");
+        }
+        eq_tok := parser_token(parser);
+        if map_get(eq_tok, "text") != "=" {
+            parser_error(parser, eq_tok, "expected = or (");
+            parser_synchronize(parser);
+            return 0;
+        }
+        parser_take(parser);
+        assign_expr := parser_expression(parser);
+        semi := parser_expect(parser, ";");
+        node := ast_node(AST_ASSIGNMENT, obj_tok);
+        map_set(node, "module_alias", map_get(obj_tok, "text"));
+        map_set(node, "module_token", obj_tok);
+        map_set(node, "name", member_text);
+        if member_tok != 0 {
+            map_set(node, "name_token", member_tok);
+        } else {
+            map_set(node, "name_token", obj_tok);
+        }
+        map_set(node, "missing_equals", false);
+        map_set(node, "value", assign_expr);
         ast_finish(node, semi);
         return node;
     }
