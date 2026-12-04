@@ -11,10 +11,15 @@ res := import "util/result";
 diag := import "compiler/diagnostic";
 modules := import "compiler/modules";
 check := import "compiler/check";
-mir := import "compiler/mir";
 lower := import "compiler/lower";
 js_reg := import "compiler/emit-js/registry";
 emit_js := import "compiler/emit-js";
+module_type := import "compiler/type/module";
+check_type := import "compiler/type/check";
+mir_type := import "compiler/type/mir";
+emit_type := import "compiler/type/emit";
+proc_type := import "./type/process";
+cases_type := import "./type/cases";
 number := import "core/number";
 fpath := import "core/path";
 
@@ -28,19 +33,19 @@ fn bootstrap_fail(message) {
 /// Compile one source in-process and return generated source text.
 fn bootstrap_compile_text(source) {
     opts := map.new();
-    map.set(opts, "read_disk", true);
-    map.set(opts, "libs_root", "libs");
-    map.set(opts, "display_name", fpath.basename(source));
+    map.set(opts, module_type.KEY_READ_DISK, true);
+    map.set(opts, module_type.KEY_LIBS_ROOT, "libs");
+    map.set(opts, module_type.KEY_DISPLAY_NAME, fpath.basename(source));
     loaded := modules.modules_load(source, map.new(), opts);
-    all_diags := list.copy(map.get(loaded, "diagnostics"));
-    program := map.get(loaded, "program");
+    all_diags := list.copy(module_type.get_diagnostics(loaded));
+    program := module_type.get_program(loaded);
     checked_val := 0;
-    if map.get(loaded, "ok") {
+    if module_type.is_ok(loaded) {
         check_opts := map.new();
-        map.set(check_opts, "warn", true);
+        map.set(check_opts, check_type.KEY_WARN, true);
         checked := check.check_program(program, check_opts);
-        checked_val = map.get(checked, "checked");
-        check_diags := map.get(checked, "diagnostics");
+        checked_val = check_type.get_checked(checked);
+        check_diags := check_type.get_diagnostics(checked);
         j := 0;
         while j < list.length(check_diags) {
             list.push_back(all_diags, list.get(check_diags, j));
@@ -51,12 +56,12 @@ fn bootstrap_compile_text(source) {
         bootstrap_fail(diag.diag_format_all(all_diags));
     }
     lower_opts := map.new();
-    map.set(lower_opts, "reference", false);
-    map.set(lower_opts, "host_overrides", js_reg.emit_js_host_overrides(false));
+    map.set(lower_opts, mir_type.KEY_REFERENCE, false);
+    map.set(lower_opts, mir_type.KEY_HOST_OVERRIDES, js_reg.emit_js_host_overrides(false));
     mir_prog := lower.lower_program(checked_val, lower_opts);
     emit_opts := map.new();
-    map.set(emit_opts, "reference", false);
-    map.set(emit_opts, "program_only", false);
+    map.set(emit_opts, emit_type.KEY_REFERENCE, false);
+    map.set(emit_opts, emit_type.KEY_PROGRAM_ONLY, false);
     return emit_js.emit_js_from_mir(mir_prog, emit_opts);
 }
 
@@ -71,11 +76,11 @@ fn bootstrap_compile_with(root, compiler, source, output) {
         args = list.of(source, output);
     }
     result := process.capture(command, args, root, list.new());
-    if map.get(result, "status") != 0 {
+    if proc_type.get_status(result) != 0 {
         bootstrap_fail(
-            "compile failed with " + command + " (" + number.to_text(map.get(result, "status")) + "): "
-            + text.from_bytes(map.get(result, "stdout")) + text.from_bytes(map.get(result, "stderr"))
-            + text.from_bytes(map.get(result, "error"))
+            "compile failed with " + command + " (" + number.to_text(proc_type.get_status(result)) + "): "
+            + text.from_bytes(proc_type.get_stdout(result)) + text.from_bytes(proc_type.get_stderr(result))
+            + text.from_bytes(proc_type.get_error(result))
         );
     }
     return 0;
@@ -86,8 +91,8 @@ fn bootstrap_run(root, path) {
     args := list.new();
     list.set(args, 0, path);
     result := process.capture("node", args, root, list.new());
-    if map.get(result, "status") != 0 {
-        bootstrap_fail("run failed: " + text.from_bytes(map.get(result, "stderr")));
+    if proc_type.get_status(result) != 0 {
+        bootstrap_fail("run failed: " + text.from_bytes(proc_type.get_stderr(result)));
     }
     return 0;
 }
@@ -101,13 +106,8 @@ fn bootstrap_executable(root, path) {
 
 /// Run a child command and stop on failure.
 fn bootstrap_step(root, label, command, args, directory) {
-    options := map.new();
-    map.set(options, "command", command);
-    map.set(options, "arguments", args);
-    map.set(options, "directory", directory);
-    map.set(options, "mode", "inherit");
-    result := process.spawn(options);
-    if map.get(result, "status") != 0 {
+    result := process.spawn(proc_type.new_spawn_inherit(command, args, directory));
+    if proc_type.get_status(result) != 0 {
         bootstrap_fail(label + " failed");
     }
     return 0;
@@ -140,7 +140,7 @@ fn bootstrap_clean_all(root) {
         bootstrap_fail("invalid JSON: " + versions_path);
     }
     versions := res.get_value(versions_result);
-    package_name := "mini-" + map.get(versions, "group") + "-v" + map.get(versions, "vscode") + ".vsix";
+    package_name := "mini-" + cases_type.get_group(versions) + "-v" + map.get(versions, "vscode") + ".vsix";
     output_directory := fpath.join(root, "dist/rebuild");
     fpath.directory_create(output_directory);
     package_path := fpath.join(output_directory, package_name);

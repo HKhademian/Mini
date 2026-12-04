@@ -10,7 +10,9 @@ process := import "core/process";
 text := import "core/text";
 diag := import "compiler/diagnostic";
 project_config := import "compiler/project-config";
+config_type := import "compiler/type/config";
 check_source := import "tools/check-source";
+proc_type := import "tools/type/process";
 
 /// Report a command error and stop.
 fn fail(message) {
@@ -24,17 +26,17 @@ fn main(args) {
     explicit_stdlib := "";
     project_dir := "";
     pkg_roots := map.new();
-    lint_cfg := map.new();
+    lint_cfg := config_type.new_lint_config();
     positional := list.new();
     i := 0;
     while i < list.length(args) {
         arg := list.get(args, i);
         lint_hit := project_config.project_parse_lint_flag(args, i, lint_cfg);
-        if map.get(lint_hit, "matched") {
-            if map.get(lint_hit, "error") != "" {
-                fail(map.get(lint_hit, "error"));
+        if config_type.is_matched(lint_hit) {
+            if config_type.get_error(lint_hit) != "" {
+                fail(config_type.get_error(lint_hit));
             }
-            i = i + map.get(lint_hit, "advance");
+            i = i + config_type.get_advance(lint_hit);
         } else if arg == "--stdlib" && i + 1 < list.length(args) {
             explicit_stdlib = list.get(args, i + 1);
             i = i + 2;
@@ -43,10 +45,10 @@ fn main(args) {
             i = i + 2;
         } else if arg == "--pkg" && i + 1 < list.length(args) {
             parsed_pkg := project_config.project_parse_pkg_spec(list.get(args, i + 1));
-            if !map.get(parsed_pkg, "ok") {
+            if !config_type.is_ok(parsed_pkg) {
                 fail("invalid --pkg argument (expected NAME=DIR)");
             }
-            map.set(pkg_roots, map.get(parsed_pkg, "name"), map.get(parsed_pkg, "dir"));
+            map.set(pkg_roots, config_type.get_name(parsed_pkg), config_type.get_dir(parsed_pkg));
             i = i + 2;
         } else {
             list.push_back(positional, arg);
@@ -57,11 +59,11 @@ fn main(args) {
     if list.length(positional) == 0 {
         disc := project_config.project_discover_dir(project_dir, "");
         mf := project_config.project_load_manifest(disc);
-        if !map.get(mf, "ok") {
-            fail(map.get(mf, "error"));
+        if !config_type.is_ok(mf) {
+            fail(config_type.get_error(mf));
         }
-        if map.get(mf, "found") && map.get(mf, "entry") != "" {
-            path = map.get(mf, "entry");
+        if config_type.is_found(mf) && config_type.get_entry(mf) != "" {
+            path = config_type.get_entry(mf);
         } else {
             fail("usage: mini-check [--docs | SOURCE.mini | -]");
         }
@@ -88,18 +90,14 @@ fn main(args) {
     if path != "-" {
         base = path;
     }
-    extra_opts := map.new();
-    map.set(extra_opts, "stdlib", explicit_stdlib);
-    map.set(extra_opts, "project", project_dir);
-    map.set(extra_opts, "pkg_roots", pkg_roots);
-    map.set(extra_opts, "lint", lint_cfg);
+    extra_opts := proc_type.new_check_source_opts(explicit_stdlib, project_dir, pkg_roots, lint_cfg);
     checked := check_source.check_source_text_opts(source, name, base, map.new(), extra_opts);
-    diags := map.get(checked, "diagnostics");
+    diags := proc_type.get_diagnostics(checked);
     if list.length(diags) > 0 {
         io.write_error(diag.diag_format_all(diags));
     }
-    deny_warnings := map.has(lint_cfg, "deny_warnings") && map.get(lint_cfg, "deny_warnings");
-    if !map.get(checked, "ok") || (deny_warnings && list.length(diags) > 0) {
+    deny_warnings := config_type.has_deny_warnings(lint_cfg) && config_type.get_deny_warnings(lint_cfg);
+    if !proc_type.is_ok(checked) || (deny_warnings && list.length(diags) > 0) {
         process.exit(1);
     }
     return 0;

@@ -1,5 +1,4 @@
 io := import "core/io";
-map := import "core/map";
 str := import "core/text";
 list := import "core/list";
 process := import "core/process";
@@ -8,6 +7,8 @@ project := import "util/project";
 file := import "core/file";
 res := import "util/result";
 path := import "core/path";
+proc_type := import "./type/process";
+cases_type := import "./type/cases";
 
 /// Locate the repository root for direct or `mini run` invocation.
 fn ci_root() {
@@ -24,23 +25,17 @@ fn ci_root() {
 
 /// Run a command, forward its streams, and stop on failure.
 fn ci_run(root, command, args, directory) {
-    options := map.new();
-    map.set(options, "command", command);
-    map.set(options, "arguments", args);
-    map.set(options, "mode", "capture");
-    map.set(options, "directory", directory);
-    map.set(options, "timeout", 0);
-    result := process.spawn(options);
-    stdout := str.from_bytes(map.get(result, "stdout"));
-    stderr := str.from_bytes(map.get(result, "stderr"));
+    result := process.spawn(proc_type.new_spawn_capture(command, args, directory, 0));
+    stdout := str.from_bytes(proc_type.get_stdout(result));
+    stderr := str.from_bytes(proc_type.get_stderr(result));
     if str.length(stdout) > 0 {
         io.write(stdout);
     }
     if str.length(stderr) > 0 {
         io.write_error(stderr);
     }
-    if map.get(result, "status") != 0 {
-        process.exit(map.get(result, "status"));
+    if proc_type.get_status(result) != 0 {
+        process.exit(proc_type.get_status(result));
     }
     return 0;
 }
@@ -102,7 +97,7 @@ fn ci_publish(root) {
         ci_fail("invalid JSON: " + manifest_path);
     }
     manifest := res.get_value(parsed);
-    if map.get(manifest, "tag") != tag {
+    if cases_type.get_tag(manifest) != tag {
         ci_fail("manifest tag does not match " + tag);
     }
     files := path.directory_list(directory);
@@ -116,10 +111,10 @@ fn ci_publish(root) {
     list.set(args, list.length(args), "--verify-tag");
     list.set(args, list.length(args), "--latest=false");
     list.set(args, list.length(args), "--title");
-    list.set(args, list.length(args), map.get(manifest, "title"));
+    list.set(args, list.length(args), cases_type.get_title(manifest));
     list.set(args, list.length(args), "--notes-file");
     list.set(args, list.length(args), path.join(directory, "RELEASE-NOTES.md"));
-    version := map.get(map.get(manifest, "releasedComponent"), "version");
+    version := cases_type.get_version(cases_type.get_released_component(manifest));
     if str.find(version, "-") >= 0 {
         list.set(args, list.length(args), "--prerelease");
     }

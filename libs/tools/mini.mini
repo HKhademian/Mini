@@ -11,6 +11,9 @@ project := import "util/project";
 file := import "core/file";
 result := import "util/result";
 project_config := import "compiler/project-config";
+config_type := import "compiler/type/config";
+proc_type := import "./type/process";
+cases_type := import "./type/cases";
 
 MINI_CMD_PREFIX := "mini-";
 MINI_EXT := ".mini";
@@ -28,7 +31,7 @@ fn mini_compiler(root) {
         io.write_error("invalid JSON: " + path + "\n");
         process.exit(1);
     }
-    return map.get(result.get_value(parsed), "entry");
+    return cases_type.get_entry(result.get_value(parsed));
 }
 
 /// Return the sibling native binary directory when running as a native C11 CLI executable, else "".
@@ -50,11 +53,7 @@ fn mini_native_bin_dir() {
 
 /// Spawn a native sibling binary in the caller's current working directory.
 fn mini_spawn_native(bin_path, args) {
-    options := map.new();
-    map.set(options, "command", bin_path);
-    map.set(options, "arguments", args);
-    map.set(options, "mode", "inherit");
-    return map.get(process.spawn(options), "status");
+    return proc_type.get_status(process.spawn(proc_type.new_spawn_inherit(bin_path, args, "")));
 }
 
 /// Return the version registry.
@@ -88,13 +87,13 @@ fn mini_tag(root, component) {
     if component == "language" {
         prefix = "lang";
     }
-    return prefix + "-v" + map.get(current, "group") + "-v" + map.get(current, component);
+    return prefix + "-v" + cases_type.get_group(current) + "-v" + map.get(current, component);
 }
 
 /// Print the shared group version and every assigned component version.
 fn mini_print_all_versions(root) {
     current := mini_versions(root);
-    group := map.get(current, "group");
+    group := cases_type.get_group(current);
     io.write_line("group " + group);
     order := list.of(
         "mini",
@@ -162,14 +161,11 @@ fn spawn_node_tool(root, tool, args, use_root_dir) {
         list.push_back(command_args, list.get(args, position));
         position = position + 1;
     }
-    options := map.new();
-    map.set(options, "command", "node");
-    map.set(options, "arguments", command_args);
+    directory := "";
     if use_root_dir {
-        map.set(options, "directory", root);
+        directory = root;
     }
-    map.set(options, "mode", "inherit");
-    return map.get(process.spawn(options), "status");
+    return proc_type.get_status(process.spawn(proc_type.new_spawn_inherit("node", command_args, directory)));
 }
 
 /// Run a generated tool with inherited standard streams in the repo root.
@@ -312,13 +308,14 @@ fn run_compile_command(root, native_dir, args) {
     source := "";
     if list.length(rest) == 0 {
         mf := project_config.project_load_manifest(project_config.project_discover_dir(project_dir, ""));
-        if !map.get(mf, "ok") {
-            return mini_usage(map.get(mf, "error"));
+        if !config_type.is_ok(mf) {
+            return mini_usage(config_type.get_error(mf));
         }
-        if map.get(mf, "found") && map.get(mf, "entry") != "" {
-            source = map.get(mf, "entry");
-            if !explicit_target && (map.get(mf, "target") == "js" || map.get(mf, "target") == "c") {
-                target = map.get(mf, "target");
+        if config_type.is_found(mf) && config_type.get_entry(mf) != "" {
+            source = config_type.get_entry(mf);
+            mf_target := config_type.get_target(mf);
+            if !explicit_target && (mf_target == cases_type.TARGET_JS || mf_target == cases_type.TARGET_C) {
+                target = mf_target;
                 explicit_target = true;
             }
         } else {

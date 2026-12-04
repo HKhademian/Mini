@@ -1,6 +1,5 @@
 io := import "core/io";
 value := import "core/value";
-map := import "core/map";
 text := import "core/text";
 list := import "core/list";
 process := import "core/process";
@@ -9,6 +8,8 @@ project := import "util/project";
 file := import "core/file";
 res := import "util/result";
 fpath := import "core/path";
+proc_type := import "./type/process";
+cases_type := import "./type/cases";
 
 /// Report a build failure and stop.
 fn build_fail(message) {
@@ -40,7 +41,7 @@ fn build_compiler(root) {
     if res.is_fail(parsed) {
         build_fail("invalid JSON: " + path);
     }
-    return map.get(res.get_value(parsed), "entry");
+    return cases_type.get_entry(res.get_value(parsed));
 }
 
 /// Compile one tool source and return its generated text.
@@ -49,9 +50,9 @@ fn build_compile(root, compiler, source) {
     output := fpath.join(work, "tool.generated.js");
     args := list.of(compiler, fpath.join(root, source), output);
     result := process.capture("node", args, root, list.new());
-    if map.get(result, "status") != 0 {
+    if proc_type.get_status(result) != 0 {
         fpath.remove(work);
-        build_fail(source + " failed:\n" + text.from_bytes(map.get(result, "stderr")));
+        build_fail(source + " failed:\n" + text.from_bytes(proc_type.get_stderr(result)));
     }
     generated := file.read(output);
     fpath.remove(work);
@@ -60,9 +61,9 @@ fn build_compile(root, compiler, source) {
 
 /// Return launcher text for a manifest entry.
 fn build_launcher(launcher) {
-    if value.kind(map.get(launcher, "tool")) == "text" {
+    if value.kind(cases_type.get_tool(launcher)) == "text" {
         return "#!/usr/bin/env node\nimport { pathToFileURL } from 'node:url';\nimport { join } from 'node:path';\n"
-            + "await import(pathToFileURL(join(import.meta.dirname, '..', '" + map.get(launcher, "tool") + "')).href);\n";
+            + "await import(pathToFileURL(join(import.meta.dirname, '..', '" + cases_type.get_tool(launcher) + "')).href);\n";
     }
     return "#!/usr/bin/env node\nimport { pathToFileURL } from 'node:url';\nimport { join } from 'node:path';\n"
         + "await import(pathToFileURL(join(import.meta.dirname, '..', 'dist/mini.js')).href);\n";
@@ -72,23 +73,23 @@ fn build_launcher(launcher) {
 fn build_all(root) {
     manifest := build_manifest(root);
     compiler := build_compiler(root);
-    tools := map.get(manifest, "tools");
+    tools := cases_type.get_tools(manifest);
     chmod_args := list.of("755");
     position := 0;
     while position < list.length(tools) {
         tool := list.get(tools, position);
-        generated := build_compile(root, compiler, map.get(tool, "source"));
-        target := fpath.join(root, map.get(tool, "generated"));
+        generated := build_compile(root, compiler, cases_type.get_source(tool));
+        target := fpath.join(root, cases_type.get_generated(tool));
         fpath.directory_create(fpath.parent(target));
         file.write(target, generated);
         list.push_back(chmod_args, target);
         position = position + 1;
     }
-    launchers := map.get(manifest, "launchers");
+    launchers := cases_type.get_launchers(manifest);
     position = 0;
     while position < list.length(launchers) {
         launcher := list.get(launchers, position);
-        name := "bin/" + map.get(launcher, "name");
+        name := "bin/" + cases_type.get_name(launcher);
         launcher_path := fpath.join(root, name);
         file.write(launcher_path, build_launcher(launcher));
         list.push_back(chmod_args, launcher_path);
@@ -104,22 +105,22 @@ fn build_all(root) {
 fn build_check(root) {
     manifest := build_manifest(root);
     compiler := build_compiler(root);
-    tools := map.get(manifest, "tools");
+    tools := cases_type.get_tools(manifest);
     position := 0;
     while position < list.length(tools) {
         tool := list.get(tools, position);
-        target := fpath.join(root, map.get(tool, "generated"));
-        generated := build_compile(root, compiler, map.get(tool, "source"));
+        target := fpath.join(root, cases_type.get_generated(tool));
+        generated := build_compile(root, compiler, cases_type.get_source(tool));
         if !fpath.is_exists(target) || file.read(target) != generated {
-            build_fail(map.get(tool, "generated") + " is stale; run dist/build.js");
+            build_fail(cases_type.get_generated(tool) + " is stale; run dist/build.js");
         }
         position = position + 1;
     }
-    launchers := map.get(manifest, "launchers");
+    launchers := cases_type.get_launchers(manifest);
     position = 0;
     while position < list.length(launchers) {
         launcher := list.get(launchers, position);
-        name := "bin/" + map.get(launcher, "name");
+        name := "bin/" + cases_type.get_name(launcher);
         if !fpath.is_exists(fpath.join(root, name)) || file.read(fpath.join(root, name)) != build_launcher(launcher) {
             build_fail(name + " is stale; run dist/build.js");
         }
@@ -132,17 +133,17 @@ fn build_check(root) {
 fn build_native_tool(root, compiler, source, out_bin) {
     work := fpath.temp_directory();
     c_path := fpath.join(work, "tool.c");
-    compile_args := list.of(compiler, "--target", "c", fpath.join(root, source), c_path);
+    compile_args := list.of(compiler, "--target", cases_type.TARGET_C, fpath.join(root, source), c_path);
     compiled := process.capture("node", compile_args, root, list.new());
-    if map.get(compiled, "status") != 0 {
+    if proc_type.get_status(compiled) != 0 {
         fpath.remove(work);
-        build_fail(source + " C emission failed:\n" + text.from_bytes(map.get(compiled, "stderr")));
+        build_fail(source + " C emission failed:\n" + text.from_bytes(proc_type.get_stderr(compiled)));
     }
     cc_args := list.of("-std=c11", "-O3", c_path, "-o", out_bin);
     built := process.capture("cc", cc_args, root, list.new());
-    if map.get(built, "status") != 0 {
+    if proc_type.get_status(built) != 0 {
         fpath.remove(work);
-        build_fail(source + " C build failed:\n" + text.from_bytes(map.get(built, "stderr")));
+        build_fail(source + " C build failed:\n" + text.from_bytes(proc_type.get_stderr(built)));
     }
     fpath.remove(work);
     return 0;
@@ -165,7 +166,10 @@ fn build_native(root, out_dir) {
         fpath.remove(docs_dst);
     }
     fpath.copy(fpath.join(root, "docs"), docs_dst);
-    file.write(fpath.join(config_dir, "versions.json"), file.read(fpath.join(root, "config/versions.json")));
+    file.write(
+        fpath.join(config_dir, "versions.json"),
+        file.read(fpath.join(root, "config/versions.json"))
+    );
 
     specs := list.of(
         list.of("tools/compiler.mini", "compile"),

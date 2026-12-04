@@ -8,6 +8,10 @@ diag := import "compiler/diagnostic";
 modules := import "compiler/modules";
 project_config := import "compiler/project-config";
 check := import "compiler/check";
+check_type := import "compiler/type/check";
+config_type := import "compiler/type/config";
+module_type := import "compiler/type/module";
+proc_type := import "./type/process";
 
 /// Validate Mini source text in-process with explicit project/root options.
 fn check_source_text_opts(source, name, base, sources_map, extra_opts) {
@@ -27,20 +31,20 @@ fn check_source_text_opts(source, name, base, sources_map, extra_opts) {
     project_dir := "";
     cli_pkg_roots := map.new();
     if value.is_map(extra_opts) {
-        if map.has(extra_opts, "stdlib") {
-            explicit_stdlib = map.get(extra_opts, "stdlib");
+        if proc_type.has_stdlib(extra_opts) {
+            explicit_stdlib = proc_type.get_stdlib(extra_opts);
         }
-        if map.has(extra_opts, "project") {
-            project_dir = map.get(extra_opts, "project");
+        if proc_type.has_project(extra_opts) {
+            project_dir = proc_type.get_project(extra_opts);
         }
-        if map.has(extra_opts, "pkg_roots") {
-            cli_pkg_roots = map.get(extra_opts, "pkg_roots");
+        if proc_type.has_pkg_roots(extra_opts) {
+            cli_pkg_roots = proc_type.get_pkg_roots(extra_opts);
         }
     }
     discovered := project_config.project_discover_dir(project_dir, base);
     manifest := project_config.project_load_manifest(discovered);
-    extra_libs := map.get(manifest, "libs");
-    pkg_roots := map.copy(map.get(manifest, "packages"));
+    extra_libs := config_type.get_libs(manifest);
+    pkg_roots := map.copy(config_type.get_packages(manifest));
     if value.is_map(cli_pkg_roots) {
         keys := map.keys(cli_pkg_roots);
         k := 0;
@@ -52,48 +56,41 @@ fn check_source_text_opts(source, name, base, sources_map, extra_opts) {
     }
 
     opts := map.new();
-    map.set(opts, "read_disk", true);
-    map.set(opts, "libs_root", project_config.project_resolve_stdlib(explicit_stdlib));
-    map.set(opts, "extra_libs", extra_libs);
-    map.set(opts, "pkg_roots", pkg_roots);
-    map.set(opts, "display_name", name);
+    map.set(opts, module_type.KEY_READ_DISK, true);
+    map.set(opts, module_type.KEY_LIBS_ROOT, project_config.project_resolve_stdlib(explicit_stdlib));
+    map.set(opts, module_type.KEY_EXTRA_LIBS, extra_libs);
+    map.set(opts, module_type.KEY_PKG_ROOTS, pkg_roots);
+    map.set(opts, module_type.KEY_DISPLAY_NAME, name);
     loaded := modules.modules_load(entry_path, sources, opts);
-    all_diags := list.copy(map.get(loaded, "diagnostics"));
-    program := map.get(loaded, "program");
+    all_diags := list.copy(module_type.get_diagnostics(loaded));
+    program := module_type.get_program(loaded);
     checked := 0;
-    if map.get(loaded, "ok") {
-        check_opts := map.new();
+    if module_type.is_ok(loaded) {
+        check_opts := config_type.new_lint_config();
         warn_enabled := true;
         cli_lint := 0;
-        if value.is_map(extra_opts) {
-            if map.has(extra_opts, "lint") {
-                cli_lint = map.get(extra_opts, "lint");
-                if value.is_map(cli_lint) && map.has(cli_lint, "warn") {
-                    warn_enabled = map.get(cli_lint, "warn");
-                }
+        if value.is_map(extra_opts) && proc_type.has_lint(extra_opts) {
+            cli_lint = proc_type.get_lint(extra_opts);
+            if value.is_map(cli_lint) && config_type.has_warn(cli_lint) {
+                warn_enabled = config_type.get_warn(cli_lint);
             }
         }
-        map.set(check_opts, "warn", warn_enabled);
+        config_type.set_warn(check_opts, warn_enabled);
         project_config.project_apply_lint_opts(
             check_opts,
-            map.get(manifest, "lint"),
+            config_type.get_lint(manifest),
             cli_lint,
             check.DEFAULT_LINT_MAX_FN_LINES,
             check.DEFAULT_LINT_MAX_FN_SYMBOLS
         );
         checked_res := check.check_program(program, check_opts);
-        checked = map.get(checked_res, "checked");
-        c_diags := map.get(checked_res, "diagnostics");
+        checked = check_type.get_checked(checked_res);
+        c_diags := check_type.get_diagnostics(checked_res);
         i := 0;
         while i < list.length(c_diags) {
             list.push_back(all_diags, list.get(c_diags, i));
             i = i + 1;
         }
     }
-    out := map.new();
-    map.set(out, "ok", !diag.diag_has_errors(all_diags));
-    map.set(out, "program", program);
-    map.set(out, "checked", checked);
-    map.set(out, "diagnostics", all_diags);
-    return out;
+    return proc_type.new_check_source_result(!diag.diag_has_errors(all_diags), program, checked, all_diags);
 }

@@ -9,12 +9,13 @@ io := import "core/io";
 fs := import "core/file";
 json := import "core/json";
 list := import "core/list";
-map := import "core/map";
 number := import "core/number";
 process := import "core/process";
 text := import "core/text";
 res := import "util/result";
 cases := import "./cases";
+cases_type := import "./type/cases";
+proc_type := import "./type/process";
 path := import "core/path";
 project := import "util/project";
 
@@ -27,14 +28,14 @@ fn test_run(root, filter, file, candidate, verbose, mute, jobs, report_workers) 
             io.write_error(res.get_message(loaded) + "\n");
             process.exit(1);
         }
-        list.set(fixtures, 0, map.get(loaded, "fixture"));
+        list.set(fixtures, 0, cases_type.get_fixture(loaded));
     } else {
         selected := cases.case_load_cases(filter, root);
         if res.is_fail(selected) {
             io.write_error(res.get_message(selected) + "\n");
             process.exit(1);
         }
-        fixtures = map.get(selected, "fixtures");
+        fixtures = cases_type.get_fixtures(selected);
     }
     if candidate != "" {
         return test_candidate(fixtures, root, candidate, verbose, mute, jobs, report_workers);
@@ -45,35 +46,33 @@ fn test_run(root, filter, file, candidate, verbose, mute, jobs, report_workers) 
     fixture_index := 0;
     while fixture_index < list.length(fixtures) {
         fixture := list.get(fixtures, fixture_index);
-        definition := map.get(fixture, "definition");
-        scenarios := map.get(definition, "cases");
+        definition := cases_type.get_definition(fixture);
+        scenarios := cases_type.get_cases(definition);
         scenario_index := 0;
         while scenario_index < list.length(scenarios) {
             scenario := list.get(scenarios, scenario_index);
-            id := map.get(definition, "id");
-            name := map.get(scenario, "name");
-            if map.has(definition, "pending") {
+            id := cases_type.get_id(definition);
+            name := cases_type.get_name(scenario);
+            if cases_type.has_pending(definition) {
                 pending = pending + 1;
+                reason := cases_type.get_pending(definition);
                 if !verbose && !mute {
-                    io.write_line("PENDING " + id + "/" + name + ": " + map.get(definition, "pending"));
+                    io.write_line("PENDING " + id + "/" + name + ": " + reason);
                 }
-                task := map.new();
-                map.set(task, "kind", "pending");
-                map.set(task, "label", id + "/" + name);
-                map.set(task, "message", map.get(definition, "pending"));
-                list.set(tasks, list.length(tasks), task);
+                list.set(tasks, list.length(tasks), cases_type.new_pending_task(id + "/" + name, reason));
             } else {
                 count = count + 1;
-                task := map.new();
-                map.set(task, "kind", "case");
-                map.set(task, "file", map.get(fixture, "path"));
-                map.set(task, "scenario", scenario_index);
-                map.set(task, "compiler", candidate);
-                map.set(task, "label", id + "/" + name);
-                if id == "tooling.test" {
-                    map.set(task, "serial", true);
-                }
-                list.set(tasks, list.length(tasks), task);
+                list.set(
+                    tasks,
+                    list.length(tasks),
+                    cases_type.new_case_task(
+                        cases_type.get_path(fixture),
+                        scenario_index,
+                        candidate,
+                        id + "/" + name,
+                        id == "tooling.test"
+                    )
+                );
             }
             scenario_index = scenario_index + 1;
         }
@@ -100,36 +99,36 @@ fn test_candidate(fixtures, root, compiler, verbose, mute, jobs, report_workers)
     fixture_index := 0;
     while fixture_index < list.length(fixtures) {
         fixture := list.get(fixtures, fixture_index);
-        definition := map.get(fixture, "definition");
-        kind := map.get(definition, "kind");
-        if kind == "tool" {
+        definition := cases_type.get_definition(fixture);
+        kind := cases_type.get_kind(definition);
+        if kind == cases_type.KIND_TOOL {
             tools = tools + 1;
+        } else if cases_type.has_pending(definition) {
+            pending = pending + 1;
+            id := cases_type.get_id(definition);
+            reason := cases_type.get_pending(definition);
+            if !verbose && !mute {
+                io.write_line("PENDING " + id + ": " + reason);
+            }
+            list.set(tasks, list.length(tasks), cases_type.new_pending_task(id, reason));
         } else {
-            if map.has(definition, "pending") {
-                pending = pending + 1;
-                if !verbose && !mute {
-                    io.write_line("PENDING " + map.get(definition, "id") + ": " + map.get(definition, "pending"));
-                }
-                task := map.new();
-                map.set(task, "kind", "pending");
-                map.set(task, "label", map.get(definition, "id"));
-                map.set(task, "message", map.get(definition, "pending"));
-                list.set(tasks, list.length(tasks), task);
-            } else {
-                scenarios := map.get(definition, "cases");
-                scenario_index := 0;
-                while scenario_index < list.length(scenarios) {
-                    scenario := list.get(scenarios, scenario_index);
-                    task := map.new();
-                    map.set(task, "kind", "case");
-                    map.set(task, "file", map.get(fixture, "path"));
-                    map.set(task, "scenario", scenario_index);
-                    map.set(task, "compiler", compiler);
-                    map.set(task, "label", map.get(definition, "id") + "/" + map.get(scenario, "name"));
-                    list.set(tasks, list.length(tasks), task);
-                    count = count + 1;
-                    scenario_index = scenario_index + 1;
-                }
+            scenarios := cases_type.get_cases(definition);
+            scenario_index := 0;
+            while scenario_index < list.length(scenarios) {
+                scenario := list.get(scenarios, scenario_index);
+                list.set(
+                    tasks,
+                    list.length(tasks),
+                    cases_type.new_case_task(
+                        cases_type.get_path(fixture),
+                        scenario_index,
+                        compiler,
+                        cases_type.get_id(definition) + "/" + cases_type.get_name(scenario),
+                        false
+                    )
+                );
+                count = count + 1;
+                scenario_index = scenario_index + 1;
             }
         }
         fixture_index = fixture_index + 1;
@@ -159,11 +158,7 @@ fn test_units(root, filter, verbose, mute, jobs, report_workers) {
     while position < list.length(entries) {
         name := list.get(entries, position);
         if text.ends_with(name, ".test.mini") && (filter == "" || text.find(name, filter) >= 0) {
-            task := map.new();
-            map.set(task, "kind", "unit");
-            map.set(task, "name", name);
-            map.set(task, "label", name);
-            list.set(tasks, list.length(tasks), task);
+            list.set(tasks, list.length(tasks), cases_type.new_unit_task(name));
         }
         position = position + 1;
     }
@@ -179,16 +174,16 @@ fn test_units(root, filter, verbose, mute, jobs, report_workers) {
 
 /// Run one queued worker, returning its structured result.
 fn test_worker(task, root) {
-    if map.get(task, "kind") == "case" {
-        loaded := cases.case_load_case(map.get(task, "file"));
+    if cases_type.get_kind(task) == cases_type.TASK_CASE {
+        loaded := cases.case_load_case(cases_type.get_file(task));
         if res.is_fail(loaded) {
             return loaded;
         }
-        fixture := map.get(loaded, "fixture");
-        scenario := list.get(map.get(map.get(fixture, "definition"), "cases"), map.get(task, "scenario"));
-        return cases.case_verify_scenario(fixture, scenario, root, map.get(task, "compiler"));
+        fixture := cases_type.get_fixture(loaded);
+        scenario := list.get(cases_type.get_cases(cases_type.get_definition(fixture)), cases_type.get_scenario(task));
+        return cases.case_verify_scenario(fixture, scenario, root, cases_type.get_compiler(task));
     }
-    return test_unit_one(root, map.get(task, "name"));
+    return test_unit_one(root, cases_type.get_name(task));
 }
 
 /// Compile and run one unit-test file.
@@ -209,14 +204,14 @@ fn test_unit_one(root, name) {
         compile_args = list.of(source, output);
     }
     compiled := process.capture(compile_command, compile_args, root, list.new());
-    if map.get(compiled, "status") != 0 {
+    if proc_type.get_status(compiled) != 0 {
         path.remove(work);
-        return res.fail(text.from_bytes(map.get(compiled, "stderr")));
+        return res.fail(text.from_bytes(proc_type.get_stderr(compiled)));
     }
     result := process.capture("node", list.of(output, root), root, list.new());
     path.remove(work);
-    if map.get(result, "status") != 0 {
-        return res.fail(text.from_bytes(map.get(result, "stderr")));
+    if proc_type.get_status(result) != 0 {
+        return res.fail(text.from_bytes(proc_type.get_stderr(result)));
     }
     return res.ok();
 }
@@ -230,30 +225,22 @@ fn test_run_tasks(tasks, root, jobs, progress, report_failures, report_workers) 
     }
     request_path := path.join(work, "request.json");
     results_path := path.join(work, "results.json");
-    request := map.new();
-    map.set(request, "jobs", jobs);
     worker := process.env("MINI_TEST_WORKER");
     if worker == "" {
         worker = path.join(root, "dist/test.js");
     }
-    map.set(request, "script", worker);
-    map.set(request, "tasks", tasks);
-    map.set(request, "progress", progress);
-    map.set(request, "reportFailures", report_failures);
-    map.set(request, "reportWorkers", report_workers);
+    request := cases_type.new_pool_request(jobs, worker, tasks, progress, report_failures, report_workers);
     fs.write(request_path, json.text(request));
-    options := map.new();
-    map.set(options, "command", "node");
-    map.set(
-        options,
-        "arguments",
-        list.of(path.join(root, "tools/dev/test-pool.ts"), request_path, results_path)
+    result := process.spawn(
+        proc_type.new_spawn_inherit(
+            "node",
+            list.of(path.join(root, "tools/dev/test-pool.ts"), request_path, results_path),
+            ""
+        )
     );
-    map.set(options, "mode", "inherit");
-    result := process.spawn(options);
-    if map.get(result, "status") != 0 {
+    if proc_type.get_status(result) != 0 {
         path.remove(work);
-        message := "test worker pool failed: " + map.get(result, "error");
+        message := "test worker pool failed: " + proc_type.get_error(result);
         io.write_error("FAIL test worker pool: " + message + "\n");
         return test_failed_results(tasks, message);
     }
@@ -276,10 +263,7 @@ fn test_failed_results(tasks, message) {
     failed := list.new();
     position := 0;
     while position < list.length(tasks) {
-        outcome := map.new();
-        map.set(outcome, "status", 1);
-        map.set(outcome, "error", message);
-        list.set(failed, position, outcome);
+        list.set(failed, position, cases_type.new_pool_fail(message));
         position = position + 1;
     }
     return failed;
@@ -292,24 +276,24 @@ fn test_report_results(tasks, results, verbose, failures_reported) {
     while position < list.length(tasks) {
         task := list.get(tasks, position);
         outcome := list.get(results, position);
-        if map.get(task, "kind") == "pending" {
+        if cases_type.get_kind(task) == cases_type.TASK_PENDING {
             if verbose {
-                io.write_line("PENDING " + map.get(task, "label") + ": " + map.get(task, "message"));
+                io.write_line("PENDING " + cases_type.get_label(task) + ": " + cases_type.get_message(task));
             }
         } else {
             worker_result := res.fail("worker did not return a result");
-            if map.get(outcome, "status") == 0 {
-                parsed := json.value(map.get(outcome, "stdout"));
+            if cases_type.get_status(outcome) == 0 {
+                parsed := json.value(cases_type.get_stdout(outcome));
                 if res.is_ok(parsed) {
                     worker_result = res.get_value(parsed);
                 }
             }
-            label := map.get(task, "label");
+            label := cases_type.get_label(task);
             if !res.is_ok(worker_result) {
                 failed = failed + 1;
-                message := map.get(outcome, "stderr");
+                message := cases_type.get_stderr(outcome);
                 if message == "" {
-                    message = map.get(outcome, "error");
+                    message = cases_type.get_error(outcome);
                 }
                 if message == "" {
                     message = res.get_message(worker_result);
@@ -317,10 +301,8 @@ fn test_report_results(tasks, results, verbose, failures_reported) {
                 if !failures_reported || verbose {
                     io.write_error("FAIL " + label + ": " + message + "\n");
                 }
-            } else {
-                if verbose {
-                    io.write_line("PASS " + label);
-                }
+            } else if verbose {
+                io.write_line("PASS " + label);
             }
         }
         position = position + 1;

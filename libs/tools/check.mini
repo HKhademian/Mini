@@ -15,6 +15,9 @@ res := import "util/result";
 cases := import "./cases";
 links := import "./links";
 fpath := import "core/path";
+proc_type := import "./type/process";
+cases_type := import "./type/cases";
+links_type := import "./type/links";
 
 VERSION_PART_COUNT := 3;
 MIN_NODE_MAJOR := 22;
@@ -31,12 +34,7 @@ fn check_fail(message) {
 
 /// Run a command with inherited standard streams.
 fn check_inherit(command, args, directory) {
-    options := map.new();
-    map.set(options, "command", command);
-    map.set(options, "arguments", args);
-    map.set(options, "directory", directory);
-    map.set(options, "mode", "inherit");
-    return process.spawn(options);
+    return process.spawn(proc_type.new_spawn_inherit(command, args, directory));
 }
 
 /// Return whether text is decimal digits without a leading zero unless zero.
@@ -139,10 +137,10 @@ fn check_document(path, links_index) {
                     raw_target := list.get(targets, t_idx);
                     if str.starts_with(raw_target, "mini:") {
                         resolved := links.links_resolve(links_index, raw_target);
-                        if !map.get(resolved, "ok") {
+                        if !links_type.is_ok(resolved) {
                             check_fail(
                                 "invalid mini link in " + path + ":" + number.to_text(position + 1) + ": "
-                                + raw_target + " (" + map.get(resolved, "error") + ")"
+                                + raw_target + " (" + links_type.get_error(resolved) + ")"
                             );
                         }
                     } else {
@@ -206,8 +204,8 @@ fn check_documents(directory, links_index) {
                         if list.length(doc_errors) > 0 {
                             first_err := list.get(doc_errors, 0);
                             check_fail(
-                                "invalid mini link in " + path + ":" + number.to_text(map.get(first_err, "line")) + ": "
-                                + map.get(first_err, "target") + " (" + map.get(first_err, "error") + ")"
+                                "invalid mini link in " + path + ":" + number.to_text(links_type.get_line(first_err)) + ": "
+                                + links_type.get_target(first_err) + " (" + links_type.get_error(first_err) + ")"
                             );
                         }
                     }
@@ -281,9 +279,9 @@ fn check_sample_cases(root, fixtures) {
     position := 0;
     while position < list.length(fixtures) {
         fixture := list.get(fixtures, position);
-        definition := map.get(fixture, "definition");
-        if map.get(definition, "kind") != "tool" {
-            source := fpath.resolve(fpath.parent(map.get(fixture, "path")), map.get(definition, "source"));
+        definition := cases_type.get_definition(fixture);
+        if cases_type.get_kind(definition) != cases_type.KIND_TOOL {
+            source := fpath.resolve(fpath.parent(cases_type.get_path(fixture)), cases_type.get_source(definition));
             map.set(covered, source, true);
         }
         position = position + 1;
@@ -348,7 +346,7 @@ fn check_versions(root) {
     if !check_same_list(list.sorted(map.keys(current)), list.sorted(expected)) {
         check_fail("invalid version registry keys");
     }
-    group := map.get(current, "group");
+    group := cases_type.get_group(current);
     if !val.is_text(group) || !check_plain_version(group) {
         check_fail("group requires MAJOR.MINOR.PATCH");
     }
@@ -356,7 +354,7 @@ fn check_versions(root) {
     while position < list.length(expected) {
         key := list.get(expected, position);
         version := map.get(current, key);
-        if key != "group" && !val.is_number(version) && !val.is_text(version) {
+        if key != cases_type.KEY_GROUP && !val.is_number(version) && !val.is_text(version) {
             check_fail("invalid version: " + key);
         }
         if val.is_text(version) && !check_product_version(version) {
@@ -366,7 +364,7 @@ fn check_versions(root) {
     }
     editor := check_json(fpath.join(root, "editors/vscode/package.json"));
     lock := check_json(fpath.join(root, "editors/vscode/package-lock.json"));
-    editor_version := map.get(editor, "version");
+    editor_version := cases_type.get_version(editor);
     lock_package := map.get(map.get(lock, "packages"), "");
     if editor_version != map.get(current, "vscode") {
         check_fail("VS Code version must match the registry");
@@ -374,10 +372,10 @@ fn check_versions(root) {
     if str.find(editor_version, "-") >= 0 {
         check_fail("VS Code versions require plain MAJOR.MINOR.PATCH");
     }
-    if map.get(lock, "version") != editor_version {
+    if cases_type.get_version(lock) != editor_version {
         check_fail("VS Code lockfile version differs");
     }
-    if map.get(lock_package, "version") != editor_version {
+    if cases_type.get_version(lock_package) != editor_version {
         check_fail("VS Code lockfile package version differs");
     }
     return 0;
@@ -388,7 +386,7 @@ fn check_node(root) {
     args := list.new();
     list.set(args, 0, "-v");
     result := process.capture("node", args, root, list.new());
-    version := str.from_bytes(map.get(result, "stdout"));
+    version := str.from_bytes(proc_type.get_stdout(result));
     if !str.starts_with(version, "v") {
         check_fail("use Node 22.18.0 or newer");
     }
@@ -409,14 +407,14 @@ fn check_repository(root, docs_only) {
     if !docs_only {
         tsc := list.of(fpath.join(root, "node_modules/typescript/bin/tsc"), "--noEmit");
         typed := check_inherit("node", tsc, root);
-        if map.get(typed, "status") != 0 {
-            process.exit(map.get(typed, "status"));
+        if proc_type.get_status(typed) != 0 {
+            process.exit(proc_type.get_status(typed));
         }
     }
     tools := list.of(fpath.join(root, "dist/build.js"), "--check");
     verified_tools := check_inherit("node", tools, root);
-    if map.get(verified_tools, "status") != 0 {
-        process.exit(map.get(verified_tools, "status"));
+    if proc_type.get_status(verified_tools) != 0 {
+        process.exit(proc_type.get_status(verified_tools));
     }
     seed := fpath.join(root, "bin/bootstrap");
     generated_seed := fpath.join(root, "dist/bootstrap.js");
@@ -429,7 +427,7 @@ fn check_repository(root, docs_only) {
     if res.is_fail(loaded) {
         check_fail(res.get_message(loaded));
     }
-    check_sample_cases(root, map.get(loaded, "fixtures"));
+    check_sample_cases(root, cases_type.get_fixtures(loaded));
     links_index := links.links_build_index(root);
     check_documents(root, links_index);
     check_portable_paths(root);
@@ -438,14 +436,14 @@ fn check_repository(root, docs_only) {
         check_fail("self-hosted bootstrap unavailable; promote a generated compiler");
     }
     active := check_json(fpath.join(root, "config/compiler.json"));
-    if map.get(active, "entry") != map.get(bootstrap, "compiler") {
+    if cases_type.get_entry(active) != cases_type.get_compiler(bootstrap) {
         check_fail("active compiler must be the generated bootstrap");
     }
     verify := list.of(fpath.join(root, "dist/verify.js"), "--root", root);
     verified := process.capture("node", verify, root, list.new());
-    if map.get(verified, "status") != 0 {
-        io.write_error(str.from_bytes(map.get(verified, "stderr")));
-        process.exit(map.get(verified, "status"));
+    if proc_type.get_status(verified) != 0 {
+        io.write_error(str.from_bytes(proc_type.get_stderr(verified)));
+        process.exit(proc_type.get_status(verified));
     }
     io.write_line("Repository checks and bootstrap fixed point passed.");
     return 0;

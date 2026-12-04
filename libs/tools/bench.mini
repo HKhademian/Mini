@@ -4,16 +4,16 @@
 
 io := import "core/io";
 json := import "core/json";
-map := import "core/map";
 text := import "core/text";
 list := import "core/list";
 file := import "core/file";
 hash := import "core/hash";
 time := import "core/time";
 process := import "core/process";
-project := import "util/project";
 res := import "util/result";
 cases := import "./cases";
+cases_type := import "./type/cases";
+proc_type := import "./type/process";
 fpath := import "core/path";
 
 /// Report a benchmark error and stop.
@@ -34,15 +34,13 @@ fn bench_half(value) {
     return half;
 }
 
-/// Return a sorted copy of numeric samples.
-
 /// Return the compiler source hash from configuration.
 fn bench_compiler_hash(root) {
     parsed := json.value(file.read(fpath.join(root, "config/compiler.json")));
     if res.is_fail(parsed) {
         bench_fail("invalid config/compiler.json");
     }
-    sources := map.get(res.get_value(parsed), "sources");
+    sources := cases_type.get_sources(res.get_value(parsed));
     parts := list.new();
     position := 0;
     while position < list.length(sources) {
@@ -60,10 +58,8 @@ fn bench_commit(root) {
     }
     args := list.of("rev-parse", "HEAD");
     result := process.capture("git", args, root, list.new());
-    return text.chomp(text.from_bytes(map.get(result, "stdout")));
+    return text.chomp(text.from_bytes(proc_type.get_stdout(result)));
 }
-
-/// Remove trailing line-ending characters.
 
 /// Run benchmark cases and return the number of report rows written.
 fn bench_run(root, output, filter) {
@@ -74,18 +70,18 @@ fn bench_run(root, output, filter) {
     if res.is_fail(selected) {
         bench_fail(res.get_message(selected));
     }
-    fixtures := map.get(selected, "fixtures");
+    fixtures := cases_type.get_fixtures(selected);
     results := list.new();
     fixture_index := 0;
     while fixture_index < list.length(fixtures) {
         fixture := list.get(fixtures, fixture_index);
-        definition := map.get(fixture, "definition");
-        if map.has(definition, "benchmark") {
-            settings := map.get(definition, "benchmark");
-            warmups := map.get(settings, "warmups");
-            sample_count := map.get(settings, "samples");
+        definition := cases_type.get_definition(fixture);
+        if cases_type.has_benchmark(definition) {
+            settings := cases_type.get_benchmark(definition);
+            warmups := cases_type.get_warmups(settings);
+            sample_count := cases_type.get_samples(settings);
             identity := cases.case_case_identity(fixture, root);
-            scenarios := map.get(definition, "cases");
+            scenarios := cases_type.get_cases(definition);
             scenario_index := 0;
             while scenario_index < list.length(scenarios) {
                 scenario := list.get(scenarios, scenario_index);
@@ -109,14 +105,15 @@ fn bench_run(root, output, filter) {
                     sample_index = sample_index + 1;
                 }
                 sorted := list.sorted(samples);
-                row := map.new();
-                map.set(row, "id", map.get(definition, "id"));
-                map.set(row, "scenario", map.get(scenario, "name"));
-                map.set(row, "kind", map.get(definition, "kind"));
-                map.set(row, "identity", identity);
-                map.set(row, "warmups", warmups);
-                map.set(row, "milliseconds", samples);
-                map.set(row, "medianMilliseconds", list.get(sorted, bench_half(list.length(sorted))));
+                row := cases_type.new_bench_row(
+                    cases_type.get_id(definition),
+                    cases_type.get_name(scenario),
+                    cases_type.get_kind(definition),
+                    identity,
+                    warmups,
+                    samples,
+                    list.get(sorted, bench_half(list.length(sorted)))
+                );
                 list.set(results, list.length(results), row);
                 scenario_index = scenario_index + 1;
             }
@@ -127,18 +124,18 @@ fn bench_run(root, output, filter) {
         bench_fail("no benchmark cases selected");
     }
     versions_parsed := json.value(file.read(fpath.join(root, "config/versions.json")));
-    report := map.new();
-    map.set(report, "commit", bench_commit(root));
+    versions_val := 0;
     if res.is_ok(versions_parsed) {
-        map.set(report, "versions", res.get_value(versions_parsed));
+        versions_val = res.get_value(versions_parsed);
     }
-    map.set(report, "compiler", bench_compiler_hash(root));
-    map.set(
-        report,
-        "scope",
-        "fresh-process wall time including startup, IO, verification, and compilation for program cases"
+    report := cases_type.new_bench_report(
+        bench_commit(root),
+        res.is_ok(versions_parsed),
+        versions_val,
+        bench_compiler_hash(root),
+        "fresh-process wall time including startup, IO, verification, and compilation for program cases",
+        results
     );
-    map.set(report, "results", results);
     fpath.directory_create(fpath.parent(output));
     file.write(output, json.text(report) + "\n");
     return list.length(results);

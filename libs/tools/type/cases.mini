@@ -1,0 +1,728 @@
+/// Typed record accessors, field keys, and enums for case fixtures, test pool, bench, verify, build, and release.
+
+list := import "core/list";
+map := import "core/map";
+res := import "util/result";
+
+// Case kind enum
+KIND_TOOL := "tool";
+KIND_FEATURE := "feature";
+KIND_REJECT := "reject";
+KIND_COMPILE := "compile";
+KIND_SAMPLE := "sample";
+KIND_EXAMPLE := "example";
+
+// Target enum
+TARGET_JS := "js";
+TARGET_C := "c";
+
+// Test worker task kind enum
+TASK_CASE := "case";
+TASK_PENDING := "pending";
+TASK_UNIT := "unit";
+
+// Case manifest, fixture, stream, and scenario keys
+KEY_ID := "id";
+KEY_KIND := "kind";
+KEY_TARGET := "target";
+KEY_PENDING := "pending";
+KEY_TOOL := "tool";
+KEY_SOURCE := "source";
+KEY_SOURCES := "sources";
+KEY_FEATURES := "features";
+KEY_CASES := "cases";
+KEY_NAME := "name";
+KEY_EXIT_CODE := "exitCode";
+KEY_ARGS := "args";
+KEY_STDIN := "stdin";
+KEY_STDOUT := "stdout";
+KEY_STDERR := "stderr";
+KEY_INPUT_FILES := "inputFiles";
+KEY_OUTPUT_FILES := "outputFiles";
+KEY_ARTIFACT := "artifact";
+KEY_ARTIFACTS := "artifacts";
+KEY_WORKSPACE := "workspace";
+KEY_TAG := "tag";
+KEY_ANNOTATED := "annotated";
+KEY_FILES := "files";
+KEY_TEXT := "text";
+KEY_BYTES := "bytes";
+KEY_FILE := "file";
+KEY_HASH := "hash";
+KEY_PATH := "path";
+KEY_DEFINITION := "definition";
+KEY_FIXTURE := "fixture";
+KEY_FIXTURES := "fixtures";
+KEY_DIRECTORY := "directory";
+KEY_RESULT := "result";
+KEY_RESULTS := "results";
+KEY_MESSAGE := "message";
+KEY_MANIFEST := "manifest";
+KEY_STREAMS := "streams";
+
+// Test runner & worker pool keys
+KEY_LABEL := "label";
+KEY_SCENARIO := "scenario";
+KEY_COMPILER := "compiler";
+KEY_SERIAL := "serial";
+KEY_JOBS := "jobs";
+KEY_SCRIPT := "script";
+KEY_TASKS := "tasks";
+KEY_PROGRESS := "progress";
+KEY_REPORT_FAILURES := "reportFailures";
+KEY_REPORT_WORKERS := "reportWorkers";
+KEY_STATUS := "status";
+KEY_ERROR := "error";
+KEY_VERBOSE := "verbose";
+KEY_MUTE := "mute";
+KEY_CLEAN_ARGS := "clean_args";
+
+// Verify, benchmark, build, and release keys
+KEY_GENERATIONS := "generations";
+KEY_COMPILER_PATH := "compiler_path";
+KEY_EXAMPLE := "example";
+KEY_BENCHMARK := "benchmark";
+KEY_WARMUPS := "warmups";
+KEY_SAMPLES := "samples";
+KEY_IDENTITY := "identity";
+KEY_MILLISECONDS := "milliseconds";
+KEY_MEDIAN_MS := "medianMilliseconds";
+KEY_COMMIT := "commit";
+KEY_VERSIONS := "versions";
+KEY_SCOPE := "scope";
+KEY_ENTRY := "entry";
+KEY_TOOLS := "tools";
+KEY_GENERATED := "generated";
+KEY_LAUNCHERS := "launchers";
+KEY_COMPONENT := "component";
+KEY_GROUP := "group";
+KEY_VERSION := "version";
+KEY_SHA256 := "sha256";
+KEY_BOOTSTRAP := "bootstrap";
+KEY_SCHEMA_VERSION := "schemaVersion";
+KEY_TITLE := "title";
+KEY_COMPONENT_VERSIONS := "componentVersions";
+KEY_RELEASED_COMPONENT := "releasedComponent";
+KEY_NODE := "node";
+KEY_VSIX := "vsix";
+
+// Constructors
+
+/// Construct an ok result carrying a decoded byte list.
+fn new_bytes_ok(bytes) {
+    out := res.ok();
+    map.set(out, KEY_BYTES, bytes);
+    return out;
+}
+
+/// Construct a loaded case fixture record {path, definition}.
+fn new_fixture(fixture_path, definition) {
+    fixture := map.new();
+    map.set(fixture, KEY_PATH, fixture_path);
+    map.set(fixture, KEY_DEFINITION, definition);
+    return fixture;
+}
+
+/// Construct an ok result carrying one loaded fixture.
+fn new_fixture_ok(fixture) {
+    out := res.ok();
+    map.set(out, KEY_FIXTURE, fixture);
+    return out;
+}
+
+/// Construct an ok result carrying a list of loaded fixtures.
+fn new_fixtures_ok(fixtures) {
+    out := res.ok();
+    map.set(out, KEY_FIXTURES, fixtures);
+    return out;
+}
+
+/// Construct an ok result carrying a prepared workspace directory.
+fn new_dir_ok(directory) {
+    out := res.ok();
+    map.set(out, KEY_DIRECTORY, directory);
+    return out;
+}
+
+/// Construct an ok scenario execution bundle {result, workspace, artifact}.
+fn new_exec_ok(proc_result, workspace, artifact) {
+    out := res.ok();
+    map.set(out, KEY_RESULT, proc_result);
+    map.set(out, KEY_WORKSPACE, workspace);
+    map.set(out, KEY_ARTIFACT, artifact);
+    return out;
+}
+
+/// Construct an ok scenario verification result carrying the artifact hash.
+fn new_artifact_ok(artifact) {
+    out := res.ok();
+    map.set(out, KEY_ARTIFACT, artifact);
+    return out;
+}
+
+/// Construct a case identity record {manifest, source, streams}.
+fn new_identity(manifest_hash, source_hash, streams) {
+    ident := map.new();
+    map.set(ident, KEY_MANIFEST, manifest_hash);
+    map.set(ident, KEY_SOURCE, source_hash);
+    map.set(ident, KEY_STREAMS, streams);
+    return ident;
+}
+
+/// Construct a per-scenario stream-hash entry for case identity.
+fn new_stream_identity(name, stdin_hash, stdout_hash, stderr_hash) {
+    entry := map.new();
+    map.set(entry, KEY_NAME, name);
+    map.set(entry, KEY_STDIN, stdin_hash);
+    map.set(entry, KEY_STDOUT, stdout_hash);
+    map.set(entry, KEY_STDERR, stderr_hash);
+    return entry;
+}
+
+/// Construct a pending test-pool task.
+fn new_pending_task(label, message) {
+    task := map.new();
+    map.set(task, KEY_KIND, TASK_PENDING);
+    map.set(task, KEY_LABEL, label);
+    map.set(task, KEY_MESSAGE, message);
+    return task;
+}
+
+/// Construct a case-scenario test-pool task.
+fn new_case_task(file_path, scenario_idx, compiler, label, serial) {
+    task := map.new();
+    map.set(task, KEY_KIND, TASK_CASE);
+    map.set(task, KEY_FILE, file_path);
+    map.set(task, KEY_SCENARIO, scenario_idx);
+    map.set(task, KEY_COMPILER, compiler);
+    map.set(task, KEY_LABEL, label);
+    if serial {
+        map.set(task, KEY_SERIAL, true);
+    }
+    return task;
+}
+
+/// Construct a unit-test worker task.
+fn new_unit_task(name) {
+    task := map.new();
+    map.set(task, KEY_KIND, TASK_UNIT);
+    map.set(task, KEY_NAME, name);
+    map.set(task, KEY_LABEL, name);
+    return task;
+}
+
+/// Construct a worker-pool request payload.
+fn new_pool_request(jobs, worker_script, tasks, progress, report_failures, report_workers) {
+    req := map.new();
+    map.set(req, KEY_JOBS, jobs);
+    map.set(req, KEY_SCRIPT, worker_script);
+    map.set(req, KEY_TASKS, tasks);
+    map.set(req, KEY_PROGRESS, progress);
+    map.set(req, KEY_REPORT_FAILURES, report_failures);
+    map.set(req, KEY_REPORT_WORKERS, report_workers);
+    return req;
+}
+
+/// Construct a failed worker-pool outcome placeholder.
+fn new_pool_fail(message) {
+    outcome := map.new();
+    map.set(outcome, KEY_STATUS, 1);
+    map.set(outcome, KEY_ERROR, message);
+    return outcome;
+}
+
+/// Construct a parsed test CLI options bundle.
+fn new_test_cli_cfg(verbose, mute, jobs, clean_args) {
+    cfg := map.new();
+    map.set(cfg, KEY_VERBOSE, verbose);
+    map.set(cfg, KEY_MUTE, mute);
+    map.set(cfg, KEY_JOBS, jobs);
+    map.set(cfg, KEY_CLEAN_ARGS, clean_args);
+    return cfg;
+}
+
+/// Construct a bootstrap generation verification result.
+fn new_verify_gens(generations, compiler_path) {
+    out := map.new();
+    map.set(out, KEY_GENERATIONS, generations);
+    map.set(out, KEY_COMPILER_PATH, compiler_path);
+    return out;
+}
+
+/// Construct a bootstrap example verification result.
+fn new_verify_example(example_ident, artifacts) {
+    out := map.new();
+    map.set(out, KEY_EXAMPLE, example_ident);
+    map.set(out, KEY_ARTIFACTS, artifacts);
+    return out;
+}
+
+/// Construct the final bootstrap verification JSON record.
+fn new_verify_record(source_hash, compiler_hash, generations, example_ident, artifacts) {
+    rec := map.new();
+    map.set(rec, KEY_SOURCE, source_hash);
+    map.set(rec, KEY_COMPILER, compiler_hash);
+    map.set(rec, KEY_GENERATIONS, generations);
+    map.set(rec, KEY_EXAMPLE, example_ident);
+    map.set(rec, KEY_ARTIFACTS, artifacts);
+    return rec;
+}
+
+/// Construct one benchmark report row.
+fn new_bench_row(id, scenario_name, kind, identity, warmups, samples, median_ms) {
+    row := map.new();
+    map.set(row, KEY_ID, id);
+    map.set(row, KEY_SCENARIO, scenario_name);
+    map.set(row, KEY_KIND, kind);
+    map.set(row, KEY_IDENTITY, identity);
+    map.set(row, KEY_WARMUPS, warmups);
+    map.set(row, KEY_MILLISECONDS, samples);
+    map.set(row, KEY_MEDIAN_MS, median_ms);
+    return row;
+}
+
+/// Construct a benchmark JSON report.
+fn new_bench_report(commit, has_versions, versions, compiler_hash, scope, results) {
+    report := map.new();
+    map.set(report, KEY_COMMIT, commit);
+    if has_versions {
+        map.set(report, KEY_VERSIONS, versions);
+    }
+    map.set(report, KEY_COMPILER, compiler_hash);
+    map.set(report, KEY_SCOPE, scope);
+    map.set(report, KEY_RESULTS, results);
+    return report;
+}
+
+/// Construct a selected release component tag metadata record.
+fn new_release_selected(component, group, version) {
+    sel := map.new();
+    map.set(sel, KEY_COMPONENT, component);
+    map.set(sel, KEY_GROUP, group);
+    map.set(sel, KEY_VERSION, version);
+    return sel;
+}
+
+/// Construct a release asset record {file, sha256}.
+fn new_release_asset(file_name, sha256) {
+    asset := map.new();
+    map.set(asset, KEY_FILE, file_name);
+    map.set(asset, KEY_SHA256, sha256);
+    return asset;
+}
+
+/// Construct a staged release source & bootstrap verification bundle.
+fn new_release_staged(source_dir, bootstrap_record) {
+    out := map.new();
+    map.set(out, KEY_SOURCE, source_dir);
+    map.set(out, KEY_BOOTSTRAP, bootstrap_record);
+    return out;
+}
+
+/// Construct a packaged release manifest record.
+fn new_release_manifest(
+    schema_version,
+    title,
+    tag,
+    commit,
+    group,
+    current,
+    released,
+    active_entry,
+    active_sources,
+    active_example,
+    compiler_hash,
+    node_ver,
+    bootstrap,
+    vsix
+) {
+    active_copy := map.new();
+    map.set(active_copy, KEY_ENTRY, active_entry);
+    map.set(active_copy, KEY_SOURCES, active_sources);
+    map.set(active_copy, KEY_EXAMPLE, active_example);
+    map.set(active_copy, KEY_HASH, compiler_hash);
+
+    manifest := map.new();
+    map.set(manifest, KEY_SCHEMA_VERSION, schema_version);
+    map.set(manifest, KEY_TITLE, title);
+    map.set(manifest, KEY_TAG, tag);
+    map.set(manifest, KEY_COMMIT, commit);
+    map.set(manifest, KEY_GROUP, group);
+    map.set(manifest, KEY_COMPONENT_VERSIONS, current);
+    map.set(manifest, KEY_RELEASED_COMPONENT, released);
+    map.set(manifest, KEY_COMPILER, active_copy);
+    map.set(manifest, KEY_NODE, node_ver);
+    map.set(manifest, KEY_BOOTSTRAP, bootstrap);
+    map.set(manifest, KEY_VSIX, vsix);
+    return manifest;
+}
+
+/// Construct a release_run ok result {ok, stdout, stderr}.
+fn new_run_streams_ok(stdout_bytes, stderr_bytes) {
+    done := res.ok();
+    map.set(done, KEY_STDOUT, stdout_bytes);
+    map.set(done, KEY_STDERR, stderr_bytes);
+    return done;
+}
+
+// Accessors
+
+/// Return the bytes list from a stream_bytes ok result or stream object.
+fn get_bytes(rec) {
+    return map.get(rec, KEY_BYTES);
+}
+
+/// Return the fixture from a case_load_case result.
+fn get_fixture(loaded) {
+    return map.get(loaded, KEY_FIXTURE);
+}
+
+/// Return the fixtures list from a case_load_cases result.
+fn get_fixtures(loaded) {
+    return map.get(loaded, KEY_FIXTURES);
+}
+
+/// Return the path on a fixture record.
+fn get_path(fixture) {
+    return map.get(fixture, KEY_PATH);
+}
+
+/// Return the manifest definition map on a fixture record.
+fn get_definition(fixture) {
+    return map.get(fixture, KEY_DEFINITION);
+}
+
+/// Return the case id on a definition or row.
+fn get_id(rec) {
+    return map.get(rec, KEY_ID);
+}
+
+/// Return the kind string on a definition or task.
+fn get_kind(rec) {
+    return map.get(rec, KEY_KIND);
+}
+
+/// Return whether a definition specifies a target.
+fn has_target(def) {
+    return map.has(def, KEY_TARGET);
+}
+
+/// Return the target string ("js" or "c") on a definition.
+fn get_target(def) {
+    return map.get(def, KEY_TARGET);
+}
+
+/// Return whether a definition is marked pending.
+fn has_pending(def) {
+    return map.has(def, KEY_PENDING);
+}
+
+/// Return the pending reason string on a definition.
+fn get_pending(def) {
+    return map.get(def, KEY_PENDING);
+}
+
+/// Return the tool binary name on a tool definition or launcher manifest entry.
+fn get_tool(rec) {
+    return map.get(rec, KEY_TOOL);
+}
+
+/// Return the source path on a definition, tool manifest entry, or staged release.
+fn get_source(rec) {
+    return map.get(rec, KEY_SOURCE);
+}
+
+/// Return the scenarios list (`cases`) on a case definition.
+fn get_cases(def) {
+    return map.get(def, KEY_CASES);
+}
+
+/// Return the name on a scenario, tag, task, or launcher.
+fn get_name(rec) {
+    return map.get(rec, KEY_NAME);
+}
+
+/// Return the expected exitCode on a scenario.
+fn get_exit_code(scenario) {
+    return map.get(scenario, KEY_EXIT_CODE);
+}
+
+/// Return whether a scenario specifies `args`.
+fn has_args(scenario) {
+    return map.has(scenario, KEY_ARGS);
+}
+
+/// Return the `args` list on a scenario.
+fn get_args(scenario) {
+    return map.get(scenario, KEY_ARGS);
+}
+
+/// Return the `stdin` stream on a scenario.
+fn get_stdin(scenario) {
+    return map.get(scenario, KEY_STDIN);
+}
+
+/// Return the `stdout` stream or captured output.
+fn get_stdout(rec) {
+    return map.get(rec, KEY_STDOUT);
+}
+
+/// Return the `stderr` stream or captured output.
+fn get_stderr(rec) {
+    return map.get(rec, KEY_STDERR);
+}
+
+/// Return whether a scenario specifies `artifact`.
+fn has_artifact(scenario) {
+    return map.has(scenario, KEY_ARTIFACT);
+}
+
+/// Return the `artifact` stream or hash.
+fn get_artifact(rec) {
+    return map.get(rec, KEY_ARTIFACT);
+}
+
+/// Set the `artifact` hash on a stream identity entry.
+fn set_artifact(entry, h) {
+    map.set(entry, KEY_ARTIFACT, h);
+    return entry;
+}
+
+/// Return whether a scenario specifies `inputFiles`.
+fn has_input_files(scenario) {
+    return map.has(scenario, KEY_INPUT_FILES);
+}
+
+/// Return the `inputFiles` map on a scenario.
+fn get_input_files(scenario) {
+    return map.get(scenario, KEY_INPUT_FILES);
+}
+
+/// Set `inputFiles` hashes on a stream identity entry.
+fn set_input_files(entry, hashes) {
+    map.set(entry, KEY_INPUT_FILES, hashes);
+    return entry;
+}
+
+/// Return whether a scenario specifies `outputFiles`.
+fn has_output_files(scenario) {
+    return map.has(scenario, KEY_OUTPUT_FILES);
+}
+
+/// Return the `outputFiles` map on a scenario.
+fn get_output_files(scenario) {
+    return map.get(scenario, KEY_OUTPUT_FILES);
+}
+
+/// Set `outputFiles` hashes on a stream identity entry.
+fn set_output_files(entry, hashes) {
+    map.set(entry, KEY_OUTPUT_FILES, hashes);
+    return entry;
+}
+
+/// Return whether a scenario specifies `workspace`.
+fn has_workspace(scenario) {
+    return map.has(scenario, KEY_WORKSPACE);
+}
+
+/// Return the workspace mode or directory path.
+fn get_workspace(rec) {
+    return map.get(rec, KEY_WORKSPACE);
+}
+
+/// Set the retained workspace path on a failed C scenario result.
+fn set_workspace(rec, dir) {
+    map.set(rec, KEY_WORKSPACE, dir);
+    return rec;
+}
+
+/// Set the message field on a failed scenario result.
+fn set_message(rec, msg) {
+    map.set(rec, KEY_MESSAGE, msg);
+    return rec;
+}
+
+/// Return the message field on a pending task.
+fn get_message(rec) {
+    return map.get(rec, KEY_MESSAGE);
+}
+
+/// Return whether a scenario specifies a git `tag`.
+fn has_tag(scenario) {
+    return map.has(scenario, KEY_TAG);
+}
+
+/// Return the `tag` object on a scenario or manifest.
+fn get_tag(rec) {
+    return map.get(rec, KEY_TAG);
+}
+
+/// Return whether a scenario tag is annotated.
+fn is_annotated(tag) {
+    return map.get(tag, KEY_ANNOTATED);
+}
+
+/// Return whether a scenario specifies expected `files`.
+fn has_files(scenario) {
+    return map.has(scenario, KEY_FILES);
+}
+
+/// Return the expected `files` list on a scenario.
+fn get_files(scenario) {
+    return map.get(scenario, KEY_FILES);
+}
+
+/// Return the `directory` path from a prepared workspace result.
+fn get_directory(rec) {
+    return map.get(rec, KEY_DIRECTORY);
+}
+
+/// Return the process `result` on a scenario execution bundle.
+fn get_result(rec) {
+    return map.get(rec, KEY_RESULT);
+}
+
+/// Return the `file` path on a case task or release asset.
+fn get_file(rec) {
+    return map.get(rec, KEY_FILE);
+}
+
+/// Return the `scenario` index on a case task.
+fn get_scenario(task) {
+    return map.get(task, KEY_SCENARIO);
+}
+
+/// Return the `compiler` path on a case task or bootstrap config.
+fn get_compiler(rec) {
+    return map.get(rec, KEY_COMPILER);
+}
+
+/// Return the `label` on a test task.
+fn get_label(task) {
+    return map.get(task, KEY_LABEL);
+}
+
+/// Return the `status` on a pool outcome.
+fn get_status(outcome) {
+    return map.get(outcome, KEY_STATUS);
+}
+
+/// Return the `error` on a pool outcome.
+fn get_error(outcome) {
+    return map.get(outcome, KEY_ERROR);
+}
+
+/// Return `verbose` on test CLI cfg.
+fn is_verbose(cfg) {
+    return map.get(cfg, KEY_VERBOSE);
+}
+
+/// Return `mute` on test CLI cfg.
+fn is_mute(cfg) {
+    return map.get(cfg, KEY_MUTE);
+}
+
+/// Return `jobs` on test CLI cfg.
+fn get_jobs(cfg) {
+    return map.get(cfg, KEY_JOBS);
+}
+
+/// Return `clean_args` on test CLI cfg.
+fn get_clean_args(cfg) {
+    return map.get(cfg, KEY_CLEAN_ARGS);
+}
+
+/// Return `generations` on a verify_generations result.
+fn get_generations(rec) {
+    return map.get(rec, KEY_GENERATIONS);
+}
+
+/// Return `compiler_path` on a verify_generations result.
+fn get_compiler_path(rec) {
+    return map.get(rec, KEY_COMPILER_PATH);
+}
+
+/// Return `example` on a verify_example result or compiler config.
+fn get_example(rec) {
+    return map.get(rec, KEY_EXAMPLE);
+}
+
+/// Return `artifacts` on a verify_example result.
+fn get_artifacts(rec) {
+    return map.get(rec, KEY_ARTIFACTS);
+}
+
+/// Return whether a definition has a `benchmark` section.
+fn has_benchmark(def) {
+    return map.has(def, KEY_BENCHMARK);
+}
+
+/// Return the `benchmark` settings map on a definition.
+fn get_benchmark(def) {
+    return map.get(def, KEY_BENCHMARK);
+}
+
+/// Return `warmups` on benchmark settings.
+fn get_warmups(settings) {
+    return map.get(settings, KEY_WARMUPS);
+}
+
+/// Return `samples` count on benchmark settings.
+fn get_samples(settings) {
+    return map.get(settings, KEY_SAMPLES);
+}
+
+/// Return `sources` list on compiler config.
+fn get_sources(cfg) {
+    return map.get(cfg, KEY_SOURCES);
+}
+
+/// Return `entry` path on compiler config.
+fn get_entry(cfg) {
+    return map.get(cfg, KEY_ENTRY);
+}
+
+/// Return `tools` list on tools manifest.
+fn get_tools(manifest) {
+    return map.get(manifest, KEY_TOOLS);
+}
+
+/// Return `generated` path on a tool manifest entry.
+fn get_generated(tool) {
+    return map.get(tool, KEY_GENERATED);
+}
+
+/// Return `launchers` list on tools manifest.
+fn get_launchers(manifest) {
+    return map.get(manifest, KEY_LAUNCHERS);
+}
+
+/// Return `component` on a selected release tag.
+fn get_component(sel) {
+    return map.get(sel, KEY_COMPONENT);
+}
+
+/// Return `group` on a selected release tag or versions map.
+fn get_group(rec) {
+    return map.get(rec, KEY_GROUP);
+}
+
+/// Return `version` on a selected release tag or package manifest.
+fn get_version(rec) {
+    return map.get(rec, KEY_VERSION);
+}
+
+/// Return `bootstrap` record on a staged release bundle.
+fn get_bootstrap(staged) {
+    return map.get(staged, KEY_BOOTSTRAP);
+}
+
+/// Return `title` on a release manifest.
+fn get_title(manifest) {
+    return map.get(manifest, KEY_TITLE);
+}
+
+/// Return `releasedComponent` on a release manifest.
+fn get_released_component(manifest) {
+    return map.get(manifest, KEY_RELEASED_COMPONENT);
+}

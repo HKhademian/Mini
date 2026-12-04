@@ -14,7 +14,10 @@ file := import "core/file";
 hash := import "core/hash";
 process := import "core/process";
 res := import "util/result";
+symbols := import "compiler/type/symbols";
 cases := import "./cases";
+cases_type := import "./type/cases";
+proc_type := import "./type/process";
 path := import "core/path";
 
 BOOTSTRAP_GENERATIONS := 3;
@@ -45,12 +48,12 @@ fn load_bootstrap_config(root) {
         verify_fail("Self-hosted bootstrap unavailable: finish and promote the mini-written compiler first.");
     }
     parsed := json.value(file.read(bootstrap_path));
-    if res.is_fail(parsed) || val.kind(res.get_value(parsed)) != "map" {
+    if res.is_fail(parsed) || val.kind(res.get_value(parsed)) != symbols.VAL_MAP {
         verify_fail("invalid config/bootstrap.json");
     }
     config := res.get_value(parsed);
-    if verify_text(config, "compiler") == "" || verify_text(config, "source") == ""
-        || verify_text(config, "example") == "" {
+    if verify_text(config, cases_type.KEY_COMPILER) == "" || verify_text(config, cases_type.KEY_SOURCE) == ""
+        || verify_text(config, cases_type.KEY_EXAMPLE) == "" {
         verify_fail("bootstrap.json needs compiler, source, and example");
     }
     versions_parsed := json.value(file.read(path.join(root, "config/versions.json")));
@@ -58,8 +61,8 @@ fn load_bootstrap_config(root) {
         verify_fail("invalid config/versions.json");
     }
     current := res.get_value(versions_parsed);
-    if verify_text(current, "language") == "" || verify_text(current, "compiler") == ""
-        || verify_text(current, "bootstrap") == "" {
+    if verify_text(current, "language") == "" || verify_text(current, cases_type.KEY_COMPILER) == ""
+        || verify_text(current, cases_type.KEY_BOOTSTRAP) == "" {
         verify_fail("assign the language, compiler, and bootstrap versions before verifying the bootstrap");
     }
     return config;
@@ -74,10 +77,11 @@ fn verify_generations(work, source_path, seed_bytes) {
     while stage <= BOOTSTRAP_GENERATIONS {
         next := path.join(work, "compiler" + number.to_text(stage) + ".js");
         result := process.capture("node", list.of(previous, source_path, next), work, list.new());
-        if map.get(result, "status") != 0 {
+        if proc_type.get_status(result) != 0 {
             path.remove(work);
             verify_fail(
-                "bootstrap generation " + number.to_text(stage) + " failed: " + text.from_bytes(map.get(result, "stderr"))
+                "bootstrap generation " + number.to_text(stage) + " failed: "
+                + text.from_bytes(proc_type.get_stderr(result))
             );
         }
         output := file.read_bytes(next);
@@ -92,10 +96,7 @@ fn verify_generations(work, source_path, seed_bytes) {
         previous = next;
         stage = stage + 1;
     }
-    out := map.new();
-    map.set(out, "generations", generations);
-    map.set(out, "compiler_path", previous);
-    return out;
+    return cases_type.new_verify_gens(generations, previous);
 }
 
 /// Verify the configured bootstrap example case using the fixed-point compiler.
@@ -105,14 +106,14 @@ fn verify_example_case(root, work, example, compiler_path) {
         path.remove(work);
         verify_fail(res.get_message(loaded));
     }
-    fixture := map.get(loaded, "fixture");
-    definition := map.get(fixture, "definition");
-    if map.get(definition, "kind") != "example" {
+    fixture := cases_type.get_fixture(loaded);
+    definition := cases_type.get_definition(fixture);
+    if cases_type.get_kind(definition) != cases_type.KIND_EXAMPLE {
         path.remove(work);
         verify_fail("bootstrap example must be an example case");
     }
     artifacts := list.new();
-    scenarios := map.get(definition, "cases");
+    scenarios := cases_type.get_cases(definition);
     position := 0;
     while position < list.length(scenarios) {
         verified := cases.case_verify_scenario(fixture, list.get(scenarios, position), root, compiler_path);
@@ -120,20 +121,17 @@ fn verify_example_case(root, work, example, compiler_path) {
             path.remove(work);
             verify_fail(res.get_message(verified));
         }
-        list.push_back(artifacts, map.get(verified, "artifact"));
+        list.push_back(artifacts, cases_type.get_artifact(verified));
         position = position + 1;
     }
-    out := map.new();
-    map.set(out, "example", cases.case_case_identity(fixture, root));
-    map.set(out, "artifacts", artifacts);
-    return out;
+    return cases_type.new_verify_example(cases.case_case_identity(fixture, root), artifacts);
 }
 
 /// Verify the promoted bootstrap and return its JSON identity record.
 fn verify_bootstrap(root) {
     config := load_bootstrap_config(root);
-    source_path := path.join(root, verify_text(config, "source"));
-    seed_path := path.join(root, verify_text(config, "compiler"));
+    source_path := path.join(root, verify_text(config, cases_type.KEY_SOURCE));
+    seed_path := path.join(root, verify_text(config, cases_type.KEY_COMPILER));
     source_bytes := file.read_bytes(source_path);
     seed_bytes := file.read_bytes(seed_path);
     work := path.temp_directory();
@@ -143,13 +141,19 @@ fn verify_bootstrap(root) {
     path.copy(path.join(root, "libs"), path.join(work, "libs"));
     file.write(path.join(work, "package.json"), "{\"type\":\"module\"}\n");
     gen_res := verify_generations(work, source_path, seed_bytes);
-    ex_res := verify_example_case(root, work, verify_text(config, "example"), map.get(gen_res, "compiler_path"));
-    record := map.new();
-    map.set(record, "source", hash.sha256(source_bytes));
-    map.set(record, "compiler", hash.sha256(seed_bytes));
-    map.set(record, "generations", map.get(gen_res, "generations"));
-    map.set(record, "example", map.get(ex_res, "example"));
-    map.set(record, "artifacts", map.get(ex_res, "artifacts"));
+    ex_res := verify_example_case(
+        root,
+        work,
+        verify_text(config, cases_type.KEY_EXAMPLE),
+        cases_type.get_compiler_path(gen_res)
+    );
+    record := cases_type.new_verify_record(
+        hash.sha256(source_bytes),
+        hash.sha256(seed_bytes),
+        cases_type.get_generations(gen_res),
+        cases_type.get_example(ex_res),
+        cases_type.get_artifacts(ex_res)
+    );
     path.remove(work);
     return json.text(record) + "\n";
 }
