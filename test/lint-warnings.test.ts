@@ -107,6 +107,25 @@ test("mini check warns on long, complex, and undocumented functions with configu
     assert.match(styleRes.stderr, /warning: line has too many symbols \(\d+, max 20\)/);
     assert.doesNotMatch(styleRes.stderr, /function 'depth_four' is nested too deeply/);
 
+    // 5b. Unsorted imports warn by default in mini check and can be disabled with --no-sort-imports.
+    const impFile = join(work, "src/imports.mini");
+    writeFileSync(
+      impFile,
+      [
+        'str := import "core/text";',
+        'io := import "core/io";',
+        'io.write_line(str.trim(" hi "));',
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    const impRes = runMini(["check", impFile], work);
+    assert.equal(impRes.status, 0, impRes.stderr);
+    assert.match(impRes.stderr, /warning: imports are not sorted/);
+    const impOffRes = runMini(["check", "--no-sort-imports", impFile], work);
+    assert.equal(impOffRes.status, 0, impOffRes.stderr);
+    assert.doesNotMatch(impOffRes.stderr, /imports are not sorted/);
+
     // 6. mini.json "lint" settings override defaults and CLI flags override mini.json.
     writeFileSync(
       join(work, "mini.json"),

@@ -10,6 +10,7 @@ str := import "core/text";
 list := import "core/list";
 diag := import "mini/compiler/diagnostic";
 lexer := import "mini/compiler/lexer";
+lint := import "mini/compiler/lint";
 parser := import "mini/compiler/parser";
 lexer_type := import "mini/compiler/type/lexer";
 parser_type := import "mini/compiler/type/parser";
@@ -21,13 +22,97 @@ MAX_LINE_WIDTH := 100;
 INDENT_WIDTH := 4;
 INDENT_UNIT := "    ";
 
-/// Join completed output lines with LF and append one final newline.
-fn format_body(lines) {
-    if list.length(lines) == 0 {
+/// Extract canonical sort key from one formatted top-level import line, or "" if not an import line.
+fn format_import_line_key(line) {
+    marker := " := import \"";
+    idx := str.find(line, marker);
+    if idx <= 0 || str.starts_with(line, " ") || str.starts_with(line, "/") {
         return "";
     }
-    list.set(lines, list.length(lines), "");
-    return list.join("\n", lines);
+    alias := str.slice(line, 0, idx);
+    if str.find(alias, " ") >= 0 {
+        return "";
+    }
+    path_start := idx + str.length(marker);
+    rest := str.slice(line, path_start, str.length(line));
+    close_q := str.find(rest, "\";");
+    if close_q < 0 {
+        return "";
+    }
+    imp_path := str.slice(rest, 0, close_q);
+    return lint.import_sort_key(imp_path, alias);
+}
+
+/// Sort one collected run of top-level import lines by (libs/*, absolute, relative), then path.
+fn emit_sorted_import_run(run_lines, out) {
+    keys := list.new();
+    by_key := map.new();
+    i := 0;
+    while i < list.length(run_lines) {
+        line := list.get(run_lines, i);
+        u_key := format_import_line_key(line) + "\n" + number.to_text(i);
+        list.push_back(keys, u_key);
+        map.set(by_key, u_key, line);
+        i = i + 1;
+    }
+    sorted_keys := list.sorted_text(keys);
+    i = 0;
+    while i < list.length(sorted_keys) {
+        list.push_back(out, map.get(by_key, list.get(sorted_keys, i)));
+        i = i + 1;
+    }
+    return 0;
+}
+
+/// Return lines with contiguous top-level import blocks sorted canonically.
+fn format_sort_imports(lines) {
+    out := list.new();
+    n := list.length(lines);
+    i := 0;
+    while i < n {
+        line := list.get(lines, i);
+        if format_import_line_key(line) != "" {
+            run := list.of(line);
+            j := i + 1;
+            had_trailing_blank := false;
+            scanning := true;
+            while j < n && scanning {
+                next := list.get(lines, j);
+                if format_import_line_key(next) != "" {
+                    list.push_back(run, next);
+                    had_trailing_blank = false;
+                    j = j + 1;
+                } else if next == "" && j + 1 < n && format_import_line_key(list.get(lines, j + 1)) != "" {
+                    j = j + 1;
+                } else {
+                    if next == "" {
+                        had_trailing_blank = true;
+                        j = j + 1;
+                    }
+                    scanning = false;
+                }
+            }
+            emit_sorted_import_run(run, out);
+            if had_trailing_blank {
+                list.push_back(out, "");
+            }
+            i = j;
+        } else {
+            list.push_back(out, line);
+            i = i + 1;
+        }
+    }
+    return out;
+}
+
+/// Join completed output lines with LF and append one final newline.
+fn format_body(lines) {
+    sorted_lines := format_sort_imports(lines);
+    if list.length(sorted_lines) == 0 {
+        return "";
+    }
+    list.set(sorted_lines, list.length(sorted_lines), "");
+    return list.join("\n", sorted_lines);
 }
 
 /// Return whether token is a word-like token for spacing.
