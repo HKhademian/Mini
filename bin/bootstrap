@@ -999,15 +999,12 @@ function diag_new(severity = 0, phase = 0, token = 0, message = 0) {
 function diag_error(phase = 0, token = 0, message = 0) {
     return diag_new($mini_global($init_1, DIAG_ERROR, "DIAG_ERROR"), phase, token, message);
 }
-function diag_warning(phase = 0, token = 0, message = 0) {
-    return diag_new($mini_global($init_2, DIAG_WARNING, "DIAG_WARNING"), phase, token, message);
-}
 function diag_push_error(diagnostics = 0, phase = 0, token = 0, message = 0) {
     push_back(diagnostics, diag_error(phase, token, message));
     return 0;
 }
 function diag_push_warning(diagnostics = 0, phase = 0, token = 0, message = 0) {
-    push_back(diagnostics, diag_warning(phase, token, message));
+    push_back(diagnostics, diag_new($mini_global($init_2, DIAG_WARNING, "DIAG_WARNING"), phase, token, message));
     return 0;
 }
 function diag_has_errors(diagnostics = 0) {
@@ -1099,11 +1096,7 @@ function ast_derive(kind = 0, first = 0) {
     }
     return node;
 }
-function ast_finish(node = 0, token = 0) {
-    map_set(node, "end", map_get(token, "end"));
-    return node;
-}
-function ast_finish_node(node = 0, last = 0) {
+function ast_finish(node = 0, last = 0) {
     map_set(node, "end", map_get(last, "end"));
     return node;
 }
@@ -1660,7 +1653,7 @@ function parser_binary_node(left = 0, operator = 0, right = 0) {
     map_set(node, "operator_token", operator);
     map_set(node, "left", left);
     map_set(node, "right", right);
-    ast_finish_node(node, right);
+    ast_finish(node, right);
     return node;
 }
 function parser_expression(parser = 0) {
@@ -1764,7 +1757,7 @@ function parser_unary(parser = 0) {
         let node$7 = ast_node($mini_global($init_20, AST_UNARY, "AST_UNARY"), operator$5);
         map_set(node$7, "operator", "!");
         map_set(node$7, "operand", operand);
-        ast_finish_node(node$7, operand);
+        ast_finish(node$7, operand);
         return node$7;
     }
     return parser_primary(parser);
@@ -2059,7 +2052,7 @@ function parser_function(parser = 0, is_intrinsic = 0, marker = 0, doc = 0) {
     map_set(node$19, "body", body);
     map_set(node$19, "intrinsic_kind", intrinsic_kind);
     map_set(node$19, "doc", doc);
-    ast_finish_node(node$19, body);
+    ast_finish(node$19, body);
     return node$19;
 }
 function parse_import_stmt(parser = 0, doc = 0) {
@@ -2099,7 +2092,7 @@ function parse_while_stmt(parser = 0, token = 0) {
     map_set(node, "condition", cond);
     map_set(node, "condition_token", cond_token);
     map_set(node, "body", body);
-    ast_finish_node(node, body);
+    ast_finish(node, body);
     return node;
 }
 function parse_if_stmt(parser = 0, token = 0) {
@@ -2122,9 +2115,9 @@ function parse_if_stmt(parser = 0, token = 0) {
     map_set(node, "consequent", consequent);
     if ((alternate !== 0)) {
         map_set(node, "alternate", alternate);
-        ast_finish_node(node, alternate);
+        ast_finish(node, alternate);
     } else {
-        ast_finish_node(node, consequent);
+        ast_finish(node, consequent);
     }
     return node;
 }
@@ -5362,9 +5355,6 @@ function emit_js_build_slot_names(fn_rec = 0, reserved_names = 0) {
     }
     return slot_names;
 }
-function emit_js_indent(depth = 0) {
-    return repeat("    ", depth);
-}
 function emit_js_lowering_safe(form = 0, arg_count = 0) {
     if ((text_find(form, "{...}") >= 0)) {
         return true;
@@ -5519,7 +5509,7 @@ function emit_js_expr(ctx = 0, expr = 0, slot_names = 0) {
     return "0";
 }
 function emit_js_stmts(ctx = 0, stmts = 0, slot_names = 0, depth = 0, out = 0) {
-    let pad = emit_js_indent(depth);
+    let pad = repeat("    ", depth);
     let globals = map_get(ctx, "globals");
     let global_names = map_get(ctx, "global_names");
     let i = 0;
@@ -5584,7 +5574,7 @@ function emit_js_stmts(ctx = 0, stmts = 0, slot_names = 0, depth = 0, out = 0) {
                                     } else {
                                         push_back(out, (pad + "for (;;) {"));
                                         emit_js_stmts(ctx, prelude, slot_names, (depth + 1), out);
-                                        push_back(out, (((emit_js_indent((depth + 1)) + "if (!(") + cond_js$24) + ")) break;"));
+                                        push_back(out, (((repeat("    ", (depth + 1)) + "if (!(") + cond_js$24) + ")) break;"));
                                         let $t26$26 = map_get(stmt, "body");
                                         emit_js_stmts(ctx, $t26$26, slot_names, (depth + 1), out);
                                         push_back(out, (pad + "}"));
@@ -5893,13 +5883,9 @@ function bootstrap_step(root$0 = 0, label = 0, command = 0, args = 0, directory 
     }
     return 0;
 }
-function bootstrap_clean_generated(root$0 = 0) {
-    bootstrap_step(root$0, "remove untracked and ignored project files", "git", core_list__of("clean", "-ffdx"), root$0);
-    return 0;
-}
 function bootstrap_clean_all(root$0 = 0) {
     write_line("Removing all untracked and ignored project files...");
-    bootstrap_clean_generated(root$0);
+    bootstrap_step(root$0, "remove untracked and ignored project files", "git", core_list__of("clean", "-ffdx"), root$0);
     bootstrap_step(root$0, "root npm ci", "npm", core_list__of("ci"), root$0);
     let editor = core_path__join(root$0, "editors/vscode");
     bootstrap_step(root$0, "VS Code npm ci", "npm", core_list__of("ci"), editor);

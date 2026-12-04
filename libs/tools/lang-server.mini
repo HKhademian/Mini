@@ -17,6 +17,7 @@ lexer := import "compiler/lexer";
 modules := import "compiler/modules";
 project_config := import "compiler/project-config";
 check := import "compiler/check";
+ctext := import "compiler/text";
 res := import "util/result";
 format := import "./format";
 links := import "./links";
@@ -24,7 +25,6 @@ fpath := import "core/path";
 
 DECIMAL_BASE := 10;
 DECIMAL_DIGITS := "0123456789";
-IDENT_CHARS := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_";
 UTF16_BMP_MAX := 65535;
 FILE_URI_PREFIX := "file://";
 DOC_COMMENT_PREFIX := "///";
@@ -62,11 +62,6 @@ fn lsp_number(text) {
         position = position + 1;
     }
     return value;
-}
-
-/// Return whether a character is an identifier part.
-fn lsp_identifier_part(character) {
-    return str.find(IDENT_CHARS, character) >= 0;
 }
 
 /// Convert an LSP position to a UTF-16 offset.
@@ -155,11 +150,6 @@ fn lsp_diagnostic_range(text, diagnostic) {
     map.set(range, "start", start);
     map.set(range, "end", finish);
     return range;
-}
-
-/// Return the running root from the tool path.
-fn lsp_root() {
-    return project.root();
 }
 
 /// Convert a file:// URI to a local path when possible.
@@ -478,7 +468,7 @@ fn lsp_links_index() {
     if val.is_map(lsp_links_index_cache) {
         return lsp_links_index_cache;
     }
-    lsp_links_index_cache = links.links_build_index(lsp_root());
+    lsp_links_index_cache = links.links_build_index(project.root());
     return lsp_links_index_cache;
 }
 
@@ -490,7 +480,7 @@ fn lsp_markdown(signature, doc) {
     }
     prose := list.join("\n", doc);
     if str.find(prose, "mini:") >= 0 {
-        prose = links.links_rewrite_for_workspace(lsp_links_index(), lsp_root(), prose);
+        prose = links.links_rewrite_for_workspace(lsp_links_index(), project.root(), prose);
     }
     return code + "\n\n" + prose;
 }
@@ -578,7 +568,7 @@ fn append_export_completions(items, seen, decls_map, prefix, kind, include_doc) 
 /// Complete `alias.<prefix>` members from the resolved module's exports.
 fn complete_dot_members(text, dot_pos, prefix, program, entry, items, seen) {
     alias_start := dot_pos;
-    while alias_start > 0 && lsp_identifier_part(str.get(text, alias_start - 1)) {
+    while alias_start > 0 && ctext.text_is_identifier_part(str.get(text, alias_start - 1)) {
         alias_start = alias_start - 1;
     }
     alias := str.slice(text, alias_start, dot_pos);
@@ -623,7 +613,7 @@ fn lsp_completions(tokens, text, offset, program, entry) {
         return items;
     }
     start := offset;
-    while start > 0 && lsp_identifier_part(str.get(text, start - 1)) {
+    while start > 0 && ctext.text_is_identifier_part(str.get(text, start - 1)) {
         start = start - 1;
     }
     prefix := str.slice(text, start, offset);
@@ -700,12 +690,6 @@ fn lsp_reply_error(id, code, message) {
     return 0;
 }
 
-/// Send a notification with raw params JSON text.
-fn lsp_notify(method, params) {
-    lsp_send("{\"jsonrpc\":\"2.0\",\"method\":" + json.text(method) + ",\"params\":" + params + "}");
-    return 0;
-}
-
 /// Publish diagnostics for a document.
 fn lsp_publish(uri, version, diagnostics) {
     params := map.new();
@@ -714,7 +698,9 @@ fn lsp_publish(uri, version, diagnostics) {
         map.set(params, "version", version);
     }
     map.set(params, "diagnostics", diagnostics);
-    lsp_notify("textDocument/publishDiagnostics", json.text(params));
+    lsp_send(
+        "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":" + json.text(params) + "}"
+    );
     return 0;
 }
 
@@ -1154,7 +1140,7 @@ fn lsp_request(documents, shutting_down, id, method, params) {
         map.set(capabilities, "definitionProvider", true);
         map.set(capabilities, "documentSymbolProvider", true);
         map.set(capabilities, "referencesProvider", true);
-        versions := map.get(json.value(file.read(fpath.join(lsp_root(), "config/versions.json"))), "value");
+        versions := map.get(json.value(file.read(fpath.join(project.root(), "config/versions.json"))), "value");
         server_info := map.new();
         map.set(server_info, "name", "mini-lang-server");
         map.set(server_info, "version", "lsp-v" + map.get(versions, "group") + "-v" + map.get(versions, "lsp"));
@@ -1222,7 +1208,7 @@ fn lsp_read_message() {
 
 /// Return the language-server version label.
 fn lsp_version() {
-    versions := map.get(json.value(file.read(fpath.join(lsp_root(), "config/versions.json"))), "value");
+    versions := map.get(json.value(file.read(fpath.join(project.root(), "config/versions.json"))), "value");
     return "lsp-v" + map.get(versions, "group") + "-v" + map.get(versions, "lsp");
 }
 

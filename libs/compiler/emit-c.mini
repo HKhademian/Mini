@@ -33,6 +33,7 @@ host_ext := import "./emit-c/host-ext";
 MAX_SAFE_INT_TEXT := "9007199254740991";
 MAX_SAFE_INT_DIGITS := 16;
 C_BYTE_ARRAY_WRAP := 16;
+C_INDENT := "    ";
 
 /// Normalize trailing newlines in a list of C source lines.
 fn emit_c_join_lines(lines, trailing_newlines) {
@@ -628,11 +629,6 @@ fn emit_c_value_constructor() {
     );
 }
 
-/// Return indentation spaces for C output.
-fn emit_c_pad(depth) {
-    return str.repeat("    ", depth);
-}
-
 /// Allocate a fresh C temporary variable name in the current function.
 fn emit_c_next_tmp(ctx) {
     n := map.get(ctx, "tmp");
@@ -855,7 +851,7 @@ fn emit_c_call_expr(ctx, expr, dest, depth, pad, out) {
 
 /// Emit code evaluating one MIR expression into C lvalue destination.
 fn emit_c_expr(ctx, expr, dest, depth, out) {
-    pad := emit_c_pad(depth);
+    pad := str.repeat(C_INDENT, depth);
     op := map.get(expr, "op");
     if op == mir.MIR_CONST {
         return emit_c_const_expr(ctx, expr, dest, pad, out);
@@ -907,7 +903,7 @@ fn emit_c_expr(ctx, expr, dest, depth, out) {
 
 /// Emit a list of structured MIR statements in C11.
 fn emit_c_stmts(ctx, stmts, depth, out) {
-    pad := emit_c_pad(depth);
+    pad := str.repeat(C_INDENT, depth);
     globals := map.get(ctx, "globals");
     i := 0;
     while i < list.length(stmts) {
@@ -969,16 +965,16 @@ fn emit_c_stmts(ctx, stmts, depth, out) {
                                     list.push_back(out, pad + "for (;;) {");
                                     emit_c_stmts(ctx, map.get(stmt, "cond_prelude"), depth + 1, out);
                                     cond_tmp := emit_c_next_tmp(ctx);
-                                    list.push_back(out, emit_c_pad(depth + 1) + "MINI_ID(value) " + cond_tmp + ";");
+                                    list.push_back(out, str.repeat(C_INDENT, depth + 1) + "MINI_ID(value) " + cond_tmp + ";");
                                     emit_c_expr(ctx, map.get(stmt, "cond"), cond_tmp, depth + 1, out);
                                     if map.get(stmt, "cond_hint") != "bool" {
                                         list.push_back(
                                             out,
-                                            emit_c_pad(depth + 1) + "if (" + cond_tmp
+                                            str.repeat(C_INDENT, depth + 1) + "if (" + cond_tmp
                                             + ".kind != MINI_ID(kind_boolean)) return 1;"
                                         );
                                     }
-                                    list.push_back(out, emit_c_pad(depth + 1) + "if (!" + cond_tmp + ".boolean) break;");
+                                    list.push_back(out, str.repeat(C_INDENT, depth + 1) + "if (!" + cond_tmp + ".boolean) break;");
                                     emit_c_stmts(ctx, map.get(stmt, "body"), depth + 1, out);
                                     list.push_back(out, pad + "}");
                                 }
