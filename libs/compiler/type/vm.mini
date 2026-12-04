@@ -1,0 +1,706 @@
+/// Typed record accessors, field keys, and status enums for MiniCode bytecode and MiniVM.
+/// Strictly MiniRT-only (imports core/list and core/map only).
+
+list := import "core/list";
+map := import "core/map";
+
+// VM execution status enum
+STATUS_RUNNING := "running";
+STATUS_HALTED := "halted";
+STATUS_PAUSED := "paused";
+STATUS_HOST_CALL := "host_call";
+STATUS_OUT_OF_GAS := "out_of_gas";
+STATUS_ERROR := "error";
+
+// Snapshot sentinel op names
+OP_NAME_END := "END";
+OP_NAME_HALT := "HALT";
+
+// Bytecode compile context & module keys
+KEY_VERSION := "version";
+KEY_GLOBAL_COUNT := "global_count";
+KEY_CONSTANTS := "constants";
+KEY_CONST_MAP := "const_map";
+KEY_HOST_NAMES := "host_names";
+KEY_HOST_MAP := "host_map";
+KEY_FILE_NAMES := "file_names";
+KEY_FILE_MAP := "file_map";
+KEY_FN_INDICES := "fn_indices";
+KEY_FUNCTIONS := "functions";
+KEY_INIT_ORDER := "init_order";
+KEY_FUSE := "fuse";
+
+// Constant pool entry, bytecode fn, peephole, debug loc, and cursor keys
+KEY_KIND := "kind";
+KEY_VALUE := "value";
+KEY_NAME := "name";
+KEY_PARAM_COUNT := "param_count";
+KEY_LOCAL_COUNT := "local_count";
+KEY_CODE := "code";
+KEY_CODE_LEN := "code_len";
+KEY_FILE_IDX := "file_idx";
+KEY_LINE_TABLE := "line_table";
+KEY_FILE := "file";
+KEY_LINE := "line";
+KEY_BYTES := "bytes";
+KEY_POS := "pos";
+
+// VM state, CallFrame, HostResult, Snapshot, and RunResult keys
+KEY_OK := "ok";
+KEY_HANDLED := "handled";
+KEY_YIELD := "yield";
+KEY_ERROR := "error";
+KEY_STATUS := "status";
+KEY_REASON := "reason";
+KEY_RESULT := "result";
+KEY_STEPS := "steps";
+KEY_GAS := "gas";
+KEY_GAS_LIMIT := "gas_limit";
+KEY_GAS_LEFT := "gas_left";
+KEY_BREAKPOINTS := "breakpoints";
+KEY_HAS_BREAKPOINTS := "has_breakpoints";
+KEY_TRAP_ERRORS := "trap_errors";
+KEY_YIELD_HOST_CALLS := "yield_host_calls";
+KEY_HOST_NAME := "host_name";
+KEY_HOST_ARGS := "host_args";
+KEY_HOST_DISCARD := "host_discard";
+KEY_INIT_POS := "init_pos";
+KEY_PROGRAM_ARGS := "program_args";
+KEY_GLOBALS := "globals";
+KEY_GLOBAL_INITS := "global_inits";
+KEY_FRAMES := "frames";
+KEY_FN_IDX := "fn_idx";
+KEY_FN_NAME := "fn_name";
+KEY_PC := "pc";
+KEY_LOCALS := "locals";
+KEY_STACK := "stack";
+KEY_CALL_ARGS := "call_args";
+KEY_DEPTH := "depth";
+KEY_OP := "op";
+KEY_OP_NAME := "op_name";
+
+/// Construct a MiniCode compiler context record.
+fn new_compile_ctx(fn_indices) {
+    ctx := map.new();
+    map.set(ctx, KEY_CONSTANTS, list.new());
+    map.set(ctx, KEY_CONST_MAP, map.new());
+    map.set(ctx, KEY_HOST_NAMES, list.new());
+    map.set(ctx, KEY_HOST_MAP, map.new());
+    map.set(ctx, KEY_FILE_NAMES, list.new());
+    map.set(ctx, KEY_FILE_MAP, map.new());
+    map.set(ctx, KEY_FN_INDICES, fn_indices);
+    return ctx;
+}
+
+/// Construct a constant pool entry {kind, value}.
+fn new_const_entry(kind, val) {
+    entry := map.new();
+    map.set(entry, KEY_KIND, kind);
+    map.set(entry, KEY_VALUE, val);
+    return entry;
+}
+
+/// Construct a peephole result {code, line_table}.
+fn new_peephole_result(code, line_table) {
+    out := map.new();
+    map.set(out, KEY_CODE, code);
+    map.set(out, KEY_LINE_TABLE, line_table);
+    return out;
+}
+
+/// Construct a compiled MiniCode function record.
+fn new_bc_function(name, param_count, local_count, code, file_idx, line_table) {
+    cf := map.new();
+    map.set(cf, KEY_NAME, name);
+    map.set(cf, KEY_PARAM_COUNT, param_count);
+    map.set(cf, KEY_LOCAL_COUNT, local_count);
+    map.set(cf, KEY_CODE, code);
+    map.set(cf, KEY_FILE_IDX, file_idx);
+    map.set(cf, KEY_LINE_TABLE, line_table);
+    return cf;
+}
+
+/// Construct a decoded MiniCode function record (before optional debug section).
+fn new_decoded_function(name, param_count, local_count, code) {
+    f := map.new();
+    map.set(f, KEY_NAME, name);
+    map.set(f, KEY_PARAM_COUNT, param_count);
+    map.set(f, KEY_LOCAL_COUNT, local_count);
+    map.set(f, KEY_CODE, code);
+    return f;
+}
+
+/// Construct a MiniCode module record.
+fn new_module(version, global_count, constants, host_names, functions, init_order, file_names) {
+    mod := map.new();
+    map.set(mod, KEY_VERSION, version);
+    map.set(mod, KEY_GLOBAL_COUNT, global_count);
+    map.set(mod, KEY_CONSTANTS, constants);
+    map.set(mod, KEY_HOST_NAMES, host_names);
+    map.set(mod, KEY_FUNCTIONS, functions);
+    map.set(mod, KEY_INIT_ORDER, init_order);
+    map.set(mod, KEY_FILE_NAMES, file_names);
+    return mod;
+}
+
+/// Construct a MiniCode decode error record {ok: false, error}.
+fn new_decode_error(err) {
+    out := map.new();
+    map.set(out, KEY_OK, false);
+    map.set(out, KEY_ERROR, err);
+    return out;
+}
+
+/// Construct a debug source location record {file, line}.
+fn new_line_loc(file_name, line) {
+    out := map.new();
+    map.set(out, KEY_FILE, file_name);
+    map.set(out, KEY_LINE, line);
+    return out;
+}
+
+/// Construct a binary decode cursor {bytes, pos}.
+fn new_cursor(bytes, pos) {
+    cur := map.new();
+    map.set(cur, KEY_BYTES, bytes);
+    map.set(cur, KEY_POS, pos);
+    return cur;
+}
+
+/// Construct a handled builtin host result {handled: true, value}.
+fn new_host_handled(val) {
+    res := map.new();
+    map.set(res, KEY_HANDLED, true);
+    map.set(res, KEY_VALUE, val);
+    return res;
+}
+
+/// Construct a successful host dispatch result {ok: true, value}.
+fn new_host_ok(val) {
+    res := map.new();
+    map.set(res, KEY_OK, true);
+    map.set(res, KEY_VALUE, val);
+    return res;
+}
+
+/// Construct a yielded host dispatch result {ok: true, yield: true}.
+fn new_host_yield() {
+    res := map.new();
+    map.set(res, KEY_OK, true);
+    map.set(res, KEY_YIELD, true);
+    return res;
+}
+
+/// Construct a failed host dispatch result {ok: false, error}.
+fn new_host_err(err) {
+    res := map.new();
+    map.set(res, KEY_OK, false);
+    map.set(res, KEY_ERROR, err);
+    return res;
+}
+
+/// Construct a MiniVM call frame record.
+fn new_frame(fn_idx, code, locals, call_args) {
+    frame := map.new();
+    map.set(frame, KEY_FN_IDX, fn_idx);
+    map.set(frame, KEY_CODE, code);
+    map.set(frame, KEY_CODE_LEN, list.length(code));
+    map.set(frame, KEY_LOCALS, locals);
+    map.set(frame, KEY_STACK, list.new());
+    map.set(frame, KEY_CALL_ARGS, call_args);
+    map.set(frame, KEY_PC, 0);
+    return frame;
+}
+
+/// Construct a MiniVM execution state record.
+fn new_vm(
+    constants,
+    host_names,
+    functions,
+    file_names,
+    init_order,
+    program_args,
+    globals,
+    global_inits,
+    gas_limit,
+    breakpoints,
+    has_breakpoints,
+    trap_errors,
+    yield_host_calls
+) {
+    vm := map.new();
+    map.set(vm, KEY_CONSTANTS, constants);
+    map.set(vm, KEY_HOST_NAMES, host_names);
+    map.set(vm, KEY_FUNCTIONS, functions);
+    map.set(vm, KEY_FILE_NAMES, file_names);
+    map.set(vm, KEY_INIT_ORDER, init_order);
+    map.set(vm, KEY_INIT_POS, 0);
+    map.set(vm, KEY_PROGRAM_ARGS, program_args);
+    map.set(vm, KEY_GLOBALS, globals);
+    map.set(vm, KEY_GLOBAL_INITS, global_inits);
+    map.set(vm, KEY_GAS_LIMIT, gas_limit);
+    map.set(vm, KEY_BREAKPOINTS, breakpoints);
+    map.set(vm, KEY_HAS_BREAKPOINTS, has_breakpoints);
+    map.set(vm, KEY_TRAP_ERRORS, trap_errors);
+    map.set(vm, KEY_YIELD_HOST_CALLS, yield_host_calls);
+    map.set(vm, KEY_HOST_NAME, "");
+    map.set(vm, KEY_HOST_ARGS, list.new());
+    map.set(vm, KEY_HOST_DISCARD, false);
+    map.set(vm, KEY_STEPS, 0);
+    map.set(vm, KEY_RESULT, 0);
+    map.set(vm, KEY_ERROR, "");
+    map.set(vm, KEY_FRAMES, list.new());
+    map.set(vm, KEY_STATUS, STATUS_HALTED);
+    return vm;
+}
+
+/// Construct a debugger snapshot record.
+fn new_snapshot(
+    status,
+    steps,
+    gas_limit,
+    gas_left,
+    depth,
+    result_val,
+    err,
+    fn_idx,
+    fn_name,
+    pc,
+    file_name,
+    line,
+    op,
+    op_name,
+    stack,
+    locals
+) {
+    out := map.new();
+    map.set(out, KEY_STATUS, status);
+    map.set(out, KEY_OK, status != STATUS_ERROR && status != STATUS_OUT_OF_GAS);
+    map.set(out, KEY_STEPS, steps);
+    map.set(out, KEY_GAS_LIMIT, gas_limit);
+    map.set(out, KEY_GAS_LEFT, gas_left);
+    map.set(out, KEY_DEPTH, depth);
+    map.set(out, KEY_RESULT, result_val);
+    map.set(out, KEY_ERROR, err);
+    map.set(out, KEY_FN_IDX, fn_idx);
+    map.set(out, KEY_FN_NAME, fn_name);
+    map.set(out, KEY_PC, pc);
+    map.set(out, KEY_FILE, file_name);
+    map.set(out, KEY_LINE, line);
+    map.set(out, KEY_OP, op);
+    map.set(out, KEY_OP_NAME, op_name);
+    map.set(out, KEY_STACK, stack);
+    map.set(out, KEY_LOCALS, locals);
+    return out;
+}
+
+/// Construct a `minivm_call_function` result record.
+fn new_call_result(ok, status, result_val, steps, err) {
+    out := map.new();
+    map.set(out, KEY_OK, ok);
+    map.set(out, KEY_STATUS, status);
+    map.set(out, KEY_RESULT, result_val);
+    map.set(out, KEY_STEPS, steps);
+    map.set(out, KEY_ERROR, err);
+    return out;
+}
+
+/// Construct a successful `minivm_run_with_options` result record.
+fn new_run_ok(result_val, steps) {
+    out := map.new();
+    map.set(out, KEY_OK, true);
+    map.set(out, KEY_STATUS, 0);
+    map.set(out, KEY_REASON, STATUS_HALTED);
+    map.set(out, KEY_RESULT, result_val);
+    map.set(out, KEY_STEPS, steps);
+    return out;
+}
+
+/// Construct a failed `minivm_run_with_options` result record.
+fn new_run_err(reason, err, steps) {
+    out := map.new();
+    map.set(out, KEY_OK, false);
+    map.set(out, KEY_STATUS, 1);
+    map.set(out, KEY_REASON, reason);
+    map.set(out, KEY_ERROR, err);
+    map.set(out, KEY_STEPS, steps);
+    return out;
+}
+
+// Bytecode & module accessors
+
+/// Return the format version of a MiniCode module.
+fn get_version(mod) {
+    return map.get(mod, KEY_VERSION);
+}
+
+/// Return the global count of a MiniCode module.
+fn get_global_count(mod) {
+    return map.get(mod, KEY_GLOBAL_COUNT);
+}
+
+/// Return the constant pool list on a compile context, module, or VM.
+fn get_constants(rec) {
+    return map.get(rec, KEY_CONSTANTS);
+}
+
+/// Return the constant deduplication map on a compile context.
+fn get_const_map(ctx) {
+    return map.get(ctx, KEY_CONST_MAP);
+}
+
+/// Return the host names list on a compile context, module, or VM.
+fn get_host_names(rec) {
+    return map.get(rec, KEY_HOST_NAMES);
+}
+
+/// Return the host deduplication map on a compile context.
+fn get_host_map(ctx) {
+    return map.get(ctx, KEY_HOST_MAP);
+}
+
+/// Return whether a module or VM has a debug file_names table.
+fn has_file_names(rec) {
+    return map.has(rec, KEY_FILE_NAMES);
+}
+
+/// Return the debug file names list on a compile context, module, or VM.
+fn get_file_names(rec) {
+    return map.get(rec, KEY_FILE_NAMES);
+}
+
+/// Return the debug file deduplication map on a compile context.
+fn get_file_map(ctx) {
+    return map.get(ctx, KEY_FILE_MAP);
+}
+
+/// Return the function-name -> index map on a compile context.
+fn get_fn_indices(ctx) {
+    return map.get(ctx, KEY_FN_INDICES);
+}
+
+/// Return whether a record carries a functions list.
+fn has_functions(rec) {
+    return map.has(rec, KEY_FUNCTIONS);
+}
+
+/// Return the functions list on a module or VM.
+fn get_functions(rec) {
+    return map.get(rec, KEY_FUNCTIONS);
+}
+
+/// Return the init function index order list on a module or VM.
+fn get_init_order(rec) {
+    return map.get(rec, KEY_INIT_ORDER);
+}
+
+/// Return the constant kind of a constant pool entry.
+fn get_kind(entry) {
+    return map.get(entry, KEY_KIND);
+}
+
+/// Return the value of a constant pool entry or host result.
+fn get_value(rec) {
+    return map.get(rec, KEY_VALUE);
+}
+
+/// Return the name of a bytecode function record.
+fn get_name(fn_rec) {
+    return map.get(fn_rec, KEY_NAME);
+}
+
+/// Return the parameter count of a bytecode function record.
+fn get_param_count(fn_rec) {
+    return map.get(fn_rec, KEY_PARAM_COUNT);
+}
+
+/// Return the local count of a bytecode function record.
+fn get_local_count(fn_rec) {
+    return map.get(fn_rec, KEY_LOCAL_COUNT);
+}
+
+/// Return the bytecode word list of a function, frame, or peephole result.
+fn get_code(rec) {
+    return map.get(rec, KEY_CODE);
+}
+
+/// Return the cached bytecode length of a CallFrame.
+fn get_code_len(frame) {
+    return map.get(frame, KEY_CODE_LEN);
+}
+
+/// Return whether a bytecode function has a debug file_idx field.
+fn has_file_idx(fn_rec) {
+    return map.has(fn_rec, KEY_FILE_IDX);
+}
+
+/// Return the debug file index of a bytecode function.
+fn get_file_idx(fn_rec) {
+    return map.get(fn_rec, KEY_FILE_IDX);
+}
+
+/// Set the debug file index on a bytecode function.
+fn set_file_idx(fn_rec, idx) {
+    map.set(fn_rec, KEY_FILE_IDX, idx);
+    return fn_rec;
+}
+
+/// Return whether a bytecode function has a debug line_table field.
+fn has_line_table(fn_rec) {
+    return map.has(fn_rec, KEY_LINE_TABLE);
+}
+
+/// Return the debug line table on a bytecode function or peephole result.
+fn get_line_table(rec) {
+    return map.get(rec, KEY_LINE_TABLE);
+}
+
+/// Set the debug line table on a bytecode function.
+fn set_line_table(fn_rec, lt) {
+    map.set(fn_rec, KEY_LINE_TABLE, lt);
+    return fn_rec;
+}
+
+/// Return the file path on a line location or snapshot.
+fn get_file(loc) {
+    return map.get(loc, KEY_FILE);
+}
+
+/// Set the file path on a line location.
+fn set_file(loc, file_name) {
+    map.set(loc, KEY_FILE, file_name);
+    return loc;
+}
+
+/// Return the line number on a line location or snapshot.
+fn get_line(loc) {
+    return map.get(loc, KEY_LINE);
+}
+
+/// Set the line number on a line location.
+fn set_line(loc, line) {
+    map.set(loc, KEY_LINE, line);
+    return loc;
+}
+
+/// Return the byte buffer of a decode cursor.
+fn get_bytes(cur) {
+    return map.get(cur, KEY_BYTES);
+}
+
+/// Return the current byte offset of a decode cursor.
+fn get_pos(cur) {
+    return map.get(cur, KEY_POS);
+}
+
+/// Set the byte offset of a decode cursor.
+fn set_pos(cur, pos) {
+    map.set(cur, KEY_POS, pos);
+    return cur;
+}
+
+// VM state & CallFrame accessors
+
+/// Set the `ok` flag on a decoded module record.
+fn set_ok(rec, ok) {
+    map.set(rec, KEY_OK, ok);
+    return rec;
+}
+
+/// Return whether a result record has `ok == true`.
+fn is_ok(rec) {
+    return map.get(rec, KEY_OK) == true;
+}
+
+/// Return whether a host result requests a VM host-call yield.
+fn is_yield(hres) {
+    return map.has(hres, KEY_YIELD) && map.get(hres, KEY_YIELD) == true;
+}
+
+/// Return whether a record carries an `error` key.
+fn has_error(rec) {
+    return map.has(rec, KEY_ERROR);
+}
+
+/// Return the error message on a VM, host result, or run result.
+fn get_error(rec) {
+    return map.get(rec, KEY_ERROR);
+}
+
+/// Set the error message on a VM state.
+fn set_error(vm, err) {
+    map.set(vm, KEY_ERROR, err);
+    return vm;
+}
+
+/// Return the status enum on a VM state or result.
+fn get_status(rec) {
+    return map.get(rec, KEY_STATUS);
+}
+
+/// Set the status enum on a VM state.
+fn set_status(vm, status) {
+    map.set(vm, KEY_STATUS, status);
+    return vm;
+}
+
+/// Return the return result value on a VM state or result.
+fn get_result(rec) {
+    return map.get(rec, KEY_RESULT);
+}
+
+/// Set the return result value on a VM state.
+fn set_result(vm, val) {
+    map.set(vm, KEY_RESULT, val);
+    return vm;
+}
+
+/// Return the executed instruction step count on a VM state or result.
+fn get_steps(rec) {
+    return map.get(rec, KEY_STEPS);
+}
+
+/// Set the executed instruction step count on a VM state.
+fn set_steps(vm, steps) {
+    map.set(vm, KEY_STEPS, steps);
+    return vm;
+}
+
+/// Return the gas limit on a VM state.
+fn get_gas_limit(vm) {
+    return map.get(vm, KEY_GAS_LIMIT);
+}
+
+/// Set the gas limit on a VM state.
+fn set_gas_limit(vm, limit) {
+    map.set(vm, KEY_GAS_LIMIT, limit);
+    return vm;
+}
+
+/// Return the breakpoints map on a VM state.
+fn get_breakpoints(vm) {
+    return map.get(vm, KEY_BREAKPOINTS);
+}
+
+/// Set the breakpoints map and cached `has_breakpoints` flag on a VM state.
+fn set_breakpoints(vm, bps) {
+    map.set(vm, KEY_BREAKPOINTS, bps);
+    map.set(vm, KEY_HAS_BREAKPOINTS, list.length(map.keys(bps)) > 0);
+    return vm;
+}
+
+/// Return whether any breakpoints are active on a VM state.
+fn has_breakpoints(vm) {
+    return map.get(vm, KEY_HAS_BREAKPOINTS) == true;
+}
+
+/// Return whether runtime errors trap instead of panicking on a VM state.
+fn is_trap_errors(vm) {
+    return map.get(vm, KEY_TRAP_ERRORS) == true;
+}
+
+/// Return whether unknown host calls yield instead of calling ext_call on a VM state.
+fn is_yield_host_calls(vm) {
+    return map.get(vm, KEY_YIELD_HOST_CALLS) == true;
+}
+
+/// Return the pending yielded host call name on a VM state.
+fn get_host_name(vm) {
+    return map.get(vm, KEY_HOST_NAME);
+}
+
+/// Return the pending yielded host call arguments on a VM state.
+fn get_host_args(vm) {
+    return map.get(vm, KEY_HOST_ARGS);
+}
+
+/// Return whether the pending yielded host call discards its return value.
+fn is_host_discard(vm) {
+    return map.get(vm, KEY_HOST_DISCARD) == true;
+}
+
+/// Record a yielded host call on a VM state and set status to STATUS_HOST_CALL.
+fn set_pending_host_call(vm, host_name, argv, discard) {
+    map.set(vm, KEY_STATUS, STATUS_HOST_CALL);
+    map.set(vm, KEY_HOST_NAME, host_name);
+    map.set(vm, KEY_HOST_ARGS, argv);
+    map.set(vm, KEY_HOST_DISCARD, discard);
+    return vm;
+}
+
+/// Clear a pending yielded host call on a VM state and resume STATUS_RUNNING.
+fn clear_pending_host_call(vm) {
+    map.set(vm, KEY_HOST_NAME, "");
+    map.set(vm, KEY_HOST_ARGS, list.new());
+    map.set(vm, KEY_HOST_DISCARD, false);
+    map.set(vm, KEY_STATUS, STATUS_RUNNING);
+    return vm;
+}
+
+/// Return the current init-order index on a VM state.
+fn get_init_pos(vm) {
+    return map.get(vm, KEY_INIT_POS);
+}
+
+/// Set the current init-order index on a VM state.
+fn set_init_pos(vm, pos) {
+    map.set(vm, KEY_INIT_POS, pos);
+    return vm;
+}
+
+/// Return the top-level program arguments list on a VM state.
+fn get_program_args(vm) {
+    return map.get(vm, KEY_PROGRAM_ARGS);
+}
+
+/// Return the globals value list on a VM state.
+fn get_globals(vm) {
+    return map.get(vm, KEY_GLOBALS);
+}
+
+/// Return the globals initialized-flag list on a VM state.
+fn get_global_inits(vm) {
+    return map.get(vm, KEY_GLOBAL_INITS);
+}
+
+/// Return the call frame stack on a VM state.
+fn get_frames(vm) {
+    return map.get(vm, KEY_FRAMES);
+}
+
+/// Set the call frame stack on a VM state.
+fn set_frames(vm, frames) {
+    map.set(vm, KEY_FRAMES, frames);
+    return vm;
+}
+
+/// Return the function index of a CallFrame.
+fn get_fn_idx(frame) {
+    return map.get(frame, KEY_FN_IDX);
+}
+
+/// Return the program counter of a CallFrame.
+fn get_pc(frame) {
+    return map.get(frame, KEY_PC);
+}
+
+/// Set the program counter of a CallFrame.
+fn set_pc(frame, pc) {
+    map.set(frame, KEY_PC, pc);
+    return frame;
+}
+
+/// Return the local slots list of a CallFrame.
+fn get_locals(frame) {
+    return map.get(frame, KEY_LOCALS);
+}
+
+/// Return the operand stack list of a CallFrame.
+fn get_stack(frame) {
+    return map.get(frame, KEY_STACK);
+}
+
+/// Return the call arguments list of a CallFrame.
+fn get_call_args(frame) {
+    return map.get(frame, KEY_CALL_ARGS);
+}

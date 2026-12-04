@@ -14,6 +14,7 @@ text := import "core/text";
 time := import "core/time";
 value_mod := import "core/value";
 bytecode := import "./bytecode";
+vm_type := import "./type/vm";
 
 /// Read argument i or return 0 when missing.
 fn minivm_arg(args, i) {
@@ -25,10 +26,7 @@ fn minivm_arg(args, i) {
 
 /// Wrap a handled builtin host result as {handled: true, value}.
 fn host_ok(v) {
-    res := map.new();
-    map.set(res, "handled", true);
-    map.set(res, "value", v);
-    return res;
+    return vm_type.new_host_handled(v);
 }
 
 /// Dispatch io_* host intrinsics.
@@ -313,15 +311,15 @@ fn dispatch_builtin_host(name, args) {
 fn minivm_call_host(name, args) {
     builtin := dispatch_builtin_host(name, args);
     if builtin != 0 {
-        return map.get(builtin, "value");
+        return vm_type.get_value(builtin);
     }
     ext := host.ext_call(name, args);
-    if value_mod.is_map(ext) && map.get(ext, "ok") == true {
-        return map.get(ext, "value");
+    if value_mod.is_map(ext) && vm_type.is_ok(ext) {
+        return vm_type.get_value(ext);
     }
     err_msg := "MiniVM: unknown host function " + name;
-    if value_mod.is_map(ext) && map.has(ext, "error") {
-        err_msg = "MiniVM: " + map.get(ext, "error");
+    if value_mod.is_map(ext) && vm_type.has_error(ext) {
+        err_msg = "MiniVM: " + vm_type.get_error(ext);
     }
     process.panic(err_msg);
     return 0;
@@ -329,40 +327,30 @@ fn minivm_call_host(name, args) {
 
 /// Dispatch a MiniRT or external host call, returning {ok, value, error} so trap_errors works cleanly.
 fn minivm_call_host_safe(vm, name, args) {
-    out := map.new();
     builtin := dispatch_builtin_host(name, args);
     if builtin != 0 {
-        map.set(out, "ok", true);
-        map.set(out, "value", map.get(builtin, "value"));
-        return out;
+        return vm_type.new_host_ok(vm_type.get_value(builtin));
     }
-    if map.get(vm, "yield_host_calls") == true {
-        map.set(out, "ok", true);
-        map.set(out, "yield", true);
-        return out;
+    if vm_type.is_yield_host_calls(vm) {
+        return vm_type.new_host_yield();
     }
     ext := host.ext_call(name, args);
-    if value_mod.is_map(ext) && map.get(ext, "ok") == true {
-        map.set(out, "ok", true);
-        map.set(out, "value", map.get(ext, "value"));
-        return out;
+    if value_mod.is_map(ext) && vm_type.is_ok(ext) {
+        return vm_type.new_host_ok(vm_type.get_value(ext));
     }
     err_msg := "MiniVM: unknown host function " + name;
-    if value_mod.is_map(ext) && map.has(ext, "error") {
-        err_msg = "MiniVM: " + map.get(ext, "error");
+    if value_mod.is_map(ext) && vm_type.has_error(ext) {
+        err_msg = "MiniVM: " + vm_type.get_error(ext);
     }
-    map.set(out, "ok", false);
-    map.set(out, "error", err_msg);
-    return out;
+    return vm_type.new_host_err(err_msg);
 }
 
 /// Allocate one call frame for function fn_idx with call_args.
 fn minivm_make_frame(vm, fn_idx, call_args) {
-    fns := map.get(vm, "functions");
-    f := list.get(fns, fn_idx);
-    code := map.get(f, "code");
-    param_count := map.get(f, "param_count");
-    local_count := map.get(f, "local_count");
+    f := list.get(vm_type.get_functions(vm), fn_idx);
+    code := vm_type.get_code(f);
+    param_count := vm_type.get_param_count(f);
+    local_count := vm_type.get_local_count(f);
     locals := list.new();
     i := 0;
     while i < local_count {
@@ -373,35 +361,27 @@ fn minivm_make_frame(vm, fn_idx, call_args) {
         }
         i = i + 1;
     }
-    frame := map.new();
-    map.set(frame, "fn_idx", fn_idx);
-    map.set(frame, "code", code);
-    map.set(frame, "code_len", list.length(code));
-    map.set(frame, "locals", locals);
-    map.set(frame, "stack", list.new());
-    map.set(frame, "call_args", call_args);
-    map.set(frame, "pc", 0);
-    return frame;
+    return vm_type.new_frame(fn_idx, code, locals, call_args);
 }
 
 /// Format the current top call frame's source location (" at fn (file:line)") when debug info exists.
 fn minivm_location_suffix(vm) {
-    frames := map.get(vm, "frames");
+    frames := vm_type.get_frames(vm);
     depth := list.length(frames);
     if depth == 0 {
         return "";
     }
     frame := list.get(frames, depth - 1);
-    fn_idx := map.get(frame, "fn_idx");
-    pc := map.get(frame, "pc");
+    fn_idx := vm_type.get_fn_idx(frame);
+    pc := vm_type.get_pc(frame);
     loc := bytecode.minicode_lookup_line(vm, fn_idx, pc);
-    line := map.get(loc, "line");
+    line := vm_type.get_line(loc);
     if line <= 0 {
         return "";
     }
-    f := list.get(map.get(vm, "functions"), fn_idx);
-    fname := map.get(f, "name");
-    file := map.get(loc, "file");
+    f := list.get(vm_type.get_functions(vm), fn_idx);
+    fname := vm_type.get_name(f);
+    file := vm_type.get_file(loc);
     if file == "" {
         file = "<mini>";
     }
@@ -411,9 +391,9 @@ fn minivm_location_suffix(vm) {
 /// Fail or trap a VM runtime error depending on trap_errors mode.
 fn minivm_fail(vm, message) {
     full := message + minivm_location_suffix(vm);
-    if map.get(vm, "trap_errors") == true {
-        map.set(vm, "status", "error");
-        map.set(vm, "error", full);
+    if vm_type.is_trap_errors(vm) {
+        vm_type.set_status(vm, vm_type.STATUS_ERROR);
+        vm_type.set_error(vm, full);
         return false;
     }
     process.panic(full);
@@ -422,26 +402,26 @@ fn minivm_fail(vm, message) {
 
 /// Complete the current top frame with ret_val, advancing init_order when top-level returns.
 fn minivm_finish_frame(vm, ret_val) {
-    frames := map.get(vm, "frames");
+    frames := vm_type.get_frames(vm);
     list.pop_back(frames);
     depth := list.length(frames);
     if depth > 0 {
         caller := list.get(frames, depth - 1);
-        list.push_back(map.get(caller, "stack"), ret_val);
+        list.push_back(vm_type.get_stack(caller), ret_val);
         return true;
     }
-    inits := map.get(vm, "init_order");
-    next_init := map.get(vm, "init_pos") + 1;
-    map.set(vm, "init_pos", next_init);
+    inits := vm_type.get_init_order(vm);
+    next_init := vm_type.get_init_pos(vm) + 1;
+    vm_type.set_init_pos(vm, next_init);
     if next_init < list.length(inits) {
         list.push_back(
             frames,
-            minivm_make_frame(vm, list.get(inits, next_init), map.get(vm, "program_args"))
+            minivm_make_frame(vm, list.get(inits, next_init), vm_type.get_program_args(vm))
         );
         return true;
     }
-    map.set(vm, "result", ret_val);
-    map.set(vm, "status", "halted");
+    vm_type.set_result(vm, ret_val);
+    vm_type.set_status(vm, vm_type.STATUS_HALTED);
     return false;
 }
 
@@ -449,21 +429,13 @@ fn minivm_finish_frame(vm, ret_val) {
 /// options (optional map): "gas" (integer >= 0, or -1 unlimited), "breakpoints" (map of "fn:pc" -> true),
 /// "trap_errors" (boolean).
 fn minivm_init(mod, program_args, options) {
-    vm := map.new();
-    map.set(vm, "constants", map.get(mod, "constants"));
-    map.set(vm, "host_names", map.get(mod, "host_names"));
-    map.set(vm, "functions", map.get(mod, "functions"));
-    if map.has(mod, "file_names") {
-        map.set(vm, "file_names", map.get(mod, "file_names"));
-    } else {
-        map.set(vm, "file_names", list.new());
+    file_names := list.new();
+    if vm_type.has_file_names(mod) {
+        file_names = vm_type.get_file_names(mod);
     }
-    inits := map.get(mod, "init_order");
-    map.set(vm, "init_order", inits);
-    map.set(vm, "init_pos", 0);
-    map.set(vm, "program_args", program_args);
+    inits := vm_type.get_init_order(mod);
 
-    gcount := map.get(mod, "global_count");
+    gcount := vm_type.get_global_count(mod);
     globals := list.new();
     global_inits := list.new();
     i := 0;
@@ -472,108 +444,112 @@ fn minivm_init(mod, program_args, options) {
         list.push_back(global_inits, false);
         i = i + 1;
     }
-    map.set(vm, "globals", globals);
-    map.set(vm, "global_inits", global_inits);
 
     gas_limit := -1;
     breakpoints := map.new();
     trap_errors := false;
     yield_host_calls := false;
     if value_mod.is_map(options) {
-        if map.has(options, "gas") {
-            gas_limit = map.get(options, "gas");
+        if map.has(options, vm_type.KEY_GAS) {
+            gas_limit = map.get(options, vm_type.KEY_GAS);
         }
-        if map.has(options, "breakpoints") && value_mod.is_map(map.get(options, "breakpoints")) {
-            breakpoints = map.get(options, "breakpoints");
+        if map.has(options, vm_type.KEY_BREAKPOINTS) && value_mod.is_map(map.get(options, vm_type.KEY_BREAKPOINTS)) {
+            breakpoints = map.get(options, vm_type.KEY_BREAKPOINTS);
         }
-        if map.has(options, "trap_errors") {
-            trap_errors = map.get(options, "trap_errors") == true;
+        if map.has(options, vm_type.KEY_TRAP_ERRORS) {
+            trap_errors = map.get(options, vm_type.KEY_TRAP_ERRORS) == true;
         }
-        if map.has(options, "yield_host_calls") {
-            yield_host_calls = map.get(options, "yield_host_calls") == true;
+        if map.has(options, vm_type.KEY_YIELD_HOST_CALLS) {
+            yield_host_calls = map.get(options, vm_type.KEY_YIELD_HOST_CALLS) == true;
         }
     }
-    map.set(vm, "gas_limit", gas_limit);
-    map.set(vm, "breakpoints", breakpoints);
-    map.set(vm, "has_breakpoints", list.length(map.keys(breakpoints)) > 0);
-    map.set(vm, "trap_errors", trap_errors);
-    map.set(vm, "yield_host_calls", yield_host_calls);
-    map.set(vm, "host_name", "");
-    map.set(vm, "host_args", list.new());
-    map.set(vm, "host_discard", false);
-    map.set(vm, "steps", 0);
-    map.set(vm, "result", 0);
-    map.set(vm, "error", "");
-
-    frames := list.new();
-    map.set(vm, "frames", frames);
+    vm := vm_type.new_vm(
+        vm_type.get_constants(mod),
+        vm_type.get_host_names(mod),
+        vm_type.get_functions(mod),
+        file_names,
+        inits,
+        program_args,
+        globals,
+        global_inits,
+        gas_limit,
+        breakpoints,
+        list.length(map.keys(breakpoints)) > 0,
+        trap_errors,
+        yield_host_calls
+    );
     if list.length(inits) > 0 {
-        list.push_back(frames, minivm_make_frame(vm, list.get(inits, 0), program_args));
-        map.set(vm, "status", "running");
-    } else {
-        map.set(vm, "status", "halted");
+        list.push_back(vm_type.get_frames(vm), minivm_make_frame(vm, list.get(inits, 0), program_args));
+        vm_type.set_status(vm, vm_type.STATUS_RUNNING);
     }
     return vm;
 }
 
 /// Build an inspectable debugger snapshot of the current MiniVM state.
 fn minivm_snapshot(vm) {
-    out := map.new();
-    status := map.get(vm, "status");
-    steps := map.get(vm, "steps");
-    gas_limit := map.get(vm, "gas_limit");
-    frames := map.get(vm, "frames");
+    status := vm_type.get_status(vm);
+    steps := vm_type.get_steps(vm);
+    gas_limit := vm_type.get_gas_limit(vm);
+    frames := vm_type.get_frames(vm);
     depth := list.length(frames);
-    map.set(out, "status", status);
-    map.set(out, "ok", status != "error" && status != "out_of_gas");
-    map.set(out, "steps", steps);
-    map.set(out, "gas_limit", gas_limit);
+    gas_left := -1;
     if gas_limit >= 0 {
-        rem := gas_limit - steps;
-        if rem < 0 {
-            rem = 0;
+        gas_left = gas_limit - steps;
+        if gas_left < 0 {
+            gas_left = 0;
         }
-        map.set(out, "gas_left", rem);
-    } else {
-        map.set(out, "gas_left", -1);
     }
-    map.set(out, "depth", depth);
-    map.set(out, "result", map.get(vm, "result"));
-    map.set(out, "error", map.get(vm, "error"));
     if depth > 0 {
         frame := list.get(frames, depth - 1);
-        fn_idx := map.get(frame, "fn_idx");
-        pc := map.get(frame, "pc");
-        code := map.get(frame, "code");
-        code_len := map.get(frame, "code_len");
-        f := list.get(map.get(vm, "functions"), fn_idx);
-        map.set(out, "fn_idx", fn_idx);
-        map.set(out, "fn_name", map.get(f, "name"));
-        map.set(out, "pc", pc);
+        fn_idx := vm_type.get_fn_idx(frame);
+        pc := vm_type.get_pc(frame);
+        code := vm_type.get_code(frame);
+        code_len := vm_type.get_code_len(frame);
+        f := list.get(vm_type.get_functions(vm), fn_idx);
         loc := bytecode.minicode_lookup_line(vm, fn_idx, pc);
-        map.set(out, "file", map.get(loc, "file"));
-        map.set(out, "line", map.get(loc, "line"));
+        op := -1;
+        op_name := vm_type.OP_NAME_END;
         if pc < code_len {
-            map.set(out, "op", list.get(code, pc));
-            map.set(out, "op_name", bytecode.minicode_op_name(list.get(code, pc)));
-        } else {
-            map.set(out, "op", -1);
-            map.set(out, "op_name", "END");
+            op = list.get(code, pc);
+            op_name = bytecode.minicode_op_name(op);
         }
-        map.set(out, "stack", list.copy(map.get(frame, "stack")));
-        map.set(out, "locals", list.copy(map.get(frame, "locals")));
-    } else {
-        map.set(out, "fn_idx", -1);
-        map.set(out, "fn_name", "");
-        map.set(out, "pc", 0);
-        map.set(out, "file", "");
-        map.set(out, "line", 0);
-        map.set(out, "op", -1);
-        map.set(out, "op_name", "HALT");
-        map.set(out, "stack", list.new());
-        map.set(out, "locals", list.new());
+        return vm_type.new_snapshot(
+            status,
+            steps,
+            gas_limit,
+            gas_left,
+            depth,
+            vm_type.get_result(vm),
+            vm_type.get_error(vm),
+            fn_idx,
+            vm_type.get_name(f),
+            pc,
+            vm_type.get_file(loc),
+            vm_type.get_line(loc),
+            op,
+            op_name,
+            list.copy(vm_type.get_stack(frame)),
+            list.copy(vm_type.get_locals(frame))
+        );
     }
-    return out;
+    return vm_type.new_snapshot(
+        status,
+        steps,
+        gas_limit,
+        gas_left,
+        depth,
+        vm_type.get_result(vm),
+        vm_type.get_error(vm),
+        -1,
+        "",
+        0,
+        "",
+        0,
+        -1,
+        vm_type.OP_NAME_HALT,
+        list.new(),
+        list.new()
+    );
 }
 
 /// Pop argc call arguments off the operand stack in left-to-right order.
@@ -616,18 +592,15 @@ fn exec_host_call(vm, stack, hosts, target, argc, discard) {
     argv := pop_call_args(stack, argc);
     host_name := list.get(hosts, target);
     hres := minivm_call_host_safe(vm, host_name, argv);
-    if map.get(hres, "ok") != true {
-        return minivm_fail(vm, map.get(hres, "error"));
+    if !vm_type.is_ok(hres) {
+        return minivm_fail(vm, vm_type.get_error(hres));
     }
-    if map.has(hres, "yield") && map.get(hres, "yield") == true {
-        map.set(vm, "status", "host_call");
-        map.set(vm, "host_name", host_name);
-        map.set(vm, "host_args", argv);
-        map.set(vm, "host_discard", discard);
+    if vm_type.is_yield(hres) {
+        vm_type.set_pending_host_call(vm, host_name, argv, discard);
         return false;
     }
     if !discard {
-        list.push_back(stack, map.get(hres, "value"));
+        list.push_back(stack, vm_type.get_value(hres));
     }
     return true;
 }
@@ -637,15 +610,15 @@ fn exec_superinst(vm, frame, op, code, pc, stack, locals, consts, hosts) {
     if op == bytecode.OP_ADD_ASSIGN_LOCAL {
         slot := list.get(code, pc);
         kidx := list.get(code, pc + 1);
-        list.set(locals, slot, list.get(locals, slot) + map.get(list.get(consts, kidx), "value"));
-        map.set(frame, "pc", pc + 2);
+        list.set(locals, slot, list.get(locals, slot) + map.get(list.get(consts, kidx), vm_type.KEY_VALUE));
+        map.set(frame, vm_type.KEY_PC, pc + 2);
         return true;
     }
     if op == bytecode.OP_ADD_LOCAL_CONST {
         slot := list.get(code, pc);
         kidx := list.get(code, pc + 1);
-        list.push_back(stack, list.get(locals, slot) + map.get(list.get(consts, kidx), "value"));
-        map.set(frame, "pc", pc + 2);
+        list.push_back(stack, list.get(locals, slot) + map.get(list.get(consts, kidx), vm_type.KEY_VALUE));
+        map.set(frame, vm_type.KEY_PC, pc + 2);
         return true;
     }
     if op == bytecode.OP_LT_LOCAL_CONST_JF {
@@ -653,10 +626,10 @@ fn exec_superinst(vm, frame, op, code, pc, stack, locals, consts, hosts) {
         kidx := list.get(code, pc + 1);
         target := list.get(code, pc + 2);
         next_pc := pc + 3;
-        if !(list.get(locals, slot) < map.get(list.get(consts, kidx), "value")) {
+        if !(list.get(locals, slot) < map.get(list.get(consts, kidx), vm_type.KEY_VALUE)) {
             next_pc = target;
         }
-        map.set(frame, "pc", next_pc);
+        map.set(frame, vm_type.KEY_PC, next_pc);
         return true;
     }
     if op == bytecode.OP_LT_LOCAL_LOCAL_JF {
@@ -667,13 +640,13 @@ fn exec_superinst(vm, frame, op, code, pc, stack, locals, consts, hosts) {
         if !(list.get(locals, sa) < list.get(locals, sb)) {
             next_pc = target;
         }
-        map.set(frame, "pc", next_pc);
+        map.set(frame, vm_type.KEY_PC, next_pc);
         return true;
     }
     if op == bytecode.OP_CALL_HOST_POP {
         target := list.get(code, pc);
         argc := list.get(code, pc + 1);
-        map.set(frame, "pc", pc + 2);
+        map.set(frame, vm_type.KEY_PC, pc + 2);
         return exec_host_call(vm, stack, hosts, target, argc, true);
     }
     return minivm_fail(vm, "MiniVM: unknown opcode " + number.to_text(op));
@@ -682,9 +655,9 @@ fn exec_superinst(vm, frame, op, code, pc, stack, locals, consts, hosts) {
 /// Execute load/store/const opcodes (OP_PUSH_CONST..OP_STORE_GLOBAL).
 fn exec_storage_op(vm, frame, op, code, pc, stack, locals, consts, globals, global_inits) {
     operand := list.get(code, pc);
-    map.set(frame, "pc", pc + 1);
+    map.set(frame, vm_type.KEY_PC, pc + 1);
     if op == bytecode.OP_PUSH_CONST {
-        list.push_back(stack, map.get(list.get(consts, operand), "value"));
+        list.push_back(stack, map.get(list.get(consts, operand), vm_type.KEY_VALUE));
     } else if op == bytecode.OP_LOAD_LOCAL {
         list.push_back(stack, list.get(locals, operand));
     } else if op == bytecode.OP_STORE_LOCAL {
@@ -705,14 +678,14 @@ fn exec_storage_op(vm, frame, op, code, pc, stack, locals, consts, globals, glob
 
 /// Pause VM if a breakpoint matches the top frame's (fn_idx, pc).
 fn check_breakpoint(vm, frames) {
-    if map.get(vm, "has_breakpoints") != true || list.length(frames) == 0 {
+    if !vm_type.has_breakpoints(vm) || list.length(frames) == 0 {
         return true;
     }
-    bps := map.get(vm, "breakpoints");
+    bps := vm_type.get_breakpoints(vm);
     top := list.get(frames, list.length(frames) - 1);
-    bp_key := number.to_text(map.get(top, "fn_idx")) + ":" + number.to_text(map.get(top, "pc"));
+    bp_key := number.to_text(vm_type.get_fn_idx(top)) + ":" + number.to_text(vm_type.get_pc(top));
     if map.has(bps, bp_key) && map.get(bps, bp_key) == true {
-        map.set(vm, "status", "paused");
+        vm_type.set_status(vm, vm_type.STATUS_PAUSED);
         return false;
     }
     return true;
@@ -720,40 +693,40 @@ fn check_breakpoint(vm, frames) {
 
 /// Execute exactly one MiniCode opcode in-place. Returns true if VM stays "running".
 fn minivm_step_once(vm) {
-    if map.get(vm, "status") != "running" {
+    if map.get(vm, vm_type.KEY_STATUS) != vm_type.STATUS_RUNNING {
         return false;
     }
-    frames := map.get(vm, "frames");
+    frames := map.get(vm, vm_type.KEY_FRAMES);
     depth := list.length(frames);
     if depth == 0 {
-        map.set(vm, "status", "halted");
+        map.set(vm, vm_type.KEY_STATUS, vm_type.STATUS_HALTED);
         return false;
     }
-    steps := map.get(vm, "steps");
-    gas_limit := map.get(vm, "gas_limit");
+    steps := map.get(vm, vm_type.KEY_STEPS);
+    gas_limit := map.get(vm, vm_type.KEY_GAS_LIMIT);
     if gas_limit >= 0 && steps >= gas_limit {
-        map.set(vm, "status", "out_of_gas");
+        map.set(vm, vm_type.KEY_STATUS, vm_type.STATUS_OUT_OF_GAS);
         map.set(
             vm,
-            "error",
+            vm_type.KEY_ERROR,
             "MiniVM: gas limit exceeded (" + number.to_text(gas_limit) + ")" + minivm_location_suffix(vm)
         );
         return false;
     }
     frame := list.get(frames, depth - 1);
-    code := map.get(frame, "code");
-    pc := map.get(frame, "pc");
-    if pc >= map.get(frame, "code_len") {
+    code := map.get(frame, vm_type.KEY_CODE);
+    pc := map.get(frame, vm_type.KEY_PC);
+    if pc >= map.get(frame, vm_type.KEY_CODE_LEN) {
         return minivm_finish_frame(vm, 0);
     }
 
-    stack := map.get(frame, "stack");
-    locals := map.get(frame, "locals");
-    consts := map.get(vm, "constants");
-    hosts := map.get(vm, "host_names");
+    stack := map.get(frame, vm_type.KEY_STACK);
+    locals := map.get(frame, vm_type.KEY_LOCALS);
+    consts := map.get(vm, vm_type.KEY_CONSTANTS);
+    hosts := map.get(vm, vm_type.KEY_HOST_NAMES);
     op := list.get(code, pc);
     pc = pc + 1;
-    map.set(vm, "steps", steps + 1);
+    map.set(vm, vm_type.KEY_STEPS, steps + 1);
 
     ok := true;
     if op >= bytecode.OP_PUSH_CONST && op <= bytecode.OP_STORE_GLOBAL {
@@ -766,12 +739,12 @@ fn minivm_step_once(vm) {
             stack,
             locals,
             consts,
-            map.get(vm, "globals"),
-            map.get(vm, "global_inits")
+            map.get(vm, vm_type.KEY_GLOBALS),
+            map.get(vm, vm_type.KEY_GLOBAL_INITS)
         );
     } else if op >= bytecode.OP_ADD && op <= bytecode.OP_GTE {
         exec_binary_op(op, stack);
-        map.set(frame, "pc", pc);
+        map.set(frame, vm_type.KEY_PC, pc);
     } else if op == bytecode.OP_NOT || op == bytecode.OP_CHECK_BOOL {
         a := list.pop_back(stack);
         if !value_mod.is_boolean(a) {
@@ -782,9 +755,9 @@ fn minivm_step_once(vm) {
         } else {
             list.push_back(stack, a);
         }
-        map.set(frame, "pc", pc);
+        map.set(frame, vm_type.KEY_PC, pc);
     } else if op == bytecode.OP_JUMP {
-        map.set(frame, "pc", list.get(code, pc));
+        map.set(frame, vm_type.KEY_PC, list.get(code, pc));
     } else if op == bytecode.OP_JUMP_IF_FALSE {
         target := list.get(code, pc);
         cond := list.pop_back(stack);
@@ -792,22 +765,22 @@ fn minivm_step_once(vm) {
             return minivm_fail(vm, "condition must be boolean");
         }
         if !cond {
-            map.set(frame, "pc", target);
+            map.set(frame, vm_type.KEY_PC, target);
         } else {
-            map.set(frame, "pc", pc + 1);
+            map.set(frame, vm_type.KEY_PC, pc + 1);
         }
     } else if op == bytecode.OP_CALL || op == bytecode.OP_CALL_HOST {
         target := list.get(code, pc);
         argc := list.get(code, pc + 1);
-        map.set(frame, "pc", pc + 2);
+        map.set(frame, vm_type.KEY_PC, pc + 2);
         if op == bytecode.OP_CALL_HOST {
             ok = exec_host_call(vm, stack, hosts, target, argc, false);
         } else {
             list.push_back(frames, minivm_make_frame(vm, target, pop_call_args(stack, argc)));
         }
     } else if op == bytecode.OP_FN_ARGS {
-        list.push_back(stack, list.copy(map.get(frame, "call_args")));
-        map.set(frame, "pc", pc);
+        list.push_back(stack, list.copy(map.get(frame, vm_type.KEY_CALL_ARGS)));
+        map.set(frame, vm_type.KEY_PC, pc);
     } else if op == bytecode.OP_RETURN {
         ret_val := 0;
         if list.length(stack) > 0 {
@@ -818,7 +791,7 @@ fn minivm_step_once(vm) {
         if list.length(stack) > 0 {
             list.pop_back(stack);
         }
-        map.set(frame, "pc", pc);
+        map.set(frame, vm_type.KEY_PC, pc);
     } else {
         ok = exec_superinst(vm, frame, op, code, pc, stack, locals, consts, hosts);
     }
@@ -830,18 +803,15 @@ fn minivm_step_once(vm) {
 
 /// Resume a MiniVM paused in "host_call" status by supplying the host call's return value.
 fn minivm_resume_host(vm, value) {
-    if map.get(vm, "status") != "host_call" {
+    if vm_type.get_status(vm) != vm_type.STATUS_HOST_CALL {
         return false;
     }
-    frames := map.get(vm, "frames");
-    if map.get(vm, "host_discard") != true && list.length(frames) > 0 {
+    frames := vm_type.get_frames(vm);
+    if !vm_type.is_host_discard(vm) && list.length(frames) > 0 {
         top := list.get(frames, list.length(frames) - 1);
-        list.push_back(map.get(top, "stack"), value);
+        list.push_back(vm_type.get_stack(top), value);
     }
-    map.set(vm, "host_name", "");
-    map.set(vm, "host_args", list.new());
-    map.set(vm, "host_discard", false);
-    map.set(vm, "status", "running");
+    vm_type.clear_pending_host_call(vm);
     return true;
 }
 
@@ -849,13 +819,13 @@ fn minivm_resume_host(vm, value) {
 fn minivm_run_until_yield(vm) {
     while minivm_step_once(vm) {
     }
-    return map.get(vm, "status");
+    return vm_type.get_status(vm);
 }
 
 /// Step one MiniCode opcode (resuming from "paused" if needed) and return a debugger snapshot.
 fn minivm_step(vm) {
-    if map.get(vm, "status") == "paused" {
-        map.set(vm, "status", "running");
+    if vm_type.get_status(vm) == vm_type.STATUS_PAUSED {
+        vm_type.set_status(vm, vm_type.STATUS_RUNNING);
     }
     minivm_step_once(vm);
     return minivm_snapshot(vm);
@@ -863,8 +833,8 @@ fn minivm_step(vm) {
 
 /// Advance a resumable MiniVM state by up to max_steps instructions and return a snapshot.
 fn minivm_step_n(vm, max_steps) {
-    if map.get(vm, "status") == "paused" {
-        map.set(vm, "status", "running");
+    if vm_type.get_status(vm) == vm_type.STATUS_PAUSED {
+        vm_type.set_status(vm, vm_type.STATUS_RUNNING);
     }
     done := 0;
     while done < max_steps && minivm_step_once(vm) {
@@ -875,10 +845,10 @@ fn minivm_step_n(vm, max_steps) {
 
 /// Find a function index by name in a loaded MiniVM, or return -1.
 fn minivm_find_function(vm, fn_name) {
-    fns := map.get(vm, "functions");
+    fns := vm_type.get_functions(vm);
     i := 0;
     while i < list.length(fns) {
-        if map.get(list.get(fns, i), "name") == fn_name {
+        if vm_type.get_name(list.get(fns, i)) == fn_name {
             return i;
         }
         i = i + 1;
@@ -889,55 +859,49 @@ fn minivm_find_function(vm, fn_name) {
 /// Invoke an exported function by name on an already-initialized MiniVM without re-running inits.
 /// Preserves persistent globals/maps/lists across calls and enforces optional gas_limit (-1 = unlimited).
 fn minivm_call_function(vm, fn_name, call_args, gas_limit) {
-    out := map.new();
     fn_idx := minivm_find_function(vm, fn_name);
     if fn_idx < 0 {
         msg := "MiniVM: unknown function " + fn_name;
-        map.set(vm, "status", "error");
-        map.set(vm, "error", msg);
-        map.set(out, "ok", false);
-        map.set(out, "status", "error");
-        map.set(out, "result", 0);
-        map.set(out, "steps", 0);
-        map.set(out, "error", msg);
-        return out;
+        vm_type.set_status(vm, vm_type.STATUS_ERROR);
+        vm_type.set_error(vm, msg);
+        return vm_type.new_call_result(false, vm_type.STATUS_ERROR, 0, 0, msg);
     }
     args_list := call_args;
     if !value_mod.is_list(args_list) {
         args_list = list.new();
     }
-    inits := map.get(vm, "init_order");
-    map.set(vm, "init_pos", list.length(inits));
+    inits := vm_type.get_init_order(vm);
+    vm_type.set_init_pos(vm, list.length(inits));
     frames := list.new();
     list.push_back(frames, minivm_make_frame(vm, fn_idx, args_list));
-    map.set(vm, "frames", frames);
-    map.set(vm, "steps", 0);
-    map.set(vm, "gas_limit", gas_limit);
-    map.set(vm, "result", 0);
-    map.set(vm, "error", "");
-    map.set(vm, "status", "running");
+    vm_type.set_frames(vm, frames);
+    vm_type.set_steps(vm, 0);
+    vm_type.set_gas_limit(vm, gas_limit);
+    vm_type.set_result(vm, 0);
+    vm_type.set_error(vm, "");
+    vm_type.set_status(vm, vm_type.STATUS_RUNNING);
     while minivm_step_once(vm) {
     }
-    status := map.get(vm, "status");
-    map.set(out, "ok", status == "halted");
-    map.set(out, "status", status);
-    map.set(out, "result", map.get(vm, "result"));
-    map.set(out, "steps", map.get(vm, "steps"));
-    map.set(out, "error", map.get(vm, "error"));
-    return out;
+    status := vm_type.get_status(vm);
+    return vm_type.new_call_result(
+        status == vm_type.STATUS_HALTED,
+        status,
+        vm_type.get_result(vm),
+        vm_type.get_steps(vm),
+        vm_type.get_error(vm)
+    );
 }
 
 /// Run a resumable MiniVM state until halt, breakpoint pause, gas exhaustion, or error.
 fn minivm_run_budgeted(vm, gas_limit, breakpoints) {
     if value_mod.is_number(gas_limit) && gas_limit >= 0 {
-        map.set(vm, "gas_limit", gas_limit);
+        vm_type.set_gas_limit(vm, gas_limit);
     }
     if value_mod.is_map(breakpoints) {
-        map.set(vm, "breakpoints", breakpoints);
-        map.set(vm, "has_breakpoints", list.length(map.keys(breakpoints)) > 0);
+        vm_type.set_breakpoints(vm, breakpoints);
     }
-    if map.get(vm, "status") == "paused" {
-        map.set(vm, "status", "running");
+    if vm_type.get_status(vm) == vm_type.STATUS_PAUSED {
+        vm_type.set_status(vm, vm_type.STATUS_RUNNING);
     }
     while minivm_step_once(vm) {
     }
@@ -949,22 +913,11 @@ fn minivm_run_with_options(mod, program_args, options) {
     vm := minivm_init(mod, program_args, options);
     while minivm_step_once(vm) {
     }
-    status := map.get(vm, "status");
-    out := map.new();
-    if status == "halted" {
-        map.set(out, "ok", true);
-        map.set(out, "status", 0);
-        map.set(out, "reason", "halted");
-        map.set(out, "result", map.get(vm, "result"));
-        map.set(out, "steps", map.get(vm, "steps"));
-        return out;
+    status := vm_type.get_status(vm);
+    if status == vm_type.STATUS_HALTED {
+        return vm_type.new_run_ok(vm_type.get_result(vm), vm_type.get_steps(vm));
     }
-    map.set(out, "ok", false);
-    map.set(out, "status", 1);
-    map.set(out, "reason", status);
-    map.set(out, "error", map.get(vm, "error"));
-    map.set(out, "steps", map.get(vm, "steps"));
-    return out;
+    return vm_type.new_run_err(status, vm_type.get_error(vm), vm_type.get_steps(vm));
 }
 
 /// Run a compiled or decoded MiniCode module with program_args (unlimited gas).
