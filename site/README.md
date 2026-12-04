@@ -42,17 +42,17 @@ Import `extra/canvas` to declare the board and `extra/board` to build
 row-major RGB frames:
 
 ```mini
-import "extra/canvas";
-import "extra/board";
+canvas := import "extra/canvas";
+board := import "extra/board";
 
 screen_size := 10;
 
-canvas_play("Example");
+canvas.play("Example");
 
 fn canvas_on_update(dt) {
-    board := pixel_board_new(screen_size, screen_size, pixel_rgb(0, 0, 0));
-    pixel_board_set(board, screen_size, screen_size, 5, 5, pixel_rgb(255, 255, 255));
-    pixel_board_draw(screen_size, screen_size, board);
+    frame := board.new(screen_size, screen_size, board.rgb(0, 0, 0));
+    board.set(frame, screen_size, screen_size, 5, 5, board.rgb(255, 255, 255));
+    board.draw(screen_size, screen_size, frame);
 }
 ```
 

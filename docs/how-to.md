@@ -133,12 +133,13 @@ cc -std=c11 -O3 -Wall -Wextra -Werror \
 ### Step 2: Precompile your game script to `.mico`
 
 ```mini
-import "core/host";
+host := import "core/host";
+list := import "core/list";
 
 score := 0;
 
 fn on_update(dt) {
-    host_ext_call("host_move", list_of(dt, 0));
+    host.ext_call("host_move", list.of(dt, 0));
     score = score + 1;
     return score;
 }

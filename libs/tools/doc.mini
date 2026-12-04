@@ -7,8 +7,6 @@ number := import "core/number";
 path := import "core/path";
 text := import "core/text";
 value := import "core/value";
-ulist := import "util/list";
-upath := import "util/path";
 ast := import "compiler/ast";
 lexer := import "compiler/lexer";
 parser := import "compiler/parser";
@@ -21,68 +19,68 @@ fn doc_resolve_root() {
     if stdlib_dir == "libs" {
         return "";
     }
-    if upath.path_basename(stdlib_dir) == "libs" {
-        return upath.path_parent(stdlib_dir);
+    if path.basename(stdlib_dir) == "libs" {
+        return path.parent(stdlib_dir);
     }
-    return upath.path_parent(stdlib_dir);
+    return path.parent(stdlib_dir);
 }
 
 /// Convert ASCII uppercase letters to lowercase.
 fn doc_ascii_lower(source) {
-    codes := text.text_to_codes(source);
-    out := list.list_new();
+    codes := text.to_codes(source);
+    out := list.new();
     i := 0;
-    while i < list.list_length(codes) {
-        c := list.list_get(codes, i);
+    while i < list.length(codes) {
+        c := list.get(codes, i);
         if c >= 65 && c <= 90 {
             c = c + 32;
         }
-        list.list_push_back(out, c);
+        list.push_back(out, c);
         i = i + 1;
     }
-    return text.text_from_codes(out);
+    return text.from_codes(out);
 }
 
 /// Normalize a heading or query into a lowercase slug for fuzzy matching.
 fn doc_slugify(source) {
     lower := doc_ascii_lower(source);
-    codes := text.text_to_codes(lower);
-    out := list.list_new();
+    codes := text.to_codes(lower);
+    out := list.new();
     prev_dash := true;
     i := 0;
-    while i < list.list_length(codes) {
-        c := list.list_get(codes, i);
+    while i < list.length(codes) {
+        c := list.get(codes, i);
         is_alnum := (c >= 97 && c <= 122) || (c >= 48 && c <= 57);
         if is_alnum {
-            list.list_push_back(out, c);
+            list.push_back(out, c);
             prev_dash = false;
         } else if !prev_dash && (c == 32 || c == 45 || c == 95 || c == 47) {
-            list.list_push_back(out, 45);
+            list.push_back(out, 45);
             prev_dash = true;
         }
         i = i + 1;
     }
-    n := list.list_length(out);
-    if n > 0 && list.list_get(out, n - 1) == 45 {
-        trimmed := list.list_new();
+    n := list.length(out);
+    if n > 0 && list.get(out, n - 1) == 45 {
+        trimmed := list.new();
         k := 0;
         while k < n - 1 {
-            list.list_push_back(trimmed, list.list_get(out, k));
+            list.push_back(trimmed, list.get(out, k));
             k = k + 1;
         }
         out = trimmed;
     }
-    return text.text_from_codes(out);
+    return text.from_codes(out);
 }
 
 /// Return the first non-empty line of a `///` doc list, or "".
 fn doc_first_summary(doc_lines) {
-    if !value.value_is_list(doc_lines) {
+    if !value.is_list(doc_lines) {
         return "";
     }
     i := 0;
-    while i < list.list_length(doc_lines) {
-        line := text.text_trim(list.list_get(doc_lines, i));
+    while i < list.length(doc_lines) {
+        line := text.trim(list.get(doc_lines, i));
         if line != "" {
             return line;
         }
@@ -93,76 +91,76 @@ fn doc_first_summary(doc_lines) {
 
 /// Parse one `.mini` file into the same structured module doc format used for stdlib modules.
 fn doc_export_file(file_path) {
-    source_text := file.file_read(file_path);
+    source_text := file.read(file_path);
     lexed := lexer.lex_tokenize_result(source_text, file_path, true);
-    parsed := parser.parser_parse_file(map.map_get(lexed, "tokens"), file_path);
-    ast_mod := map.map_get(parsed, "module");
+    parsed := parser.parser_parse_file(map.get(lexed, "tokens"), file_path);
+    ast_mod := map.get(parsed, "module");
 
-    imports_out := list.list_new();
-    raw_imports := map.map_get(ast_mod, "imports");
+    imports_out := list.new();
+    raw_imports := map.get(ast_mod, "imports");
     imp_i := 0;
-    while imp_i < list.list_length(raw_imports) {
-        imp := list.list_get(raw_imports, imp_i);
-        list.list_push_back(imports_out, map.map_get(imp, "path"));
+    while imp_i < list.length(raw_imports) {
+        imp := list.get(raw_imports, imp_i);
+        list.push_back(imports_out, map.get(imp, "path"));
         imp_i = imp_i + 1;
     }
 
-    decls_out := list.list_new();
-    body := map.map_get(ast_mod, "body");
+    decls_out := list.new();
+    body := map.get(ast_mod, "body");
     b := 0;
-    while b < list.list_length(body) {
-        stmt := list.list_get(body, b);
-        kind := map.map_get(stmt, "node_kind");
+    while b < list.length(body) {
+        stmt := list.get(body, b);
+        kind := map.get(stmt, "node_kind");
         if kind == ast.AST_FUNCTION {
-            decl := map.map_new();
-            map.map_set(decl, "kind", "function");
-            map.map_set(decl, "name", map.map_get(stmt, "name"));
-            map.map_set(decl, "parameters", modules.modules_parameter_names(stmt));
-            map.map_set(decl, "intrinsic_kind", map.map_get(stmt, "intrinsic_kind"));
-            map.map_set(decl, "signature", modules.modules_function_signature(stmt));
-            map.map_set(decl, "doc", map.map_get(stmt, "doc"));
-            map.map_set(decl, "line", map.map_get(stmt, "line"));
-            map.map_set(decl, "column", map.map_get(stmt, "column"));
-            list.list_push_back(decls_out, decl);
-        } else if kind == ast.AST_BINDING && map.map_get(stmt, "top_level") {
-            decl := map.map_new();
-            map.map_set(decl, "kind", "variable");
-            map.map_set(decl, "name", map.map_get(stmt, "name"));
-            map.map_set(decl, "parameters", list.list_new());
-            map.map_set(decl, "intrinsic_kind", "none");
-            map.map_set(decl, "signature", map.map_get(stmt, "name") + " :=");
-            map.map_set(decl, "doc", map.map_get(stmt, "doc"));
-            map.map_set(decl, "line", map.map_get(stmt, "line"));
-            map.map_set(decl, "column", map.map_get(stmt, "column"));
-            list.list_push_back(decls_out, decl);
+            decl := map.new();
+            map.set(decl, "kind", "function");
+            map.set(decl, "name", map.get(stmt, "name"));
+            map.set(decl, "parameters", modules.modules_parameter_names(stmt));
+            map.set(decl, "intrinsic_kind", map.get(stmt, "intrinsic_kind"));
+            map.set(decl, "signature", modules.modules_function_signature(stmt));
+            map.set(decl, "doc", map.get(stmt, "doc"));
+            map.set(decl, "line", map.get(stmt, "line"));
+            map.set(decl, "column", map.get(stmt, "column"));
+            list.push_back(decls_out, decl);
+        } else if kind == ast.AST_BINDING && map.get(stmt, "top_level") {
+            decl := map.new();
+            map.set(decl, "kind", "variable");
+            map.set(decl, "name", map.get(stmt, "name"));
+            map.set(decl, "parameters", list.new());
+            map.set(decl, "intrinsic_kind", "none");
+            map.set(decl, "signature", map.get(stmt, "name") + " :=");
+            map.set(decl, "doc", map.get(stmt, "doc"));
+            map.set(decl, "line", map.get(stmt, "line"));
+            map.set(decl, "column", map.get(stmt, "column"));
+            list.push_back(decls_out, decl);
         }
         b = b + 1;
     }
 
-    mod_out := map.map_new();
-    map.map_set(mod_out, "logical_path", file_path);
-    map.map_set(mod_out, "group", "file");
-    map.map_set(mod_out, "source_path", file_path);
-    map.map_set(mod_out, "doc", map.map_get(ast_mod, "doc"));
-    map.map_set(mod_out, "imports", imports_out);
-    map.map_set(mod_out, "declarations", decls_out);
+    mod_out := map.new();
+    map.set(mod_out, "logical_path", file_path);
+    map.set(mod_out, "group", "file");
+    map.set(mod_out, "source_path", file_path);
+    map.set(mod_out, "doc", map.get(ast_mod, "doc"));
+    map.set(mod_out, "imports", imports_out);
+    map.set(mod_out, "declarations", decls_out);
     return mod_out;
 }
 
 /// Find a module in `modules_export_library_docs` output by logical or source path, or 0 if not found.
 fn doc_find_module(exported, query) {
-    mods := map.map_get(exported, "modules");
+    mods := map.get(exported, "modules");
     normalized := query;
-    if text.text_starts_with(normalized, "libs/") {
-        normalized = text.text_slice(normalized, 5, text.text_length(normalized));
+    if text.starts_with(normalized, "libs/") {
+        normalized = text.slice(normalized, 5, text.length(normalized));
     }
-    if text.text_ends_with(normalized, ".mini") {
-        normalized = text.text_slice(normalized, 0, text.text_length(normalized) - 5);
+    if text.ends_with(normalized, ".mini") {
+        normalized = text.slice(normalized, 0, text.length(normalized) - 5);
     }
     i := 0;
-    while i < list.list_length(mods) {
-        m := list.list_get(mods, i);
-        if map.map_get(m, "logical_path") == normalized || map.map_get(m, "source_path") == query {
+    while i < list.length(mods) {
+        m := list.get(mods, i);
+        if map.get(m, "logical_path") == normalized || map.get(m, "source_path") == query {
             return m;
         }
         i = i + 1;
@@ -170,31 +168,41 @@ fn doc_find_module(exported, query) {
     return 0;
 }
 
-/// Find an exported declaration by name (or `module#name`) across all modules.
+/// Find an exported declaration by name, `module#name`, or `alias.name` across all modules.
 /// Returns `{ found: true, module, decl }` or `{ found: false }`.
 fn doc_find_symbol(exported, query) {
-    out := map.map_new();
-    map.map_set(out, "found", false);
+    out := map.new();
+    map.set(out, "found", false);
     target_mod := "";
+    target_alias := "";
     target_sym := query;
-    hash_pos := text.text_find(query, "#");
+    hash_pos := text.find(query, "#");
+    dot_pos := text.find(query, ".");
     if hash_pos > 0 {
-        target_mod = text.text_slice(query, 0, hash_pos);
-        target_sym = text.text_slice(query, hash_pos + 1, text.text_length(query));
+        target_mod = text.slice(query, 0, hash_pos);
+        target_sym = text.slice(query, hash_pos + 1, text.length(query));
+    } else if dot_pos > 0 {
+        target_alias = text.slice(query, 0, dot_pos);
+        target_sym = text.slice(query, dot_pos + 1, text.length(query));
     }
-    mods := map.map_get(exported, "modules");
+    mods := map.get(exported, "modules");
     i := 0;
-    while i < list.list_length(mods) {
-        m := list.list_get(mods, i);
-        if target_mod == "" || map.map_get(m, "logical_path") == target_mod {
-            decls := map.map_get(m, "declarations");
+    while i < list.length(mods) {
+        m := list.get(mods, i);
+        lp := map.get(m, "logical_path");
+        mod_matches := target_mod == "" || lp == target_mod;
+        if target_alias != "" {
+            mod_matches = lp == target_alias || text.ends_with(lp, "/" + target_alias);
+        }
+        if mod_matches {
+            decls := map.get(m, "declarations");
             j := 0;
-            while j < list.list_length(decls) {
-                d := list.list_get(decls, j);
-                if map.map_get(d, "name") == target_sym {
-                    map.map_set(out, "found", true);
-                    map.map_set(out, "module", m);
-                    map.map_set(out, "decl", d);
+            while j < list.length(decls) {
+                d := list.get(decls, j);
+                if map.get(d, "name") == target_sym {
+                    map.set(out, "found", true);
+                    map.set(out, "module", m);
+                    map.set(out, "decl", d);
                     return out;
                 }
                 j = j + 1;
@@ -209,38 +217,38 @@ fn doc_find_symbol(exported, query) {
 fn doc_suggest_from_list(candidates, query, limit) {
     q_low := doc_ascii_lower(query);
     q_slug := doc_slugify(query);
-    prefix_hits := list.list_new();
-    sub_hits := list.list_new();
-    seen := map.map_new();
+    prefix_hits := list.new();
+    sub_hits := list.new();
+    seen := map.new();
     i := 0;
-    while i < list.list_length(candidates) {
-        cand := list.list_get(candidates, i);
-        if !map.map_has(seen, cand) {
+    while i < list.length(candidates) {
+        cand := list.get(candidates, i);
+        if !map.has(seen, cand) {
             c_low := doc_ascii_lower(cand);
             c_slug := doc_slugify(cand);
-            if q_low != "" && (text.text_starts_with(c_low, q_low) || (q_slug != "" && text.text_starts_with(c_slug, q_slug))) {
-                map.map_set(seen, cand, true);
-                list.list_push_back(prefix_hits, cand);
+            if q_low != "" && (text.starts_with(c_low, q_low) || (q_slug != "" && text.starts_with(c_slug, q_slug))) {
+                map.set(seen, cand, true);
+                list.push_back(prefix_hits, cand);
             } else if q_low != ""
-                && (text.text_find(c_low, q_low) >= 0 || text.text_find(q_low, c_low) >= 0
-                || (q_slug != "" && text.text_find(c_slug, q_slug) >= 0)) {
-                map.map_set(seen, cand, true);
-                list.list_push_back(sub_hits, cand);
+                && (text.find(c_low, q_low) >= 0 || text.find(q_low, c_low) >= 0
+                || (q_slug != "" && text.find(c_slug, q_slug) >= 0)) {
+                map.set(seen, cand, true);
+                list.push_back(sub_hits, cand);
             }
         }
         i = i + 1;
     }
-    prefix_sorted := ulist.list_sorted_text(prefix_hits);
-    sub_sorted := ulist.list_sorted_text(sub_hits);
-    out := list.list_new();
+    prefix_sorted := list.sorted_text(prefix_hits);
+    sub_sorted := list.sorted_text(sub_hits);
+    out := list.new();
     pi := 0;
-    while pi < list.list_length(prefix_sorted) && list.list_length(out) < limit {
-        list.list_push_back(out, list.list_get(prefix_sorted, pi));
+    while pi < list.length(prefix_sorted) && list.length(out) < limit {
+        list.push_back(out, list.get(prefix_sorted, pi));
         pi = pi + 1;
     }
     si := 0;
-    while si < list.list_length(sub_sorted) && list.list_length(out) < limit {
-        list.list_push_back(out, list.list_get(sub_sorted, si));
+    while si < list.length(sub_sorted) && list.length(out) < limit {
+        list.push_back(out, list.get(sub_sorted, si));
         si = si + 1;
     }
     return out;
@@ -248,16 +256,20 @@ fn doc_suggest_from_list(candidates, query, limit) {
 
 /// Collect all module logical paths and symbol names from exported library docs.
 fn doc_all_targets(exported) {
-    names := list.list_new();
-    mods := map.map_get(exported, "modules");
+    names := list.new();
+    mods := map.get(exported, "modules");
     i := 0;
-    while i < list.list_length(mods) {
-        m := list.list_get(mods, i);
-        list.list_push_back(names, map.map_get(m, "logical_path"));
-        decls := map.map_get(m, "declarations");
+    while i < list.length(mods) {
+        m := list.get(mods, i);
+        lp := map.get(m, "logical_path");
+        list.push_back(names, lp);
+        alias := path.basename(lp);
+        decls := map.get(m, "declarations");
         j := 0;
-        while j < list.list_length(decls) {
-            list.list_push_back(names, map.map_get(list.list_get(decls, j), "name"));
+        while j < list.length(decls) {
+            dname := map.get(list.get(decls, j), "name");
+            list.push_back(names, alias + "." + dname);
+            list.push_back(names, dname);
             j = j + 1;
         }
         i = i + 1;
@@ -267,79 +279,79 @@ fn doc_all_targets(exported) {
 
 /// Render a deterministic plain-text index of all public stdlib modules grouped by group.
 fn doc_render_index(exported) {
-    lines := list.list_new();
-    groups := list.list_of("core", "util", "extra");
-    mods := map.map_get(exported, "modules");
+    lines := list.new();
+    groups := list.of("core", "util", "extra");
+    mods := map.get(exported, "modules");
     g := 0;
-    while g < list.list_length(groups) {
-        group := list.list_get(groups, g);
-        group_lines := list.list_new();
+    while g < list.length(groups) {
+        group := list.get(groups, g);
+        group_lines := list.new();
         i := 0;
-        while i < list.list_length(mods) {
-            m := list.list_get(mods, i);
-            if map.map_get(m, "group") == group {
-                summary := doc_first_summary(map.map_get(m, "doc"));
-                entry := "  " + map.map_get(m, "logical_path");
+        while i < list.length(mods) {
+            m := list.get(mods, i);
+            if map.get(m, "group") == group {
+                summary := doc_first_summary(map.get(m, "doc"));
+                entry := "  " + map.get(m, "logical_path");
                 if summary != "" {
                     entry = entry + " - " + summary;
                 }
-                list.list_push_back(group_lines, entry);
+                list.push_back(group_lines, entry);
             }
             i = i + 1;
         }
-        if list.list_length(group_lines) > 0 {
-            if list.list_length(lines) > 0 {
-                list.list_push_back(lines, "");
+        if list.length(group_lines) > 0 {
+            if list.length(lines) > 0 {
+                list.push_back(lines, "");
             }
-            list.list_push_back(lines, group + ":");
+            list.push_back(lines, group + ":");
             k := 0;
-            while k < list.list_length(group_lines) {
-                list.list_push_back(lines, list.list_get(group_lines, k));
+            while k < list.length(group_lines) {
+                list.push_back(lines, list.get(group_lines, k));
                 k = k + 1;
             }
         }
         g = g + 1;
     }
-    return list.list_join("\n", lines) + "\n";
+    return list.join("\n", lines) + "\n";
 }
 
 /// Render a deterministic plain-text reference for one module.
 fn doc_render_module(mod_info) {
-    lines := list.list_new();
-    list.list_push_back(lines, "module " + map.map_get(mod_info, "logical_path"));
-    list.list_push_back(lines, "source: " + map.map_get(mod_info, "source_path"));
-    mod_doc := map.map_get(mod_info, "doc");
-    if value.value_is_list(mod_doc) && list.list_length(mod_doc) > 0 {
-        list.list_push_back(lines, "");
+    lines := list.new();
+    list.push_back(lines, "module " + map.get(mod_info, "logical_path"));
+    list.push_back(lines, "source: " + map.get(mod_info, "source_path"));
+    mod_doc := map.get(mod_info, "doc");
+    if value.is_list(mod_doc) && list.length(mod_doc) > 0 {
+        list.push_back(lines, "");
         di := 0;
-        while di < list.list_length(mod_doc) {
-            list.list_push_back(lines, list.list_get(mod_doc, di));
+        while di < list.length(mod_doc) {
+            list.push_back(lines, list.get(mod_doc, di));
             di = di + 1;
         }
     }
-    imports := map.map_get(mod_info, "imports");
-    if value.value_is_list(imports) && list.list_length(imports) > 0 {
-        list.list_push_back(lines, "");
-        list.list_push_back(lines, "imports: " + list.list_join(", ", imports));
+    imports := map.get(mod_info, "imports");
+    if value.is_list(imports) && list.length(imports) > 0 {
+        list.push_back(lines, "");
+        list.push_back(lines, "imports: " + list.join(", ", imports));
     }
-    decls := map.map_get(mod_info, "declarations");
-    if value.value_is_list(decls) && list.list_length(decls) > 0 {
-        list.list_push_back(lines, "");
-        list.list_push_back(lines, "declarations:");
+    decls := map.get(mod_info, "declarations");
+    if value.is_list(decls) && list.length(decls) > 0 {
+        list.push_back(lines, "");
+        list.push_back(lines, "declarations:");
         i := 0;
-        while i < list.list_length(decls) {
-            d := list.list_get(decls, i);
-            list.list_push_back(lines, "");
-            list.list_push_back(lines, "  " + map.map_get(d, "signature"));
-            d_doc := map.map_get(d, "doc");
-            if value.value_is_list(d_doc) && list.list_length(d_doc) > 0 {
+        while i < list.length(decls) {
+            d := list.get(decls, i);
+            list.push_back(lines, "");
+            list.push_back(lines, "  " + map.get(d, "signature"));
+            d_doc := map.get(d, "doc");
+            if value.is_list(d_doc) && list.length(d_doc) > 0 {
                 j := 0;
-                while j < list.list_length(d_doc) {
-                    dl := list.list_get(d_doc, j);
+                while j < list.length(d_doc) {
+                    dl := list.get(d_doc, j);
                     if dl == "" {
-                        list.list_push_back(lines, "");
+                        list.push_back(lines, "");
                     } else {
-                        list.list_push_back(lines, "    " + dl);
+                        list.push_back(lines, "    " + dl);
                     }
                     j = j + 1;
                 }
@@ -347,26 +359,26 @@ fn doc_render_module(mod_info) {
             i = i + 1;
         }
     }
-    return list.list_join("\n", lines) + "\n";
+    return list.join("\n", lines) + "\n";
 }
 
 /// Render a deterministic plain-text reference for one exported declaration.
 fn doc_render_symbol(mod_info, decl) {
-    lines := list.list_new();
-    list.list_push_back(lines, map.map_get(decl, "signature"));
-    list.list_push_back(
+    lines := list.new();
+    list.push_back(lines, map.get(decl, "signature"));
+    list.push_back(
         lines,
-        "module: " + map.map_get(mod_info, "logical_path") + " (" + map.map_get(mod_info, "source_path") + ":"
-        + number.number_to_text(map.map_get(decl, "line")) + ")"
+        "module: " + map.get(mod_info, "logical_path") + " (" + map.get(mod_info, "source_path") + ":"
+        + number.to_text(map.get(decl, "line")) + ")"
     );
-    d_doc := map.map_get(decl, "doc");
-    if value.value_is_list(d_doc) && list.list_length(d_doc) > 0 {
-        list.list_push_back(lines, "");
+    d_doc := map.get(decl, "doc");
+    if value.is_list(d_doc) && list.length(d_doc) > 0 {
+        list.push_back(lines, "");
         i := 0;
-        while i < list.list_length(d_doc) {
-            list.list_push_back(lines, list.list_get(d_doc, i));
+        while i < list.length(d_doc) {
+            list.push_back(lines, list.get(d_doc, i));
             i = i + 1;
         }
     }
-    return list.list_join("\n", lines) + "\n";
+    return list.join("\n", lines) + "\n";
 }

@@ -11,28 +11,26 @@ val := import "core/value";
 list := import "core/list";
 text := import "core/text";
 file := import "core/file";
-upath := import "util/path";
 hash := import "core/hash";
 process := import "core/process";
-uprocess := import "util/process";
 res := import "util/result";
 cases := import "./cases";
 path := import "core/path";
 
 /// Report a verification failure and stop.
 fn verify_fail(message) {
-    io.io_write_error(message + "\n");
-    process.process_exit(1);
+    io.write_error(message + "\n");
+    process.exit(1);
     return 0;
 }
 
 /// Return a text field from a parsed JSON map, or empty text.
 fn verify_text(value, key) {
-    if !map.map_has(value, key) {
+    if !map.has(value, key) {
         return "";
     }
-    field := map.map_get(value, key);
-    if !val.value_is_text(field) {
+    field := map.get(value, key);
+    if !val.is_text(field) {
         return "";
     }
     return field;
@@ -40,96 +38,96 @@ fn verify_text(value, key) {
 
 /// Verify the promoted bootstrap and return its JSON identity record.
 fn verify_bootstrap(root) {
-    bootstrap_path := upath.path_join(root, "config/bootstrap.json");
-    if !path.path_is_exists(bootstrap_path) {
+    bootstrap_path := path.join(root, "config/bootstrap.json");
+    if !path.is_exists(bootstrap_path) {
         verify_fail("Self-hosted bootstrap unavailable: finish and promote the mini-written compiler first.");
     }
-    parsed := json.json_value(file.file_read(bootstrap_path));
-    if res.result_is_fail(parsed) || val.value_kind(res.result_get_value(parsed)) != "map" {
+    parsed := json.value(file.read(bootstrap_path));
+    if res.is_fail(parsed) || val.kind(res.get_value(parsed)) != "map" {
         verify_fail("invalid config/bootstrap.json");
     }
-    config := res.result_get_value(parsed);
+    config := res.get_value(parsed);
     compiler := verify_text(config, "compiler");
     source := verify_text(config, "source");
     example := verify_text(config, "example");
     if compiler == "" || source == "" || example == "" {
         verify_fail("bootstrap.json needs compiler, source, and example");
     }
-    versions_parsed := json.json_value(file.file_read(upath.path_join(root, "config/versions.json")));
-    if res.result_is_fail(versions_parsed) {
+    versions_parsed := json.value(file.read(path.join(root, "config/versions.json")));
+    if res.is_fail(versions_parsed) {
         verify_fail("invalid config/versions.json");
     }
-    current := res.result_get_value(versions_parsed);
+    current := res.get_value(versions_parsed);
     if verify_text(current, "language") == "" || verify_text(current, "compiler") == ""
         || verify_text(current, "bootstrap") == "" {
         verify_fail("assign the language, compiler, and bootstrap versions before verifying the bootstrap");
     }
-    source_path := upath.path_join(root, source);
-    seed_path := upath.path_join(root, compiler);
-    source_bytes := file.file_read_bytes(source_path);
-    seed_bytes := file.file_read_bytes(seed_path);
-    work := path.path_temp_directory();
-    if text.text_length(work) == 0 {
+    source_path := path.join(root, source);
+    seed_path := path.join(root, compiler);
+    source_bytes := file.read_bytes(source_path);
+    seed_bytes := file.read_bytes(seed_path);
+    work := path.temp_directory();
+    if text.length(work) == 0 {
         verify_fail("cannot create a temporary directory");
     }
-    path.path_copy(upath.path_join(root, "libs"), upath.path_join(work, "libs"));
-    file.file_write(upath.path_join(work, "package.json"), "{\"type\":\"module\"}\n");
-    previous := upath.path_join(work, "compiler0.js");
-    file.file_write_bytes(previous, seed_bytes);
-    generations := list.list_new();
+    path.copy(path.join(root, "libs"), path.join(work, "libs"));
+    file.write(path.join(work, "package.json"), "{\"type\":\"module\"}\n");
+    previous := path.join(work, "compiler0.js");
+    file.write_bytes(previous, seed_bytes);
+    generations := list.new();
     stage := 1;
     while stage <= 3 {
-        next := upath.path_join(work, "compiler" + number.number_to_text(stage) + ".js");
-        compile_args := list.list_of(previous, source_path, next);
-        result := uprocess.process_capture("node", compile_args, work, list.list_new());
-        if map.map_get(result, "status") != 0 {
-            path.path_remove(work);
+        next := path.join(work, "compiler" + number.to_text(stage) + ".js");
+        compile_args := list.of(previous, source_path, next);
+        result := process.capture("node", compile_args, work, list.new());
+        if map.get(result, "status") != 0 {
+            path.remove(work);
             verify_fail(
-                "bootstrap generation " + number.number_to_text(stage) + " failed: " + text.text_from_bytes(map.map_get(result, "stderr"))
+                "bootstrap generation " + number.to_text(stage) + " failed: " + text.from_bytes(map.get(result, "stderr"))
             );
         }
-        output := file.file_read_bytes(next);
+        output := file.read_bytes(next);
         if !cases.case_bytes_equal(output, seed_bytes) {
-            path.path_remove(work);
+            path.remove(work);
             verify_fail(
-                "bootstrap differs from generation " + number.number_to_text(stage)
+                "bootstrap differs from generation " + number.to_text(stage)
                 + "; regenerate and promote the matching compiler"
             );
         }
-        list.list_set(generations, list.list_length(generations), hash.hash_sha256(output));
+        list.set(generations, list.length(generations), hash.sha256(output));
         previous = next;
         stage = stage + 1;
     }
-    case_path := upath.path_resolve(root, example);
+    case_path := path.resolve(root, example);
     loaded := cases.case_load_case(case_path);
-    if res.result_is_fail(loaded) {
-        path.path_remove(work);
-        verify_fail(res.result_get_message(loaded));
+    if res.is_fail(loaded) {
+        path.remove(work);
+        verify_fail(res.get_message(loaded));
     }
-    fixture := map.map_get(loaded, "fixture");
-    definition := map.map_get(fixture, "definition");
-    if map.map_get(definition, "kind") != "example" {
-        path.path_remove(work);
+    fixture := map.get(loaded, "fixture");
+    definition := map.get(fixture, "definition");
+    if map.get(definition, "kind") != "example" {
+        path.remove(work);
         verify_fail("bootstrap example must be an example case");
     }
-    artifacts := list.list_new();
-    scenarios := map.map_get(definition, "cases");
+    artifacts := list.new();
+    scenarios := map.get(definition, "cases");
     position := 0;
-    while position < list.list_length(scenarios) {
-        verified := cases.case_verify_scenario(fixture, list.list_get(scenarios, position), root, previous);
-        if res.result_is_fail(verified) {
-            path.path_remove(work);
-            verify_fail(res.result_get_message(verified));
+    while position < list.length(scenarios) {
+        verified := cases.case_verify_scenario(fixture, list.get(scenarios, position), root, previous);
+        if res.is_fail(verified) {
+            path.remove(work);
+            verify_fail(res.get_message(verified));
         }
-        list.list_set(artifacts, list.list_length(artifacts), map.map_get(verified, "artifact"));
+        list.set(artifacts, list.length(artifacts), map.get(verified, "artifact"));
         position = position + 1;
     }
-    record := map.map_new();
-    map.map_set(record, "source", hash.hash_sha256(source_bytes));
-    map.map_set(record, "compiler", hash.hash_sha256(seed_bytes));
-    map.map_set(record, "generations", generations);
-    map.map_set(record, "example", cases.case_case_identity(fixture, root));
-    map.map_set(record, "artifacts", artifacts);
-    path.path_remove(work);
-    return json.json_text(record) + "\n";
+    record := map.new();
+    map.set(record, "source", hash.sha256(source_bytes));
+    map.set(record, "compiler", hash.sha256(seed_bytes));
+    map.set(record, "generations", generations);
+    map.set(record, "example", cases.case_case_identity(fixture, root));
+    map.set(record, "artifacts", artifacts);
+    path.remove(work);
+    return json.text(record) + "\n";
 }

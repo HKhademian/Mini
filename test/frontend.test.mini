@@ -13,8 +13,8 @@ modules := import "compiler/modules";
 check := import "compiler/check";
 
 fn fail_test(message) {
-    io.io_write_error("FAIL: " + message + "\n");
-    process.process_exit(1);
+    io.write_error("FAIL: " + message + "\n");
+    process.exit(1);
     return 0;
 }
 
@@ -35,79 +35,79 @@ fn assert_eq(actual, expected, message) {
 fn main() {
     // 1. Pure non-exiting lexer collects multiple diagnostics without crashing.
     bad_lex := lexer.lex_tokenize_result("x := @;\ny := $;\n", "bad.mini", false);
-    assert_true(!map.map_get(bad_lex, "ok"), "bad lex should fail");
-    assert_true(list.list_length(map.map_get(bad_lex, "diagnostics")) == 2, "lexer collects both bad characters");
+    assert_true(!map.get(bad_lex, "ok"), "bad lex should fail");
+    assert_true(list.length(map.get(bad_lex, "diagnostics")) == 2, "lexer collects both bad characters");
 
     // 2. Pure in-memory module loading with zero disk access (browser/LSP VFS).
-    sources := map.map_new();
-    map.map_set(
+    sources := map.new();
+    map.set(
         sources,
         "libs/demo/math.mini",
         "/// Math helpers.\n/// Add two numbers.\n#intrinsic fn demo_add(a, b) {\n    return a + b;\n}\n/// Hard intrinsic.\n#intrinsic fn demo_hard(x);\n"
     );
-    map.map_set(
+    map.set(
         sources,
         "app/main.mini",
-        "/// App header.\nimport \"demo/math\";\n\n/// Entry helper.\nfn run(v) {\n    return demo_add(v, 1);\n}\nres := run(2);\n"
+        "/// App header.\nmath := import \"demo/math\";\n\n/// Entry helper.\nfn run(v) {\n    return math.demo_add(v, 1);\n}\nres := run(2);\n"
     );
-    opts := map.map_new();
-    map.map_set(opts, "read_disk", false);
-    map.map_set(opts, "libs_root", "libs");
-    map.map_set(opts, "display_name", "main.mini");
+    opts := map.new();
+    map.set(opts, "read_disk", false);
+    map.set(opts, "libs_root", "libs");
+    map.set(opts, "display_name", "main.mini");
 
     loaded := modules.modules_load("app/main.mini", sources, opts);
-    assert_true(map.map_get(loaded, "ok"), "in-memory modules_load succeeds");
-    program := map.map_get(loaded, "program");
-    order := map.map_get(program, "order");
-    assert_true(list.list_length(order) == 2, "two modules in postorder");
-    assert_eq(list.list_get(order, 0), "libs/demo/math.mini", "dependency comes first");
-    assert_eq(list.list_get(order, 1), "app/main.mini", "entry comes second");
+    assert_true(map.get(loaded, "ok"), "in-memory modules_load succeeds");
+    program := map.get(loaded, "program");
+    order := map.get(program, "order");
+    assert_true(list.length(order) == 2, "two modules in postorder");
+    assert_eq(list.get(order, 0), "libs/demo/math.mini", "dependency comes first");
+    assert_eq(list.get(order, 1), "app/main.mini", "entry comes second");
 
-    decl_index := map.map_get(program, "decl_index");
-    fns := map.map_get(decl_index, "functions");
-    assert_eq(map.map_get(map.map_get(fns, "demo_add"), "intrinsic_kind"), "soft", "soft intrinsic kind");
-    assert_eq(map.map_get(map.map_get(fns, "demo_hard"), "intrinsic_kind"), "hard", "hard intrinsic kind");
-    assert_eq(map.map_get(map.map_get(fns, "run"), "intrinsic_kind"), "none", "ordinary fn kind");
-    assert_eq(map.map_get(map.map_get(fns, "demo_add"), "logical_module"), "demo/math", "logical module path");
+    decl_index := map.get(program, "decl_index");
+    fns := map.get(decl_index, "functions");
+    assert_eq(map.get(map.get(fns, "demo_add"), "intrinsic_kind"), "soft", "soft intrinsic kind");
+    assert_eq(map.get(map.get(fns, "demo_hard"), "intrinsic_kind"), "hard", "hard intrinsic kind");
+    assert_eq(map.get(map.get(fns, "run"), "intrinsic_kind"), "none", "ordinary fn kind");
+    assert_eq(map.get(map.get(fns, "demo_add"), "logical_module"), "demo/math", "logical module path");
     assert_eq(
-        list.list_get(map.map_get(map.map_get(fns, "demo_add"), "doc"), 0),
+        list.get(map.get(map.get(fns, "demo_add"), "doc"), 0),
         "Math helpers.",
         "attached doc prose"
     );
 
     // 3. Semantic checker & symbol/definition/hover queries.
-    checked_res := check.check_program(program, map.map_new());
-    assert_true(map.map_get(checked_res, "ok"), "valid program checks cleanly");
-    checked := map.map_get(checked_res, "checked");
+    checked_res := check.check_program(program, map.new());
+    assert_true(map.get(checked_res, "ok"), "valid program checks cleanly");
+    checked := map.get(checked_res, "checked");
     main_symbols := check.check_symbols(checked, "app/main.mini");
-    assert_true(list.list_length(main_symbols) == 2, "two top-level symbols in app/main.mini");
+    assert_true(list.length(main_symbols) == 2, "two top-level symbols in app/main.mini");
 
-    main_src := map.map_get(sources, "app/main.mini");
-    call_offset := text.text_find(main_src, "demo_add(v");
+    main_src := map.get(sources, "app/main.mini");
+    call_offset := text.find(main_src, "demo_add(v");
     def := check.check_definition_at(checked, "app/main.mini", call_offset);
     assert_true(def != 0, "definition resolves across modules");
-    assert_eq(map.map_get(def, "canonical_module"), "libs/demo/math.mini", "definition module");
+    assert_eq(map.get(def, "canonical_module"), "libs/demo/math.mini", "definition module");
     hover := check.check_hover_at(checked, "app/main.mini", call_offset);
     assert_true(hover != 0, "hover resolves across modules");
-    assert_eq(map.map_get(hover, "signature"), "#intrinsic fn demo_add(a, b)", "hover signature");
+    assert_eq(map.get(hover, "signature"), "#intrinsic fn demo_add(a, b)", "hover signature");
 
     // 4. Multi-diagnostics & condition parentheses warning.
-    err_sources := map.map_new();
-    map.map_set(
+    err_sources := map.new();
+    map.set(
         err_sources,
         "err.mini",
         "if (true) {\n    x := 1 + \"a\";\n    y := !1;\n}\n"
     );
     err_loaded := modules.modules_load("err.mini", err_sources, opts);
-    assert_true(map.map_get(err_loaded, "ok"), "syntax parses cleanly");
-    err_checked := check.check_program(map.map_get(err_loaded, "program"), map.map_new());
-    assert_true(!map.map_get(err_checked, "ok"), "checker catches semantic errors");
-    diags := map.map_get(err_checked, "diagnostics");
-    assert_true(list.list_length(diags) == 3, "checker collects 1 warning + 2 errors in one pass");
-    assert_eq(map.map_get(list.list_get(diags, 0), "severity"), diag.DIAG_WARNING, "first diagnostic is warning");
-    assert_eq(map.map_get(list.list_get(diags, 0), "message"), "unnecessary condition parentheses", "paren warning");
-    assert_eq(map.map_get(list.list_get(diags, 1), "message"), "+ needs two numbers or two texts", "mixed plus error");
-    assert_eq(map.map_get(list.list_get(diags, 2), "message"), "! needs a boolean", "boolean not error");
+    assert_true(map.get(err_loaded, "ok"), "syntax parses cleanly");
+    err_checked := check.check_program(map.get(err_loaded, "program"), map.new());
+    assert_true(!map.get(err_checked, "ok"), "checker catches semantic errors");
+    diags := map.get(err_checked, "diagnostics");
+    assert_true(list.length(diags) == 3, "checker collects 1 warning + 2 errors in one pass");
+    assert_eq(map.get(list.get(diags, 0), "severity"), diag.DIAG_WARNING, "first diagnostic is warning");
+    assert_eq(map.get(list.get(diags, 0), "message"), "unnecessary condition parentheses", "paren warning");
+    assert_eq(map.get(list.get(diags, 1), "message"), "+ needs two numbers or two texts", "mixed plus error");
+    assert_eq(map.get(list.get(diags, 2), "message"), "! needs a boolean", "boolean not error");
 
     return 0;
 }

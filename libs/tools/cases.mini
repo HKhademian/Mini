@@ -7,14 +7,12 @@ map := import "core/map";
 val := import "core/value";
 list := import "core/list";
 text := import "core/text";
-upath := import "util/path";
 process := import "core/process";
 json := import "core/json";
 res := import "util/result";
 project := import "util/project";
 fs := import "core/file";
 hash := import "core/hash";
-uprocess := import "util/process";
 native_mod := import "util/native";
 native_2 := import "./native";
 fpath := import "core/path";
@@ -45,23 +43,23 @@ fpath := import "core/path";
 
 /// Return the accepted case kinds.
 fn case_kinds() {
-    kinds := list.list_of("tool", "feature", "reject", "compile", "sample", "example");
+    kinds := list.of("tool", "feature", "reject", "compile", "sample", "example");
     return kinds;
 }
 
 /// Return whether a stream has exactly one representation.
 fn case_stream_valid(stream) {
-    if !val.value_is_map(stream) {
+    if !val.is_map(stream) {
         return false;
     }
     count := 0;
-    if map.map_has(stream, "text") {
+    if map.has(stream, "text") {
         count = count + 1;
     }
-    if map.map_has(stream, "bytes") {
+    if map.has(stream, "bytes") {
         count = count + 1;
     }
-    if map.map_has(stream, "file") {
+    if map.has(stream, "file") {
         count = count + 1;
     }
     return count == 1;
@@ -69,72 +67,72 @@ fn case_stream_valid(stream) {
 
 /// Return the byte list for a stream.
 fn case_stream_bytes(stream, directory) {
-    if !val.value_is_map(stream) {
-        return res.result_fail("stream must be an object");
+    if !val.is_map(stream) {
+        return res.fail("stream must be an object");
     }
     count := 0;
-    if map.map_has(stream, "text") {
+    if map.has(stream, "text") {
         count = count + 1;
     }
-    if map.map_has(stream, "bytes") {
+    if map.has(stream, "bytes") {
         count = count + 1;
     }
-    if map.map_has(stream, "file") {
+    if map.has(stream, "file") {
         count = count + 1;
     }
     if count != 1 {
-        return res.result_fail("one stream representation required");
+        return res.fail("one stream representation required");
     }
-    bytes := list.list_new();
-    if map.map_has(stream, "text") {
-        if val.value_kind(map.map_get(stream, "text")) != "text" {
-            return res.result_fail("stream text must be a string");
+    bytes := list.new();
+    if map.has(stream, "text") {
+        if val.kind(map.get(stream, "text")) != "text" {
+            return res.fail("stream text must be a string");
         }
-        bytes = text.text_to_bytes(map.map_get(stream, "text"));
+        bytes = text.to_bytes(map.get(stream, "text"));
     } else {
-        if map.map_has(stream, "bytes") {
-            bytes = map.map_get(stream, "bytes");
-            if !val.value_is_list(bytes) {
-                return res.result_fail("invalid stream bytes");
+        if map.has(stream, "bytes") {
+            bytes = map.get(stream, "bytes");
+            if !val.is_list(bytes) {
+                return res.fail("invalid stream bytes");
             }
             position := 0;
-            while position < list.list_length(bytes) {
-                value := list.list_get(bytes, position);
-                if !val.value_is_number(value) || value < 0 || value > 255 {
-                    return res.result_fail("invalid stream bytes");
+            while position < list.length(bytes) {
+                value := list.get(bytes, position);
+                if !val.is_number(value) || value < 0 || value > 255 {
+                    return res.fail("invalid stream bytes");
                 }
                 position = position + 1;
             }
         } else {
-            if val.value_kind(map.map_get(stream, "file")) != "text" {
-                return res.result_fail("invalid stream");
+            if val.kind(map.get(stream, "file")) != "text" {
+                return res.fail("invalid stream");
             }
-            file := upath.path_resolve(directory, map.map_get(stream, "file"));
-            if !fpath.path_is_exists(file) {
-                return res.result_fail("cannot read " + file);
+            file := fpath.resolve(directory, map.get(stream, "file"));
+            if !fpath.is_exists(file) {
+                return res.fail("cannot read " + file);
             }
-            bytes = fs.file_read_bytes(file);
+            bytes = fs.read_bytes(file);
         }
     }
-    if map.map_has(stream, "hash") {
-        expected := map.map_get(stream, "hash");
-        if expected != "sha256:" + hash.hash_sha256(bytes) {
-            return res.result_fail("stream hash differs");
+    if map.has(stream, "hash") {
+        expected := map.get(stream, "hash");
+        if expected != "sha256:" + hash.sha256(bytes) {
+            return res.fail("stream hash differs");
         }
     }
-    result := res.result_ok();
-    map.map_set(result, "bytes", bytes);
+    result := res.ok();
+    map.set(result, "bytes", bytes);
     return result;
 }
 
 /// Return whether two byte lists match.
 fn case_bytes_equal(left, right) {
-    if list.list_length(left) != list.list_length(right) {
+    if list.length(left) != list.length(right) {
         return false;
     }
     position := 0;
-    while position < list.list_length(left) {
-        if list.list_get(left, position) != list.list_get(right, position) {
+    while position < list.length(left) {
+        if list.get(left, position) != list.get(right, position) {
             return false;
         }
         position = position + 1;
@@ -145,135 +143,135 @@ fn case_bytes_equal(left, right) {
 /// Return the byte text for a stream, or empty text on failure.
 fn case_stream_text(stream, directory) {
     bytes := case_stream_bytes(stream, directory);
-    if res.result_is_fail(bytes) {
+    if res.is_fail(bytes) {
         return "";
     }
-    return text.text_from_bytes(map.map_get(bytes, "bytes"));
+    return text.from_bytes(map.get(bytes, "bytes"));
 }
 
 /// Load and validate one case manifest.
 fn case_load_case(path) {
-    if !fpath.path_is_exists(path) {
-        return res.result_fail("cannot read " + path);
+    if !fpath.is_exists(path) {
+        return res.fail("cannot read " + path);
     }
-    parsed := json.json_value(fs.file_read(path));
-    if res.result_is_fail(parsed) {
-        return res.result_fail("invalid JSON: " + path);
+    parsed := json.value(fs.read(path));
+    if res.is_fail(parsed) {
+        return res.fail("invalid JSON: " + path);
     }
-    spec := res.result_get_value(parsed);
-    id := map.map_get(spec, "id");
-    if !map.map_has(spec, "id") || !val.value_is_text(id) || text.text_length(id) == 0 {
-        return res.result_fail("case ID required: " + path);
+    spec := res.get_value(parsed);
+    id := map.get(spec, "id");
+    if !map.has(spec, "id") || !val.is_text(id) || text.length(id) == 0 {
+        return res.fail("case ID required: " + path);
     }
-    kind := map.map_get(spec, "kind");
-    if !list.list_contains(case_kinds(), kind) {
-        return res.result_fail("invalid case kind: " + id);
+    kind := map.get(spec, "kind");
+    if !list.contains(case_kinds(), kind) {
+        return res.fail("invalid case kind: " + id);
     }
-    if map.map_has(spec, "target") {
-        target := map.map_get(spec, "target");
+    if map.has(spec, "target") {
+        target := map.get(spec, "target");
         if kind == "tool" || (target != "js" && target != "c") {
-            return res.result_fail("invalid case target: " + id);
+            return res.fail("invalid case target: " + id);
         }
     }
-    if map.map_has(spec, "pending")
-        && (kind == "tool" || val.value_kind(map.map_get(spec, "pending")) != "text" || text.text_length(map.map_get(spec, "pending")) == 0) {
-        return res.result_fail("pending needs a language case and reason");
+    if map.has(spec, "pending")
+        && (kind == "tool" || val.kind(map.get(spec, "pending")) != "text" || text.length(map.get(spec, "pending")) == 0) {
+        return res.fail("pending needs a language case and reason");
     }
-    directory := upath.path_parent(path);
+    directory := fpath.parent(path);
     if kind == "tool" {
-        tool := map.map_get(spec, "tool");
-        if !map.map_has(spec, "tool") || !val.value_is_text(tool) || text.text_find(tool, "/") >= 0
-            || !fpath.path_is_exists(upath.path_join(upath.path_join(project.project_root(), "bin"), tool)) {
-            return res.result_fail("unknown tool: " + id);
+        tool := map.get(spec, "tool");
+        if !map.has(spec, "tool") || !val.is_text(tool) || text.find(tool, "/") >= 0
+            || !fpath.is_exists(fpath.join(fpath.join(project.root(), "bin"), tool)) {
+            return res.fail("unknown tool: " + id);
         }
     } else {
-        source := map.map_get(spec, "source");
-        if !map.map_has(spec, "source") || !val.value_is_text(source) || !text.text_ends_with(source, ".mini")
-            || !fpath.path_is_exists(upath.path_resolve(directory, source)) {
-            return res.result_fail("case source missing: " + id);
+        source := map.get(spec, "source");
+        if !map.has(spec, "source") || !val.is_text(source) || !text.ends_with(source, ".mini")
+            || !fpath.is_exists(fpath.resolve(directory, source)) {
+            return res.fail("case source missing: " + id);
         }
     }
-    if !map.map_has(spec, "features") || !list.list_is_text(map.map_get(spec, "features")) {
-        return res.result_fail("features must be a list: " + id);
+    if !map.has(spec, "features") || !list.is_text(map.get(spec, "features")) {
+        return res.fail("features must be a list: " + id);
     }
-    if !map.map_has(spec, "cases") || val.value_kind(map.map_get(spec, "cases")) != "list"
-        || list.list_length(map.map_get(spec, "cases")) == 0 {
-        return res.result_fail("case scenarios required: " + id);
+    if !map.has(spec, "cases") || val.kind(map.get(spec, "cases")) != "list"
+        || list.length(map.get(spec, "cases")) == 0 {
+        return res.fail("case scenarios required: " + id);
     }
-    scenarios := map.map_get(spec, "cases");
-    names := map.map_new();
+    scenarios := map.get(spec, "cases");
+    names := map.new();
     position := 0;
-    while position < list.list_length(scenarios) {
-        scenario := list.list_get(scenarios, position);
-        name := map.map_get(scenario, "name");
-        if !val.value_is_map(scenario) || !map.map_has(scenario, "name") || !val.value_is_text(name)
-            || text.text_length(name) == 0 || map.map_has(names, name) {
-            return res.result_fail("scenario names must be unique: " + id);
+    while position < list.length(scenarios) {
+        scenario := list.get(scenarios, position);
+        name := map.get(scenario, "name");
+        if !val.is_map(scenario) || !map.has(scenario, "name") || !val.is_text(name)
+            || text.length(name) == 0 || map.has(names, name) {
+            return res.fail("scenario names must be unique: " + id);
         }
-        map.map_set(names, name, true);
+        map.set(names, name, true);
         check := case_validate_scenario(spec, kind, scenario, directory);
-        if res.result_is_fail(check) {
+        if res.is_fail(check) {
             return check;
         }
         position = position + 1;
     }
-    fixture := map.map_new();
-    map.map_set(fixture, "path", path);
-    map.map_set(fixture, "definition", spec);
-    result := res.result_ok();
-    map.map_set(result, "fixture", fixture);
+    fixture := map.new();
+    map.set(fixture, "path", path);
+    map.set(fixture, "definition", spec);
+    result := res.ok();
+    map.set(result, "fixture", fixture);
     return result;
 }
 
 /// Return whether a scenario shape is valid.
 fn case_validate_scenario(spec, kind, scenario, directory) {
-    id := map.map_get(spec, "id");
-    name := map.map_get(scenario, "name");
+    id := map.get(spec, "id");
+    name := map.get(scenario, "name");
     prefix := id + "/" + name + ": ";
-    if !map.map_has(scenario, "exitCode") || val.value_kind(map.map_get(scenario, "exitCode")) != "number"
-        || map.map_get(scenario, "exitCode") < 0 || map.map_get(scenario, "exitCode") > 255 {
-        return res.result_fail(prefix + "invalid exit status");
+    if !map.has(scenario, "exitCode") || val.kind(map.get(scenario, "exitCode")) != "number"
+        || map.get(scenario, "exitCode") < 0 || map.get(scenario, "exitCode") > 255 {
+        return res.fail(prefix + "invalid exit status");
     }
-    if map.map_has(scenario, "args") && !list.list_is_text(map.map_get(scenario, "args")) {
-        return res.result_fail(prefix + "invalid arguments");
+    if map.has(scenario, "args") && !list.is_text(map.get(scenario, "args")) {
+        return res.fail(prefix + "invalid arguments");
     }
-    streams := list.list_of("stdin", "stdout", "stderr");
+    streams := list.of("stdin", "stdout", "stderr");
     position := 0;
-    while position < list.list_length(streams) {
-        key := list.list_get(streams, position);
-        if !map.map_has(scenario, key) {
-            return res.result_fail("invalid stream");
+    while position < list.length(streams) {
+        key := list.get(streams, position);
+        if !map.has(scenario, key) {
+            return res.fail("invalid stream");
         }
-        bytes := case_stream_bytes(map.map_get(scenario, key), directory);
-        if res.result_is_fail(bytes) {
-            return res.result_fail(res.result_get_message(bytes));
+        bytes := case_stream_bytes(map.get(scenario, key), directory);
+        if res.is_fail(bytes) {
+            return res.fail(res.get_message(bytes));
         }
         position = position + 1;
     }
     runnable := kind == "feature" || kind == "sample" || kind == "example";
-    if map.map_has(scenario, "inputFiles") || map.map_has(scenario, "outputFiles") {
+    if map.has(scenario, "inputFiles") || map.has(scenario, "outputFiles") {
         if !runnable {
-            return res.result_fail(prefix + "file fixtures need a runnable mini case");
+            return res.fail(prefix + "file fixtures need a runnable mini case");
         }
-        groups := list.list_of("inputFiles", "outputFiles");
+        groups := list.of("inputFiles", "outputFiles");
         position = 0;
-        while position < list.list_length(groups) {
-            group_key := list.list_get(groups, position);
-            if map.map_has(scenario, group_key) {
-                files := map.map_get(scenario, group_key);
-                if !val.value_is_map(files) {
-                    return res.result_fail(prefix + "file fixtures must be an object");
+        while position < list.length(groups) {
+            group_key := list.get(groups, position);
+            if map.has(scenario, group_key) {
+                files := map.get(scenario, group_key);
+                if !val.is_map(files) {
+                    return res.fail(prefix + "file fixtures must be an object");
                 }
-                keys := map.map_keys(files);
+                keys := map.keys(files);
                 index := 0;
-                while index < list.list_length(keys) {
-                    file_name := list.list_get(keys, index);
-                    if text.text_length(file_name) == 0 || upath.path_is_absolute(file_name)
-                        || text.text_find(file_name, "..") >= 0 {
-                        return res.result_fail("file fixture paths must stay inside the case workspace");
+                while index < list.length(keys) {
+                    file_name := list.get(keys, index);
+                    if text.length(file_name) == 0 || fpath.is_absolute(file_name)
+                        || text.find(file_name, "..") >= 0 {
+                        return res.fail("file fixture paths must stay inside the case workspace");
                     }
-                    if !case_stream_valid(map.map_get(files, file_name)) {
-                        return res.result_fail("invalid stream");
+                    if !case_stream_valid(map.get(files, file_name)) {
+                        return res.fail("invalid stream");
                     }
                     index = index + 1;
                 }
@@ -281,73 +279,73 @@ fn case_validate_scenario(spec, kind, scenario, directory) {
             position = position + 1;
         }
     }
-    if map.map_has(scenario, "artifact") && (kind != "compile" || !case_stream_valid(map.map_get(scenario, "artifact"))) {
-        return res.result_fail(prefix + "only compile cases compare generated artifacts");
+    if map.has(scenario, "artifact") && (kind != "compile" || !case_stream_valid(map.get(scenario, "artifact"))) {
+        return res.fail(prefix + "only compile cases compare generated artifacts");
     }
-    if map.map_has(scenario, "workspace") && kind != "tool" {
-        return res.result_fail(prefix + "invalid workspace");
+    if map.has(scenario, "workspace") && kind != "tool" {
+        return res.fail(prefix + "invalid workspace");
     }
-    if map.map_has(scenario, "tag") {
-        tag := map.map_get(scenario, "tag");
-        if !map.map_has(scenario, "workspace") || !val.value_is_map(tag) || !map.map_has(tag, "name")
-            || val.value_kind(map.map_get(tag, "name")) != "text" || !map.map_has(tag, "annotated")
-            || val.value_kind(map.map_get(tag, "annotated")) != "boolean" {
-            return res.result_fail(prefix + "invalid fixture tag");
+    if map.has(scenario, "tag") {
+        tag := map.get(scenario, "tag");
+        if !map.has(scenario, "workspace") || !val.is_map(tag) || !map.has(tag, "name")
+            || val.kind(map.get(tag, "name")) != "text" || !map.has(tag, "annotated")
+            || val.kind(map.get(tag, "annotated")) != "boolean" {
+            return res.fail(prefix + "invalid fixture tag");
         }
     }
-    if map.map_has(scenario, "files") && !list.list_is_text(map.map_get(scenario, "files")) {
-        return res.result_fail(prefix + "invalid artifact paths");
+    if map.has(scenario, "files") && !list.is_text(map.get(scenario, "files")) {
+        return res.fail(prefix + "invalid artifact paths");
     }
-    return res.result_ok();
+    return res.ok();
 }
 
 /// Collect case fixtures below a directory.
 fn case_collect(directory, filter, fixtures, ids) {
     entries := fpath.directory_list(directory);
     position := 0;
-    while position < list.list_length(entries) {
-        name := list.list_get(entries, position);
-        path := upath.path_join(directory, name);
-        if fpath.path_is_directory(path) {
+    while position < list.length(entries) {
+        name := list.get(entries, position);
+        path := fpath.join(directory, name);
+        if fpath.is_directory(path) {
             nested := case_collect(path, filter, fixtures, ids);
-            if res.result_is_fail(nested) {
+            if res.is_fail(nested) {
                 return nested;
             }
         } else {
-            if text.text_ends_with(name, ".case.json") {
+            if text.ends_with(name, ".case.json") {
                 loaded := case_load_case(path);
-                if res.result_is_fail(loaded) {
+                if res.is_fail(loaded) {
                     return loaded;
                 }
-                fixture := map.map_get(loaded, "fixture");
-                id := map.map_get(map.map_get(fixture, "definition"), "id");
-                if map.map_has(ids, id) {
-                    return res.result_fail("duplicate case IDs");
+                fixture := map.get(loaded, "fixture");
+                id := map.get(map.get(fixture, "definition"), "id");
+                if map.has(ids, id) {
+                    return res.fail("duplicate case IDs");
                 }
-                map.map_set(ids, id, true);
-                if filter == "" || text.text_find(id, filter) >= 0 {
-                    list.list_set(fixtures, list.list_length(fixtures), fixture);
+                map.set(ids, id, true);
+                if filter == "" || text.find(id, filter) >= 0 {
+                    list.set(fixtures, list.length(fixtures), fixture);
                 }
             }
         }
         position = position + 1;
     }
-    return res.result_ok();
+    return res.ok();
 }
 
 /// Load every case matching the filter.
 fn case_load_cases(filter, project_root) {
-    fixtures := list.list_new();
-    ids := map.map_new();
-    collected := case_collect(upath.path_join(project_root, "cases"), filter, fixtures, ids);
-    if res.result_is_fail(collected) {
+    fixtures := list.new();
+    ids := map.new();
+    collected := case_collect(fpath.join(project_root, "cases"), filter, fixtures, ids);
+    if res.is_fail(collected) {
         return collected;
     }
-    if list.list_length(fixtures) == 0 {
-        return res.result_fail("no cases match: " + filter);
+    if list.length(fixtures) == 0 {
+        return res.fail("no cases match: " + filter);
     }
-    result := res.result_ok();
-    map.map_set(result, "fixtures", fixtures);
+    result := res.ok();
+    map.set(result, "fixtures", fixtures);
     return result;
 }
 
@@ -362,27 +360,27 @@ fn case_entry_excluded(name) {
 
 /// Copy a project tree while skipping build and dependency directories.
 fn case_copy_tree(from, to) {
-    if fpath.path_is_directory(from) {
+    if fpath.is_directory(from) {
         fpath.directory_create(to);
         entries := fpath.directory_list(from);
         position := 0;
-        while position < list.list_length(entries) {
-            name := list.list_get(entries, position);
+        while position < list.length(entries) {
+            name := list.get(entries, position);
             if !case_entry_excluded(name)
-                && !((name == "release" || name == "site" || name == "native") && upath.path_basename(from) == "dist") {
-                case_copy_tree(upath.path_join(from, name), upath.path_join(to, name));
+                && !((name == "release" || name == "site" || name == "native") && fpath.basename(from) == "dist") {
+                case_copy_tree(fpath.join(from, name), fpath.join(to, name));
             }
             position = position + 1;
         }
     } else {
-        fpath.path_copy(from, to);
+        fpath.copy(from, to);
     }
     return 0;
 }
 
 /// Run git with the fixture identity settings.
 fn case_git(directory, args) {
-    git_args := list.list_of(
+    git_args := list.of(
         "-c",
         "user.name=Case fixture",
         "-c",
@@ -397,51 +395,51 @@ fn case_git(directory, args) {
         "gc.auto=0"
     );
     position := 0;
-    while position < list.list_length(args) {
-        list.list_set(git_args, list.list_length(git_args), list.list_get(args, position));
+    while position < list.length(args) {
+        list.set(git_args, list.length(git_args), list.get(args, position));
         position = position + 1;
     }
-    return uprocess.process_capture("git", git_args, directory, list.list_new());
+    return process.capture("git", git_args, directory, list.new());
 }
 
 /// Return the working directory for a tool scenario.
 fn case_tool_workspace(project_root, scenario, work) {
-    directory := upath.path_join(work, "project");
+    directory := fpath.join(work, "project");
     case_copy_tree(project_root, directory);
-    init := case_git(directory, list.list_of("init", "-b", "main"));
-    if map.map_get(init, "status") != 0 {
-        return res.result_fail("git init failed: " + text.text_from_bytes(map.map_get(init, "stderr")));
+    init := case_git(directory, list.of("init", "-b", "main"));
+    if map.get(init, "status") != 0 {
+        return res.fail("git init failed: " + text.from_bytes(map.get(init, "stderr")));
     }
-    added := case_git(directory, list.list_of("add", "."));
-    if map.map_get(added, "status") != 0 {
-        return res.result_fail("git add failed: " + text.text_from_bytes(map.map_get(added, "stderr")));
+    added := case_git(directory, list.of("add", "."));
+    if map.get(added, "status") != 0 {
+        return res.fail("git add failed: " + text.from_bytes(map.get(added, "stderr")));
     }
-    committed := case_git(directory, list.list_of("commit", "-m", "case fixture"));
-    if map.map_get(committed, "status") != 0 {
-        return res.result_fail("git commit failed: " + text.text_from_bytes(map.map_get(committed, "stderr")));
+    committed := case_git(directory, list.of("commit", "-m", "case fixture"));
+    if map.get(committed, "status") != 0 {
+        return res.fail("git commit failed: " + text.from_bytes(map.get(committed, "stderr")));
     }
-    if map.map_has(scenario, "tag") {
-        tag := map.map_get(scenario, "tag");
-        tag_args := list.list_new();
-        list.list_set(tag_args, 0, "tag");
-        if map.map_get(tag, "annotated") {
-            list.list_set(tag_args, 1, "-a");
-            list.list_set(tag_args, 2, map.map_get(tag, "name"));
-            list.list_set(tag_args, 3, "-m");
-            list.list_set(tag_args, 4, map.map_get(tag, "name"));
+    if map.has(scenario, "tag") {
+        tag := map.get(scenario, "tag");
+        tag_args := list.new();
+        list.set(tag_args, 0, "tag");
+        if map.get(tag, "annotated") {
+            list.set(tag_args, 1, "-a");
+            list.set(tag_args, 2, map.get(tag, "name"));
+            list.set(tag_args, 3, "-m");
+            list.set(tag_args, 4, map.get(tag, "name"));
         } else {
-            list.list_set(tag_args, 1, map.map_get(tag, "name"));
+            list.set(tag_args, 1, map.get(tag, "name"));
         }
         tagged := case_git(directory, tag_args);
-        if map.map_get(tagged, "status") != 0 {
-            return res.result_fail("git tag failed: " + text.text_from_bytes(map.map_get(tagged, "stderr")));
+        if map.get(tagged, "status") != 0 {
+            return res.fail("git tag failed: " + text.from_bytes(map.get(tagged, "stderr")));
         }
     }
-    if map.map_get(scenario, "workspace") == "dirty" {
-        fs.file_write(upath.path_join(directory, "uncommitted.txt"), "dirty\n");
+    if map.get(scenario, "workspace") == "dirty" {
+        fs.write(fpath.join(directory, "uncommitted.txt"), "dirty\n");
     }
-    result := res.result_ok();
-    map.map_set(result, "directory", directory);
+    result := res.ok();
+    map.set(result, "directory", directory);
     return result;
 }
 
@@ -451,191 +449,191 @@ fn case_tool_workspace(project_root, scenario, work) {
 
 /// Verify one scenario and return a result map.
 fn case_verify_scenario(fixture, scenario, project_root, compiler_override) {
-    definition := map.map_get(fixture, "definition");
-    directory := upath.path_parent(map.map_get(fixture, "path"));
-    id := map.map_get(definition, "id");
-    name := map.map_get(scenario, "name");
+    definition := map.get(fixture, "definition");
+    directory := fpath.parent(map.get(fixture, "path"));
+    id := map.get(definition, "id");
+    name := map.get(scenario, "name");
     prefix := id + "/" + name + ": ";
-    input := case_stream_bytes(map.map_get(scenario, "stdin"), directory);
-    if res.result_is_fail(input) {
-        return res.result_fail(prefix + res.result_get_message(input));
+    input := case_stream_bytes(map.get(scenario, "stdin"), directory);
+    if res.is_fail(input) {
+        return res.fail(prefix + res.get_message(input));
     }
-    work := fpath.path_temp_directory();
-    if text.text_length(work) == 0 {
-        return res.result_fail(prefix + "cannot create a temporary directory");
+    work := fpath.temp_directory();
+    if text.length(work) == 0 {
+        return res.fail(prefix + "cannot create a temporary directory");
     }
     result := case_verify_in_work(fixture, scenario, project_root, compiler_override, work, prefix);
-    if res.result_is_fail(result) && map.map_get(definition, "target") == "c" {
-        map.map_set(result, "workspace", work);
-        map.map_set(result, "message", res.result_get_message(result) + "\nNative artifacts: " + work);
+    if res.is_fail(result) && map.get(definition, "target") == "c" {
+        map.set(result, "workspace", work);
+        map.set(result, "message", res.get_message(result) + "\nNative artifacts: " + work);
         return result;
     }
-    fpath.path_remove(work);
+    fpath.remove(work);
     return result;
 }
 
 /// Verify one scenario inside a temporary directory.
 fn case_verify_in_work(fixture, scenario, project_root, compiler_override, work, prefix) {
-    definition := map.map_get(fixture, "definition");
-    kind := map.map_get(definition, "kind");
-    directory := upath.path_parent(map.map_get(fixture, "path"));
-    input := case_stream_bytes(map.map_get(scenario, "stdin"), directory);
-    args := list.list_new();
-    if map.map_has(scenario, "args") {
-        args = map.map_get(scenario, "args");
+    definition := map.get(fixture, "definition");
+    kind := map.get(definition, "kind");
+    directory := fpath.parent(map.get(fixture, "path"));
+    input := case_stream_bytes(map.get(scenario, "stdin"), directory);
+    args := list.new();
+    if map.has(scenario, "args") {
+        args = map.get(scenario, "args");
     }
     workspace := project_root;
-    result := map.map_new();
+    result := map.new();
     artifact := "";
     if kind == "tool" {
-        if map.map_has(scenario, "workspace") {
+        if map.has(scenario, "workspace") {
             prepared := case_tool_workspace(project_root, scenario, work);
-            if res.result_is_fail(prepared) {
-                return res.result_fail(prefix + res.result_get_message(prepared));
+            if res.is_fail(prepared) {
+                return res.fail(prefix + res.get_message(prepared));
             }
-            workspace = map.map_get(prepared, "directory");
+            workspace = map.get(prepared, "directory");
         }
-        command_args := list.list_new();
-        list.list_set(command_args, 0, upath.path_join(upath.path_join(workspace, "bin"), map.map_get(definition, "tool")));
+        command_args := list.new();
+        list.set(command_args, 0, fpath.join(fpath.join(workspace, "bin"), map.get(definition, "tool")));
         position := 0;
-        while position < list.list_length(args) {
-            list.list_set(command_args, list.list_length(command_args), list.list_get(args, position));
+        while position < list.length(args) {
+            list.set(command_args, list.length(command_args), list.get(args, position));
             position = position + 1;
         }
-        command := list.list_get(command_args, 0);
-        run_args := list.list_new();
+        command := list.get(command_args, 0);
+        run_args := list.new();
         command_position := 1;
-        while command_position < list.list_length(command_args) {
-            list.list_set(run_args, list.list_length(run_args), list.list_get(command_args, command_position));
+        while command_position < list.length(command_args) {
+            list.set(run_args, list.length(run_args), list.get(command_args, command_position));
             command_position = command_position + 1;
         }
-        result = uprocess.process_capture(command, run_args, workspace, map.map_get(input, "bytes"));
+        result = process.capture(command, run_args, workspace, map.get(input, "bytes"));
     } else {
-        source := upath.path_resolve(directory, map.map_get(definition, "source"));
+        source := fpath.resolve(directory, map.get(definition, "source"));
         compiler := compiler_override;
         if compiler == "" {
-            compiler = project.project_compiler_entry(project_root);
+            compiler = project.compiler_entry(project_root);
         }
         target := "js";
-        if map.map_has(definition, "target") {
-            target = map.map_get(definition, "target");
+        if map.has(definition, "target") {
+            target = map.get(definition, "target");
         }
-        output := upath.path_join(work, "program.mini.js");
+        output := fpath.join(work, "program.mini.js");
         compile_command := compiler;
-        compile_args := list.list_new();
-        if text.text_ends_with(compiler, ".js") {
+        compile_args := list.new();
+        if text.ends_with(compiler, ".js") {
             compile_command = "node";
-            compile_args = list.list_of(compiler, source, output);
+            compile_args = list.of(compiler, source, output);
         } else {
-            compile_args = list.list_of(source, output);
+            compile_args = list.of(source, output);
         }
         if target == "c" {
-            output = upath.path_join(work, "program.mini.c");
-            if text.text_ends_with(compiler, ".js") {
-                compile_args = list.list_of(compiler, "--target", "c", source, output);
+            output = fpath.join(work, "program.mini.c");
+            if text.ends_with(compiler, ".js") {
+                compile_args = list.of(compiler, "--target", "c", source, output);
             } else {
-                compile_args = list.list_of("--target", "c", source, output);
+                compile_args = list.of("--target", "c", source, output);
             }
         }
-        result = uprocess.process_capture(compile_command, compile_args, project_root, list.list_new());
-        if target == "c" && map.map_get(result, "status") == 0
-            && (!fpath.path_is_exists(output) || !fpath.path_is_exists(native_mod.native_artifact_path(output, ".h"))) {
-            return res.result_fail(prefix + "compilation did not create its C source/header pair");
+        result = process.capture(compile_command, compile_args, project_root, list.new());
+        if target == "c" && map.get(result, "status") == 0
+            && (!fpath.is_exists(output) || !fpath.is_exists(native_mod.artifact_path(output, ".h"))) {
+            return res.fail(prefix + "compilation did not create its C source/header pair");
         }
-        if map.map_get(result, "status") == 0 && fpath.path_is_exists(output) {
-            artifact = hash.hash_sha256(fs.file_read_bytes(output));
+        if map.get(result, "status") == 0 && fpath.is_exists(output) {
+            artifact = hash.sha256(fs.read_bytes(output));
         }
-        if kind == "compile" && map.map_has(scenario, "artifact") {
-            expected := case_stream_bytes(map.map_get(scenario, "artifact"), directory);
-            if res.result_is_fail(expected) {
-                return res.result_fail(prefix + res.result_get_message(expected));
+        if kind == "compile" && map.has(scenario, "artifact") {
+            expected := case_stream_bytes(map.get(scenario, "artifact"), directory);
+            if res.is_fail(expected) {
+                return res.fail(prefix + res.get_message(expected));
             }
-            if !fpath.path_is_exists(output) || !case_bytes_equal(fs.file_read_bytes(output), map.map_get(expected, "bytes")) {
-                return res.result_fail(prefix + "generated artifact differs");
+            if !fpath.is_exists(output) || !case_bytes_equal(fs.read_bytes(output), map.get(expected, "bytes")) {
+                return res.fail(prefix + "generated artifact differs");
             }
         }
-        if kind == "reject" && (fpath.path_is_exists(output)
-            || (target == "c" && fpath.path_is_exists(native_mod.native_artifact_path(output, ".h")))) {
-            return res.result_fail(prefix + "rejection created an output artifact");
+        if kind == "reject" && (fpath.is_exists(output)
+            || (target == "c" && fpath.is_exists(native_mod.artifact_path(output, ".h")))) {
+            return res.fail(prefix + "rejection created an output artifact");
         }
         if kind != "reject" && kind != "compile" {
-            if map.map_get(result, "status") != 0 {
-                return res.result_fail(prefix + text.text_from_bytes(map.map_get(result, "stderr")));
+            if map.get(result, "status") != 0 {
+                return res.fail(prefix + text.from_bytes(map.get(result, "stderr")));
             }
-            files := upath.path_join(work, "files");
+            files := fpath.join(work, "files");
             fpath.directory_create(files);
             prepared_files := case_write_input_files(scenario, directory, files, prefix);
-            if res.result_is_fail(prepared_files) {
+            if res.is_fail(prepared_files) {
                 return prepared_files;
             }
             executable := "node";
-            run_args := list.list_new();
+            run_args := list.new();
             if target == "c" {
-                executable = upath.path_join(work, "program");
+                executable = fpath.join(work, "program");
                 native := native_2.native_build(output, executable, project_root);
-                if map.map_get(native, "status") != 0 {
-                    return res.result_fail(prefix + map.map_get(native, "stage") + " failed" + case_diagnostic(native));
+                if map.get(native, "status") != 0 {
+                    return res.fail(prefix + map.get(native, "stage") + " failed" + case_diagnostic(native));
                 }
-                if !fpath.path_is_exists(executable) {
-                    return res.result_fail(prefix + "C compilation created no executable");
+                if !fpath.is_exists(executable) {
+                    return res.fail(prefix + "C compilation created no executable");
                 }
             } else {
-                list.list_set(run_args, 0, output);
+                list.set(run_args, 0, output);
             }
             position := 0;
-            while position < list.list_length(args) {
-                list.list_set(run_args, list.list_length(run_args), list.list_get(args, position));
+            while position < list.length(args) {
+                list.set(run_args, list.length(run_args), list.get(args, position));
                 position = position + 1;
             }
-            result = uprocess.process_capture(executable, run_args, files, map.map_get(input, "bytes"));
-            if target == "c" && text.text_length(map.map_get(result, "error")) > 0 {
-                return res.result_fail(prefix + "native execution failed" + case_diagnostic(result));
+            result = process.capture(executable, run_args, files, map.get(input, "bytes"));
+            if target == "c" && text.length(map.get(result, "error")) > 0 {
+                return res.fail(prefix + "native execution failed" + case_diagnostic(result));
             }
             checked_files := case_check_output_files(scenario, directory, files, prefix);
-            if res.result_is_fail(checked_files) {
+            if res.is_fail(checked_files) {
                 return checked_files;
             }
         }
     }
-    if map.map_get(result, "status") != map.map_get(scenario, "exitCode") {
-        return res.result_fail(prefix + "exit status" + case_diagnostic(result));
+    if map.get(result, "status") != map.get(scenario, "exitCode") {
+        return res.fail(prefix + "exit status" + case_diagnostic(result));
     }
-    stdout := case_stream_bytes(map.map_get(scenario, "stdout"), directory);
-    if !case_bytes_equal(map.map_get(result, "stdout"), map.map_get(stdout, "bytes")) {
-        return res.result_fail(prefix + "stdout");
+    stdout := case_stream_bytes(map.get(scenario, "stdout"), directory);
+    if !case_bytes_equal(map.get(result, "stdout"), map.get(stdout, "bytes")) {
+        return res.fail(prefix + "stdout");
     }
-    stderr := case_stream_bytes(map.map_get(scenario, "stderr"), directory);
-    if !case_bytes_equal(map.map_get(result, "stderr"), map.map_get(stderr, "bytes")) {
-        return res.result_fail(prefix + "stderr");
+    stderr := case_stream_bytes(map.get(scenario, "stderr"), directory);
+    if !case_bytes_equal(map.get(result, "stderr"), map.get(stderr, "bytes")) {
+        return res.fail(prefix + "stderr");
     }
     if kind == "reject" {
-        if map.map_get(scenario, "exitCode") == 0 || list.list_length(map.map_get(result, "stdout")) != 0 {
-            return res.result_fail(prefix + "rejection result");
+        if map.get(scenario, "exitCode") == 0 || list.length(map.get(result, "stdout")) != 0 {
+            return res.fail(prefix + "rejection result");
         }
     }
-    if map.map_has(scenario, "files") {
-        files := map.map_get(scenario, "files");
+    if map.has(scenario, "files") {
+        files := map.get(scenario, "files");
         position := 0;
-        while position < list.list_length(files) {
-            if !fpath.path_is_exists(upath.path_resolve(workspace, list.list_get(files, position))) {
-                return res.result_fail("missing artifact: " + list.list_get(files, position));
+        while position < list.length(files) {
+            if !fpath.is_exists(fpath.resolve(workspace, list.get(files, position))) {
+                return res.fail("missing artifact: " + list.get(files, position));
             }
             position = position + 1;
         }
     }
-    done := res.result_ok();
-    map.map_set(done, "artifact", artifact);
+    done := res.ok();
+    map.set(done, "artifact", artifact);
     return done;
 }
 
 /// Return a diagnostic suffix for a failed run.
 fn case_diagnostic(result) {
-    error := map.map_get(result, "error");
-    if text.text_length(error) > 0 {
+    error := map.get(result, "error");
+    if text.length(error) > 0 {
         return ": " + error;
     }
-    stderr := text.text_from_bytes(map.map_get(result, "stderr"));
-    if text.text_length(stderr) > 0 {
+    stderr := text.from_bytes(map.get(result, "stderr"));
+    if text.length(stderr) > 0 {
         return ": " + stderr;
     }
     return "";
@@ -643,115 +641,115 @@ fn case_diagnostic(result) {
 
 /// Write runnable input files and return a result map.
 fn case_write_input_files(scenario, directory, files, prefix) {
-    if !map.map_has(scenario, "inputFiles") {
-        return res.result_ok();
+    if !map.has(scenario, "inputFiles") {
+        return res.ok();
     }
-    inputs := map.map_get(scenario, "inputFiles");
-    names := map.map_keys(inputs);
+    inputs := map.get(scenario, "inputFiles");
+    names := map.keys(inputs);
     position := 0;
-    while position < list.list_length(names) {
-        name := list.list_get(names, position);
-        stream := case_stream_bytes(map.map_get(inputs, name), directory);
-        if res.result_is_fail(stream) {
-            return res.result_fail(prefix + res.result_get_message(stream));
+    while position < list.length(names) {
+        name := list.get(names, position);
+        stream := case_stream_bytes(map.get(inputs, name), directory);
+        if res.is_fail(stream) {
+            return res.fail(prefix + res.get_message(stream));
         }
-        target := upath.path_join(files, name);
-        fpath.directory_create(upath.path_parent(target));
-        fs.file_write_bytes(target, map.map_get(stream, "bytes"));
+        target := fpath.join(files, name);
+        fpath.directory_create(fpath.parent(target));
+        fs.write_bytes(target, map.get(stream, "bytes"));
         position = position + 1;
     }
-    return res.result_ok();
+    return res.ok();
 }
 
 /// Compare runnable output files and return a result map.
 fn case_check_output_files(scenario, directory, files, prefix) {
-    if !map.map_has(scenario, "outputFiles") {
-        return res.result_ok();
+    if !map.has(scenario, "outputFiles") {
+        return res.ok();
     }
-    outputs := map.map_get(scenario, "outputFiles");
-    names := map.map_keys(outputs);
+    outputs := map.get(scenario, "outputFiles");
+    names := map.keys(outputs);
     position := 0;
-    while position < list.list_length(names) {
-        name := list.list_get(names, position);
-        expected := case_stream_bytes(map.map_get(outputs, name), directory);
-        if res.result_is_fail(expected) {
-            return res.result_fail(prefix + res.result_get_message(expected));
+    while position < list.length(names) {
+        name := list.get(names, position);
+        expected := case_stream_bytes(map.get(outputs, name), directory);
+        if res.is_fail(expected) {
+            return res.fail(prefix + res.get_message(expected));
         }
-        target := upath.path_join(files, name);
-        if !fpath.path_is_exists(target) || !case_bytes_equal(fs.file_read_bytes(target), map.map_get(expected, "bytes")) {
-            return res.result_fail(prefix + "file " + name);
+        target := fpath.join(files, name);
+        if !fpath.is_exists(target) || !case_bytes_equal(fs.read_bytes(target), map.get(expected, "bytes")) {
+            return res.fail(prefix + "file " + name);
         }
         position = position + 1;
     }
-    return res.result_ok();
+    return res.ok();
 }
 
 /// Return the identity hashes for a case fixture.
 fn case_case_identity(fixture, project_root) {
-    definition := map.map_get(fixture, "definition");
-    directory := upath.path_parent(map.map_get(fixture, "path"));
+    definition := map.get(fixture, "definition");
+    directory := fpath.parent(map.get(fixture, "path"));
     source := "";
-    if map.map_get(definition, "kind") == "tool" {
-        source = upath.path_join(upath.path_join(project_root, "bin"), map.map_get(definition, "tool"));
+    if map.get(definition, "kind") == "tool" {
+        source = fpath.join(fpath.join(project_root, "bin"), map.get(definition, "tool"));
     } else {
-        source = upath.path_resolve(directory, map.map_get(definition, "source"));
+        source = fpath.resolve(directory, map.get(definition, "source"));
     }
-    streams := list.list_new();
-    scenarios := map.map_get(definition, "cases");
+    streams := list.new();
+    scenarios := map.get(definition, "cases");
     position := 0;
-    while position < list.list_length(scenarios) {
-        scenario := list.list_get(scenarios, position);
-        entry := map.map_new();
-        map.map_set(entry, "name", map.map_get(scenario, "name"));
-        map.map_set(
+    while position < list.length(scenarios) {
+        scenario := list.get(scenarios, position);
+        entry := map.new();
+        map.set(entry, "name", map.get(scenario, "name"));
+        map.set(
             entry,
             "stdin",
-            hash.hash_sha256(map.map_get(case_stream_bytes(map.map_get(scenario, "stdin"), directory), "bytes"))
+            hash.sha256(map.get(case_stream_bytes(map.get(scenario, "stdin"), directory), "bytes"))
         );
-        map.map_set(
+        map.set(
             entry,
             "stdout",
-            hash.hash_sha256(map.map_get(case_stream_bytes(map.map_get(scenario, "stdout"), directory), "bytes"))
+            hash.sha256(map.get(case_stream_bytes(map.get(scenario, "stdout"), directory), "bytes"))
         );
-        map.map_set(
+        map.set(
             entry,
             "stderr",
-            hash.hash_sha256(map.map_get(case_stream_bytes(map.map_get(scenario, "stderr"), directory), "bytes"))
+            hash.sha256(map.get(case_stream_bytes(map.get(scenario, "stderr"), directory), "bytes"))
         );
-        if map.map_has(scenario, "artifact") {
-            map.map_set(
+        if map.has(scenario, "artifact") {
+            map.set(
                 entry,
                 "artifact",
-                hash.hash_sha256(map.map_get(case_stream_bytes(map.map_get(scenario, "artifact"), directory), "bytes"))
+                hash.sha256(map.get(case_stream_bytes(map.get(scenario, "artifact"), directory), "bytes"))
             );
         }
-        if map.map_has(scenario, "inputFiles") {
-            map.map_set(entry, "inputFiles", case_file_hashes(map.map_get(scenario, "inputFiles"), directory));
+        if map.has(scenario, "inputFiles") {
+            map.set(entry, "inputFiles", case_file_hashes(map.get(scenario, "inputFiles"), directory));
         }
-        if map.map_has(scenario, "outputFiles") {
-            map.map_set(entry, "outputFiles", case_file_hashes(map.map_get(scenario, "outputFiles"), directory));
+        if map.has(scenario, "outputFiles") {
+            map.set(entry, "outputFiles", case_file_hashes(map.get(scenario, "outputFiles"), directory));
         }
-        list.list_set(streams, list.list_length(streams), entry);
+        list.set(streams, list.length(streams), entry);
         position = position + 1;
     }
-    identity := map.map_new();
-    map.map_set(identity, "manifest", hash.hash_sha256(fs.file_read_bytes(map.map_get(fixture, "path"))));
-    map.map_set(identity, "source", hash.hash_sha256(fs.file_read_bytes(source)));
-    map.map_set(identity, "streams", streams);
+    identity := map.new();
+    map.set(identity, "manifest", hash.sha256(fs.read_bytes(map.get(fixture, "path"))));
+    map.set(identity, "source", hash.sha256(fs.read_bytes(source)));
+    map.set(identity, "streams", streams);
     return identity;
 }
 
 /// Return hashes for a file fixture map.
 fn case_file_hashes(files, directory) {
-    hashes := map.map_new();
-    names := map.map_keys(files);
+    hashes := map.new();
+    names := map.keys(files);
     position := 0;
-    while position < list.list_length(names) {
-        name := list.list_get(names, position);
-        map.map_set(
+    while position < list.length(names) {
+        name := list.get(names, position);
+        map.set(
             hashes,
             name,
-            hash.hash_sha256(map.map_get(case_stream_bytes(map.map_get(files, name), directory), "bytes"))
+            hash.sha256(map.get(case_stream_bytes(map.get(files, name), directory), "bytes"))
         );
         position = position + 1;
     }

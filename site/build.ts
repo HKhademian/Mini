@@ -427,8 +427,7 @@ function browserCompilerSource(): string {
         + "\nfunction lex_tokenize(source, name, comments) { return lex_tokenize_opts(source, name, comments, false).tokens; }\n"
         + "function minicode_compile(mir) { return minicode_compile_opts(mir, {}); }\n"
         + "function minicode_encode(mod) { return minicode_encode_opts(mod, true); }\n"
-        + "function emit_c_header(name) { return emit_c_header_opts(name, []); }\n"
-        + "export { lex_tokenize, lex_tokenize_opts, modules_load, check_program, check_hover_at, diag_format_all, diag_has_errors, lower_program, mir_optimize, mir_format, minicode_compile, minicode_encode, minicode_encode_opts, minicode_format, emit_js_host_overrides, emit_js_from_mir, emit_js_program_only_ast, emit_c_host_overrides, emit_c_from_mir, emit_c_header };\n";
+        + "export { lex_tokenize, lex_tokenize_opts, modules_load, check_program, check_hover_at, diag_format_all, diag_has_errors, lower_program, mir_optimize, mir_format, minicode_compile, minicode_encode, minicode_encode_opts, minicode_format, emit_js_host_overrides, emit_js_from_mir, emit_js_program_only_ast, emit_c_host_overrides, emit_c_from_mir, emit_c_header_opts };\n";
 }
 
 /// Return the generated formatter as a browser module exporting format_source.
@@ -2125,7 +2124,7 @@ function renderModulePage(
         <p class="doc-breadcrumb"><a href="${escapeHtml(modsUrl)}">Modules</a> / <code>${escapeHtml(mod.logical_path)}</code></p>
         <h1><code>${escapeHtml(mod.logical_path)}</code></h1>
         ${renderDocProse(mod.doc, mod.source_path, mod.route)}
-        <pre class="doc-code" data-lang="mini"><code>${highlight(`import "${mod.logical_path}";`, lexTokenize)}</code></pre>
+        <pre class="doc-code" data-lang="mini"><code>${highlight(`${mod.logical_path.split("/").pop() || "mod"} := import "${mod.logical_path}";`, lexTokenize)}</code></pre>
         ${depsHtml}
         <h2 id="declarations">Declarations (${mod.declarations.length})</h2>
         ${declCards}

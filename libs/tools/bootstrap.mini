@@ -2,14 +2,12 @@ map := import "core/map";
 io := import "core/io";
 text := import "core/text";
 list := import "core/list";
-upath := import "util/path";
 process := import "core/process";
 json := import "core/json";
 project := import "util/project";
 file := import "core/file";
 hash := import "core/hash";
 res := import "util/result";
-uprocess := import "util/process";
 diag := import "compiler/diagnostic";
 modules := import "compiler/modules";
 check := import "compiler/check";
@@ -17,68 +15,67 @@ mir := import "compiler/mir";
 lower := import "compiler/lower";
 js_reg := import "compiler/emit-js/registry";
 emit_js := import "compiler/emit-js";
-uio := import "util/io";
 number := import "core/number";
 fpath := import "core/path";
 
 /// Report a bootstrap failure.
 fn bootstrap_fail(message) {
-    io.io_write_error(message + "\n");
-    process.process_exit(1);
+    io.write_error(message + "\n");
+    process.exit(1);
     return 0;
 }
 
 /// Compile one source in-process and return generated source text.
 fn bootstrap_compile_text(source) {
-    opts := map.map_new();
-    map.map_set(opts, "read_disk", true);
-    map.map_set(opts, "libs_root", "libs");
-    map.map_set(opts, "display_name", upath.path_basename(source));
-    loaded := modules.modules_load(source, map.map_new(), opts);
-    all_diags := list.list_copy(map.map_get(loaded, "diagnostics"));
-    program := map.map_get(loaded, "program");
+    opts := map.new();
+    map.set(opts, "read_disk", true);
+    map.set(opts, "libs_root", "libs");
+    map.set(opts, "display_name", fpath.basename(source));
+    loaded := modules.modules_load(source, map.new(), opts);
+    all_diags := list.copy(map.get(loaded, "diagnostics"));
+    program := map.get(loaded, "program");
     checked_val := 0;
-    if map.map_get(loaded, "ok") {
-        check_opts := map.map_new();
-        map.map_set(check_opts, "warn", true);
+    if map.get(loaded, "ok") {
+        check_opts := map.new();
+        map.set(check_opts, "warn", true);
         checked := check.check_program(program, check_opts);
-        checked_val = map.map_get(checked, "checked");
-        check_diags := map.map_get(checked, "diagnostics");
+        checked_val = map.get(checked, "checked");
+        check_diags := map.get(checked, "diagnostics");
         j := 0;
-        while j < list.list_length(check_diags) {
-            list.list_push_back(all_diags, list.list_get(check_diags, j));
+        while j < list.length(check_diags) {
+            list.push_back(all_diags, list.get(check_diags, j));
             j = j + 1;
         }
     }
     if diag.diag_has_errors(all_diags) {
         bootstrap_fail(diag.diag_format_all(all_diags));
     }
-    lower_opts := map.map_new();
-    map.map_set(lower_opts, "reference", false);
-    map.map_set(lower_opts, "host_overrides", js_reg.emit_js_host_overrides(false));
+    lower_opts := map.new();
+    map.set(lower_opts, "reference", false);
+    map.set(lower_opts, "host_overrides", js_reg.emit_js_host_overrides(false));
     mir_prog := lower.lower_program(checked_val, lower_opts);
-    emit_opts := map.map_new();
-    map.map_set(emit_opts, "reference", false);
-    map.map_set(emit_opts, "program_only", false);
+    emit_opts := map.new();
+    map.set(emit_opts, "reference", false);
+    map.set(emit_opts, "program_only", false);
     return emit_js.emit_js_from_mir(mir_prog, emit_opts);
 }
 
 /// Compile one source with a generated compiler.
 fn bootstrap_compile_with(root, compiler, source, output) {
     command := compiler;
-    args := list.list_new();
-    if text.text_ends_with(compiler, ".js") {
+    args := list.new();
+    if text.ends_with(compiler, ".js") {
         command = "node";
-        args = list.list_of(compiler, source, output);
+        args = list.of(compiler, source, output);
     } else {
-        args = list.list_of(source, output);
+        args = list.of(source, output);
     }
-    result := uprocess.process_capture(command, args, root, list.list_new());
-    if map.map_get(result, "status") != 0 {
+    result := process.capture(command, args, root, list.new());
+    if map.get(result, "status") != 0 {
         bootstrap_fail(
-            "compile failed with " + command + " (" + number.number_to_text(map.map_get(result, "status")) + "): "
-            + text.text_from_bytes(map.map_get(result, "stdout")) + text.text_from_bytes(map.map_get(result, "stderr"))
-            + text.text_from_bytes(map.map_get(result, "error"))
+            "compile failed with " + command + " (" + number.to_text(map.get(result, "status")) + "): "
+            + text.from_bytes(map.get(result, "stdout")) + text.from_bytes(map.get(result, "stderr"))
+            + text.from_bytes(map.get(result, "error"))
         );
     }
     return 0;
@@ -86,31 +83,31 @@ fn bootstrap_compile_with(root, compiler, source, output) {
 
 /// Run one generated Node program.
 fn bootstrap_run(root, path) {
-    args := list.list_new();
-    list.list_set(args, 0, path);
-    result := uprocess.process_capture("node", args, root, list.list_new());
-    if map.map_get(result, "status") != 0 {
-        bootstrap_fail("run failed: " + text.text_from_bytes(map.map_get(result, "stderr")));
+    args := list.new();
+    list.set(args, 0, path);
+    result := process.capture("node", args, root, list.new());
+    if map.get(result, "status") != 0 {
+        bootstrap_fail("run failed: " + text.from_bytes(map.get(result, "stderr")));
     }
     return 0;
 }
 
 /// Make a generated file executable.
 fn bootstrap_executable(root, path) {
-    args := list.list_of("755", path);
-    uprocess.process_capture("chmod", args, root, list.list_new());
+    args := list.of("755", path);
+    process.capture("chmod", args, root, list.new());
     return 0;
 }
 
 /// Run a child command and stop on failure.
 fn bootstrap_step(root, label, command, args, directory) {
-    options := map.map_new();
-    map.map_set(options, "command", command);
-    map.map_set(options, "arguments", args);
-    map.map_set(options, "directory", directory);
-    map.map_set(options, "mode", "inherit");
-    result := process.process_spawn(options);
-    if map.map_get(result, "status") != 0 {
+    options := map.new();
+    map.set(options, "command", command);
+    map.set(options, "arguments", args);
+    map.set(options, "directory", directory);
+    map.set(options, "mode", "inherit");
+    result := process.spawn(options);
+    if map.get(result, "status") != 0 {
         bootstrap_fail(label + " failed");
     }
     return 0;
@@ -118,47 +115,47 @@ fn bootstrap_step(root, label, command, args, directory) {
 
 /// Remove every untracked and ignored item from the project checkout.
 fn bootstrap_clean_generated(root) {
-    bootstrap_step(root, "remove untracked and ignored project files", "git", list.list_of("clean", "-ffdx"), root);
+    bootstrap_step(root, "remove untracked and ignored project files", "git", list.of("clean", "-ffdx"), root);
     return 0;
 }
 
 /// Clean the checkout, rebuild all project components, run checks, and package the local VSIX.
 fn bootstrap_clean_all(root) {
-    uio.io_write_line("Removing all untracked and ignored project files...");
+    io.write_line("Removing all untracked and ignored project files...");
     bootstrap_clean_generated(root);
-    bootstrap_step(root, "root npm ci", "npm", list.list_of("ci"), root);
-    editor := upath.path_join(root, "editors/vscode");
-    bootstrap_step(root, "VS Code npm ci", "npm", list.list_of("ci"), editor);
+    bootstrap_step(root, "root npm ci", "npm", list.of("ci"), root);
+    editor := fpath.join(root, "editors/vscode");
+    bootstrap_step(root, "VS Code npm ci", "npm", list.of("ci"), editor);
     bootstrap_all(root);
     node := "node";
-    mini := upath.path_join(root, "bin/mini");
-    bootstrap_step(root, "repository check", node, list.list_of(mini, "check"), root);
-    bootstrap_step(root, "case suite", node, list.list_of(mini, "test"), root);
-    bootstrap_step(root, "Mini unit suite", node, list.list_of(mini, "test", "--unit"), root);
-    bootstrap_step(root, "LSP tests", node, list.list_of("--test", "test/lang-server.test.ts"), root);
-    bootstrap_step(root, "release tests", node, list.list_of("--test", "test/release.test.ts"), root);
-    bootstrap_step(root, "VS Code TypeScript check", "npm", list.list_of("run", "check"), editor);
-    bootstrap_step(root, "VS Code build", "npm", list.list_of("run", "build"), editor);
-    bootstrap_step(root, "VS Code grammar tests", node, list.list_of("--test", "test/grammar.test.ts"), editor);
-    versions_path := upath.path_join(root, "config/versions.json");
-    if !fpath.path_is_exists(versions_path) {
+    mini := fpath.join(root, "bin/mini");
+    bootstrap_step(root, "repository check", node, list.of(mini, "check"), root);
+    bootstrap_step(root, "case suite", node, list.of(mini, "test"), root);
+    bootstrap_step(root, "Mini unit suite", node, list.of(mini, "test", "--unit"), root);
+    bootstrap_step(root, "LSP tests", node, list.of("--test", "test/lang-server.test.ts"), root);
+    bootstrap_step(root, "release tests", node, list.of("--test", "test/release.test.ts"), root);
+    bootstrap_step(root, "VS Code TypeScript check", "npm", list.of("run", "check"), editor);
+    bootstrap_step(root, "VS Code build", "npm", list.of("run", "build"), editor);
+    bootstrap_step(root, "VS Code grammar tests", node, list.of("--test", "test/grammar.test.ts"), editor);
+    versions_path := fpath.join(root, "config/versions.json");
+    if !fpath.is_exists(versions_path) {
         bootstrap_fail("cannot read " + versions_path);
     }
-    versions_result := json.json_value(file.file_read(versions_path));
-    if res.result_is_fail(versions_result) {
+    versions_result := json.value(file.read(versions_path));
+    if res.is_fail(versions_result) {
         bootstrap_fail("invalid JSON: " + versions_path);
     }
-    versions := res.result_get_value(versions_result);
-    package_name := "mini-" + map.map_get(versions, "group") + "-v" + map.map_get(versions, "vscode") + ".vsix";
-    output_directory := upath.path_join(root, "dist/rebuild");
+    versions := res.get_value(versions_result);
+    package_name := "mini-" + map.get(versions, "group") + "-v" + map.get(versions, "vscode") + ".vsix";
+    output_directory := fpath.join(root, "dist/rebuild");
     fpath.directory_create(output_directory);
-    package_path := upath.path_join(output_directory, package_name);
-    vsce := upath.path_join(editor, "node_modules/@vscode/vsce/vsce");
+    package_path := fpath.join(output_directory, package_name);
+    vsce := fpath.join(editor, "node_modules/@vscode/vsce/vsce");
     bootstrap_step(
         root,
         "VS Code VSIX package",
         node,
-        list.list_of(
+        list.of(
             vsce,
             "package",
             "--no-dependencies",
@@ -169,30 +166,30 @@ fn bootstrap_clean_all(root) {
         ),
         editor
     );
-    uio.io_write_line("Clean rebuild and full project checks passed. VSIX: dist/rebuild/" + package_name);
+    io.write_line("Clean rebuild and full project checks passed. VSIX: dist/rebuild/" + package_name);
     return 0;
 }
 
 /// Rebuild the compiler, verify the fixed point, then rebuild every tool.
 fn bootstrap_all(root) {
-    work := fpath.path_temp_directory();
-    source := upath.path_join(root, "tools/compiler.mini");
-    first := upath.path_join(work, "compiler1.js");
-    second := upath.path_join(work, "compiler2.js");
-    file.file_write(first, bootstrap_compile_text(source));
+    work := fpath.temp_directory();
+    source := fpath.join(root, "tools/compiler.mini");
+    first := fpath.join(work, "compiler1.js");
+    second := fpath.join(work, "compiler2.js");
+    file.write(first, bootstrap_compile_text(source));
     bootstrap_executable(root, first);
     bootstrap_compile_with(root, first, source, second);
-    if hash.hash_sha256(file.file_read_bytes(first)) != hash.hash_sha256(file.file_read_bytes(second)) {
+    if hash.sha256(file.read_bytes(first)) != hash.sha256(file.read_bytes(second)) {
         bootstrap_fail("compiler fixed point mismatch");
     }
-    seed := upath.path_join(root, "dist/compile.js");
-    fpath.path_copy(first, seed);
+    seed := fpath.join(root, "dist/compile.js");
+    fpath.copy(first, seed);
     bootstrap_executable(root, seed);
-    build := upath.path_join(root, "dist/build.js");
-    bootstrap_compile_with(root, seed, upath.path_join(root, "tools/dev/build.mini"), build);
+    build := fpath.join(root, "dist/build.js");
+    bootstrap_compile_with(root, seed, fpath.join(root, "tools/dev/build.mini"), build);
     bootstrap_executable(root, build);
     bootstrap_run(root, build);
-    fpath.path_remove(work);
-    uio.io_write_line("bootstrap complete");
+    fpath.remove(work);
+    io.write_line("bootstrap complete");
     return 0;
 }

@@ -58,14 +58,14 @@ any folder.
 Create `hello.mini`:
 
 ```mini
-import "core/io";
+io := import "core/io";
 
 /// Return a greeting line.
 fn greeting(name) {
     return "hello, " + name + "\n";
 }
 
-io_write(greeting("mini"));
+io.write(greeting("mini"));
 ```
 
 Check, format, and run it:
@@ -123,7 +123,7 @@ demo/
   ```text
   mini doc                  # list core, util, and extra modules
   mini doc core/list        # show module doc and every declaration
-  mini doc list_join        # look up one symbol's signature and doc block
+  mini doc list.join        # look up one symbol's signature and doc block
   ```
 - **Offline topic help:**
   ```text

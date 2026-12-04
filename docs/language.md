@@ -71,7 +71,7 @@ An import can separate file docs from declaration docs:
 
 ```mini
 /// File purpose.
-import "core/io";
+io := import "core/io";
 
 /// Documents the next declaration.
 message := "hello";
@@ -92,7 +92,8 @@ A mini source file may begin with a shebang line:
 
 ```mini
 #!/usr/bin/env -S mini run
-io_write("ok\n");
+io := import "core/io";
+io.write("ok\n");
 ```
 
 When `mini-run` is installed on `PATH`, this is an equivalent source launcher;
@@ -100,7 +101,8 @@ it needs no `-S` because the interpreter is one command:
 
 ```mini
 #!/usr/bin/env mini-run
-io_write("ok\n");
+io := import "core/io";
+io.write("ok\n");
 ```
 
 - Only a `#!` at offset 0 is a shebang. It consumes through CR, LF, or end of
@@ -119,20 +121,28 @@ io_write("ok\n");
   and executes a mini source directly, and `mini compile` makes shebang output
   executable where the platform supports it.
 
-## Accepted form: source imports
+## Accepted form: local module imports
 
-A top-level import adds another Mini source to the current compilation.
+A top-level import binds another Mini module to a **local compile-time alias**:
 
 ```mini
-import "core/text";
-import "./local";
+text := import "core/text";
+local := import "./local";
 ```
 
-- `import "core/text"` resolves to `libs/core/text.mini`. Import paths in
-  Mini source are extensionless. Functions declared anywhere in the expanded
-  import graph share one call namespace. Import the source that provides the
-  functions your program uses; for example, `core/map` provides `map_new` and
-  `map_get`.
+- Every `import` must bind a local alias (`alias := import "path";`). Bare
+  `import "path";` statements are rejected.
+- `text := import "core/text";` resolves to `libs/core/text.mini`. Import paths
+  in Mini source are extensionless. Each file defines its own exported
+  top-level functions and bindings; callers access them exclusively through
+  their local alias (for example, `map := import "core/map";` then `map.new()`
+  and `map.get(items, key)`).
+- **Compile-time only:** an import alias has zero runtime representation or
+  visibility. It cannot be used as a value (`x := io;`, `f(io)`, `return io;`),
+  reassigned (`io = 1;`), shadowed by a binding or parameter, or mutated across
+  modules (`mod.x = 1;`). Dot access (`alias.member`) is valid only on an
+  import alias and resolves strictly to a declaration defined directly in that
+  module (no transitive re-exports or global namespace leakage).
 - Paths beginning `./` or `../` are resolved relative to the importing file.
   Prefer these forms for sibling and child modules.
   Absolute paths such as `/path/to/file.mini` are canonicalized before use.
@@ -141,7 +151,8 @@ import "./local";
   into a child folder. Do not use `../` there.
 - Each canonical file is imported at most once per compilation. A
   repeated path, including a path back to a file already being opened, is a
-  no-op. Imports may nest and may form cycles.
+  no-op. Imports may nest and may form cycles (for example, `core/list` and
+  `core/text` safely import each other).
 - Files are traversed depth-first. Their declarations and top-level operations
   are ordered in postorder: imported files first, then the importing file.
   Each file's own declarations and operations retain source order; import
@@ -153,13 +164,13 @@ import "./local";
   diagnostics name the imported file.
 - Operations outside named functions belong to an implicit file function.
   Top-level binding names and named functions across the complete import graph
-  are available before file operations begin. An earlier initializer can call
-  a function declared in a later file. File functions add no namespace or
-  binding isolation. Runtime dependencies between top-level initializers follow
-  the deterministic postorder; programs that depend on a later initializer
-  running first are responsible for that dependency.
+  are indexed before file operations begin. An earlier initializer can call
+  a function declared in a later file through its import alias. Runtime
+  dependencies between top-level initializers follow the deterministic
+  postorder; programs that depend on a later initializer running first are
+  responsible for that dependency.
 - Empty files have no operations to execute; their no-op initializer may be omitted.
-- `tokens` reports imports unexpanded; `compile` expands them before parsing.
+- `tokens` reports imports unexpanded; `compile` resolves them before checking.
   Formatting keeps imports and does not inline files.
 
 ## Accepted form: bindings and assignment
@@ -291,21 +302,22 @@ mini's typing strategy, and host operation signatures remain open. mini `==` /
 Use ordinary calls for two primitive operations:
 
 ```mini
-source := io_read_all();
-io_write("input: ", source, "\n");
+io := import "core/io";
+source := io.read_all();
+io.write("input: ", source, "\n");
 ```
 
-- `io_read_all()` consumes remaining standard input through EOF and returns text.
+- `io.read_all()` consumes remaining standard input through EOF and returns text.
   At EOF it returns empty text.
-- `io_write(...values)` converts each supplied value using the same rules as
-  `value_to_text(value)`: text passes through, numbers use `number_to_text`, booleans
-  use `true` or `false`, and lists/maps use `json_text`. It concatenates the
-  results without separators and writes them to standard output with no added
+- `io.write(...values)` converts each supplied value using the same rules as
+  `display.to_text(value)`: text passes through, numbers use `number.to_text`,
+  booleans use `true` or `false`, and lists/maps use `json.text`. It concatenates
+  the results without separators and writes them to standard output with no added
   newline. It returns 0; an empty call writes nothing. Writing multiple values
   produces the same bytes as writing each value separately in order.
-- `io_write_line(...values)` is a Mini helper from `libs/util/io.mini`; it
+- `io.write_line(...values)` is a Mini helper from `libs/core/io.mini`; it
   writes the same concatenated values followed by one newline and returns the
-  `io_write` result. Import `util/io` when using it. An empty call writes only
+  `io.write` result. Import `core/io` when using it. An empty call writes only
   the newline.
 - Both use UTF-8 without newline conversion. Initial cases stay within ASCII.
 
@@ -384,11 +396,11 @@ text := text_join(", ", "Mini", "Lang");
 ## Accepted operation: number text
 
 ```mini
-import "core/number";
-text := number_to_text(42);
+number := import "core/number";
+text := number.to_text(42);
 ```
 
-- Import `core/number` before calling a `number_*` function.
+- Import `core/number` before calling `number.to_text`.
 - `number_to_text(value)` returns canonical decimal text for a safe integer:
   optional minus sign, no leading zeros, `0` for zero, and no exponent.
 - Non-number values and non-safe integers return empty text.
@@ -856,17 +868,21 @@ value := map_get(parsed, "value");
 Run one child process and inspect its result:
 
 ```mini
-import "util/process";
-arguments := list_new();
-list_set(arguments, 0, "--version");
-result := process_run("node", arguments, "capture");
-io_write(map_get(result, "stdout"));
+io := import "core/io";
+list := import "core/list";
+map := import "core/map";
+process := import "core/process";
+
+arguments := list.new();
+list.set(arguments, 0, "--version");
+result := process.run("node", arguments, "capture");
+io.write(map.get(result, "stdout"));
 ```
 
-- `process_run(command, args, mode)` is a Mini library helper over the
-  `process_spawn(options)` host operation. It runs one command to completion
-  without a shell. `command` is text and `args` is a list whose elements convert
-  to text.
+- `process.run(command, args, mode)` is a Mini library helper in `core/process`
+  over the `process.spawn(options)` host operation. It runs one command to
+  completion without a shell. `command` is text and `args` is a list whose
+  elements convert to text.
 - The child inherits the parent environment. `mode` is `capture` to collect
   stdout and stderr as UTF-8 text, or `inherit` to connect the child's standard
   streams to the parent's; inherited streams are not captured. Any other mode
@@ -884,26 +900,27 @@ io_write(map_get(result, "stdout"));
 Tools need a Node executable, a fresh temporary directory, and cleanup:
 
 ```mini
-import "util/path";
+file := import "core/file";
+path := import "core/path";
+process := import "core/process";
 
-node := process_exec_path();
-directory := path_temp_directory();
-file_write(directory + "/note.txt", "value\n");
-file_remove(directory + "/note.txt");
-directory_remove(directory);
+node := process.exec_path();
+directory := path.temp_directory();
+file.write(directory + "/note.txt", "value\n");
+file.remove(directory + "/note.txt");
+path.remove_directory(directory);
 ```
 
-- `process_exec_path()` returns the absolute path of the running Node
-  executable. It takes no arguments.
+- `process.exec_path()` returns the absolute path of the running executable. It
+  takes no arguments.
 - Directory and path host functions are declared in `core/path`; import that
   module before calling them.
-- `path_temp_directory()` creates and returns a fresh empty directory under the
+- `path.temp_directory()` creates and returns a fresh empty directory under the
   host temporary directory. It takes no arguments.
-- `file_remove(path)` and `directory_remove(path)` are helpers from
-  `libs/util/path.mini`; import `util/path` when using them. They call
-  `path_remove(path)` only after checking the path kind and, for directories,
-  that the directory is empty.
-- `directory_remove(path)` leaves non-empty directories untouched.
+- `file.remove(path)` (from `core/file`) and `path.remove_directory(path)`
+  (from `core/path`) call `path.remove(path)` only after checking the path kind
+  and, for directories, that the directory is empty.
+- `path.remove_directory(path)` leaves non-empty directories untouched.
 
 ## Accepted operation: diagnostic output
 

@@ -5,7 +5,6 @@ list := import "core/list";
 number := import "core/number";
 board_mod := import "extra/board";
 canvas := import "extra/canvas";
-uio := import "util/io";
 
 screen_size := 10;
 screen_edge := screen_size - 1;
@@ -13,27 +12,27 @@ playback_fps := 60;
 lane_one_fps := 2;
 lane_two_fps := 3;
 lane_three_fps := 4;
-lane_rows := list.list_of(2, 4, 6);
-lane_frames := list.list_of(
-    number.number_div(playback_fps, lane_one_fps),
-    number.number_div(playback_fps, lane_two_fps),
-    number.number_div(playback_fps, lane_three_fps)
+lane_rows := list.of(2, 4, 6);
+lane_frames := list.of(
+    number.div(playback_fps, lane_one_fps),
+    number.div(playback_fps, lane_two_fps),
+    number.div(playback_fps, lane_three_fps)
 );
-car_columns := list.list_of(1, 5, 8);
-car_directions := list.list_of(1, 0 - 1, 1);
-lane_ticks := list.list_of(0, 0, 0);
-player_x := number.number_div(screen_size, 2);
+car_columns := list.of(1, 5, 8);
+car_directions := list.of(1, 0 - 1, 1);
+lane_ticks := list.of(0, 0, 0);
+player_x := number.div(screen_size, 2);
 player_y := screen_edge;
 player_start_x := player_x;
 game_won := false;
-grass_color := board_mod.pixel_rgb(20, 66, 48);
-road_color := board_mod.pixel_rgb(30, 36, 48);
-line_color := board_mod.pixel_rgb(108, 116, 126);
-player_color := board_mod.pixel_rgb(255, 224, 82);
-car_one_color := board_mod.pixel_rgb(255, 112, 92);
-car_two_color := board_mod.pixel_rgb(96, 190, 255);
-car_three_color := board_mod.pixel_rgb(255, 192, 78);
-goal_color := board_mod.pixel_rgb(94, 232, 142);
+grass_color := board_mod.rgb(20, 66, 48);
+road_color := board_mod.rgb(30, 36, 48);
+line_color := board_mod.rgb(108, 116, 126);
+player_color := board_mod.rgb(255, 224, 82);
+car_one_color := board_mod.rgb(255, 112, 92);
+car_two_color := board_mod.rgb(96, 190, 255);
+car_three_color := board_mod.rgb(255, 192, 78);
+goal_color := board_mod.rgb(94, 232, 142);
 
 /// Return the color for one traffic lane.
 fn freeway_car_color(lane) {
@@ -49,10 +48,10 @@ fn freeway_car_color(lane) {
 /// Report whether a moving vehicle occupies the player's cell.
 fn freeway_car_at(column, row) {
     lane := 0;
-    while lane < list.list_length(lane_rows) {
-        if row == list.list_get(lane_rows, lane) {
-            front := list.list_get(car_columns, lane);
-            back := number.number_mod(front + 1, screen_size);
+    while lane < list.length(lane_rows) {
+        if row == list.get(lane_rows, lane) {
+            front := list.get(car_columns, lane);
+            back := number.mod(front + 1, screen_size);
             if column == front || column == back {
                 return true;
             }
@@ -64,44 +63,44 @@ fn freeway_car_at(column, row) {
 
 /// Draw grass, lane markings, moving cars, and the player.
 fn freeway_render() {
-    board := board_mod.pixel_board_new(screen_size, screen_size, grass_color);
+    board := board_mod.new(screen_size, screen_size, grass_color);
     lane := 0;
-    while lane < list.list_length(lane_rows) {
-        row := list.list_get(lane_rows, lane);
+    while lane < list.length(lane_rows) {
+        row := list.get(lane_rows, lane);
         column := 0;
         while column < screen_size {
-            board_mod.pixel_board_set(board, screen_size, screen_size, column, row, road_color);
+            board_mod.set(board, screen_size, screen_size, column, row, road_color);
             column = column + 1;
         }
-        front := list.list_get(car_columns, lane);
-        back := number.number_mod(front + 1, screen_size);
+        front := list.get(car_columns, lane);
+        back := number.mod(front + 1, screen_size);
         color := freeway_car_color(lane);
-        board_mod.pixel_board_set(board, screen_size, screen_size, front, row, color);
-        board_mod.pixel_board_set(board, screen_size, screen_size, back, row, color);
+        board_mod.set(board, screen_size, screen_size, front, row, color);
+        board_mod.set(board, screen_size, screen_size, back, row, color);
         lane = lane + 1;
     }
     column := 0;
     while column < screen_size {
-        board_mod.pixel_board_set(board, screen_size, screen_size, column, 0, line_color);
+        board_mod.set(board, screen_size, screen_size, column, 0, line_color);
         column = column + 1;
     }
-    board_mod.pixel_board_set(board, screen_size, screen_size, player_start_x, 0, goal_color);
-    board_mod.pixel_board_set(board, screen_size, screen_size, player_x, player_y, player_color);
-    board_mod.pixel_board_draw(screen_size, screen_size, board);
+    board_mod.set(board, screen_size, screen_size, player_start_x, 0, goal_color);
+    board_mod.set(board, screen_size, screen_size, player_x, player_y, player_color);
+    board_mod.draw(screen_size, screen_size, board);
 }
 
 /// Advance each lane at its own speed and send the player back after a hit. Elapsed time is provided in seconds.
 fn canvas_on_update(dt) {
     if !game_won {
         lane := 0;
-        while lane < list.list_length(lane_rows) {
-            ticks := list.list_get(lane_ticks, lane) + 1;
-            if ticks >= list.list_get(lane_frames, lane) {
+        while lane < list.length(lane_rows) {
+            ticks := list.get(lane_ticks, lane) + 1;
+            if ticks >= list.get(lane_frames, lane) {
                 ticks = 0;
-                next_column := list.list_get(car_columns, lane) + list.list_get(car_directions, lane);
-                list.list_set(car_columns, lane, number.number_mod(next_column + screen_size, screen_size));
+                next_column := list.get(car_columns, lane) + list.get(car_directions, lane);
+                list.set(car_columns, lane, number.mod(next_column + screen_size, screen_size));
             }
-            list.list_set(lane_ticks, lane, ticks);
+            list.set(lane_ticks, lane, ticks);
             lane = lane + 1;
         }
 
@@ -161,11 +160,11 @@ fn freeway_print() {
             }
             column = column + 1;
         }
-        uio.io_write_line(line);
+        io.write_line(line);
         row = row + 1;
     }
 }
 
 freeway_render();
-canvas.canvas_play("Freeway · Arrows or WASD");
+canvas.play("Freeway · Arrows or WASD");
 freeway_print();

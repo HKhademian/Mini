@@ -61,8 +61,11 @@ empty list when the path is missing or not a directory.
 directory is a no-op. `path_copy(from, to)` copies a file or directory tree, dereferences symlinks,
 and preserves file modes.
 Path joining, normalization, resolution, and related Mini helpers live in
-[libs/util/path.mini](../libs/util/path.mini).
-`path_remove(path)` removes a file or directory tree and ignores a missing path.
+[libs/core/path.mini](../libs/core/path.mini) (`path.join`, `path.normalize`,
+`path.resolve`, `path.parent`, `path.basename`, `path.is_absolute`, `path.temp_file`,
+`path.directory_remove`).
+`path.remove(path)` removes a file or directory tree and ignores a missing path;
+`file.remove(path)` in [libs/core/file.mini](../libs/core/file.mini) removes a regular file only.
 
 `process_env(name)` returns the value of one environment variable, or empty
 text when it is unset. JavaScript and C provide host implementations; the
@@ -126,8 +129,8 @@ declared in [libs/core/io.mini](../libs/core/io.mini) and require
 implementation; the JavaScript emitter replaces the same functions through its
 override registry. The C target registers host overrides for standard input,
 standard output, and standard error.
-`io_write_line(...values)` is a Mini convenience helper in
-[libs/util/io.mini](../libs/util/io.mini); import `util/io` to use it. It writes
+`io.write_line(...values)` is a Mini convenience helper in
+[libs/core/io.mini](../libs/core/io.mini); bind `io := import "core/io";` to use it. It writes
 the converted values followed by one newline.
 
 `value_to_text(any_value)` is the shared display conversion in
@@ -226,7 +229,8 @@ list and return 0 for pushes, or remove and return one value for pops. Empty or
 non-list pops return 0. `list_truncate(items, length)` is the representation
 primitive they use to shrink a list to an existing non-negative length; longer
 or invalid lengths are no-ops.
-The list-of-lists push operations are in [libs/util/list.mini](../libs/util/list.mini).
+The list-of-lists push and text sorting helpers (`list.push_back_list`, `list.push_front_list`,
+`list.join_from`, `list.text_compare`, `list.sorted_text`) are also in [libs/core/list.mini](../libs/core/list.mini).
 `list_join(separator, ...lists)` joins text elements from the supplied lists in
 order. Non-text elements contribute empty text while retaining their separator
 positions; non-list arguments contribute no elements. A non-text separator
@@ -282,22 +286,22 @@ The accepted built-in `process_exit(status)` provides immediate termination with
 an integer status from 0 through 255, including from inside a function. Normal
 program completion gives status 0. This is a primitive host operation.
 
-`process_run(command, args, mode)` is a helper in
-[libs/util/process.mini](../libs/util/process.mini). Import
-`util/process` to run one child process through `process_spawn` and receive captured
+`process.run(command, args, mode)` and `process.capture(command, args, directory, input)` are helpers in
+[libs/core/process.mini](../libs/core/process.mini). Bind
+`process := import "core/process";` to run one child process through `process.spawn` and receive captured
 output as UTF-8 text. It provides the simple command/arguments/mode form; use
-`process_spawn(options)` when working-directory, byte-input, or timeout controls
+`process.spawn(options)` when working-directory, byte-input, or timeout controls
 are needed.
 
-The accepted built-ins `process_exec_path()` and `path_temp_directory()` expose the
-running Node executable path and create a fresh empty directory under the host
-temporary directory. `path_temp_file()` is a Mini helper in
-[libs/util/path.mini](../libs/util/path.mini); it creates one empty file in a
-fresh temporary directory and returns the file path. Include that file to use
-the helper. The same library defines `file_remove(path)` and
-`directory_remove(path)` on top of the `path_remove(path)` function. `file_remove`
-skips directories; `directory_remove` removes only empty directories and leaves
-non-empty paths untouched. `path_remove` removes a file or directory tree
+The accepted built-ins `process.exec_path()` and `path.temp_directory()` expose the
+running executable path and create a fresh empty directory under the host
+temporary directory. `path.temp_file()` is a Mini helper in
+[libs/core/path.mini](../libs/core/path.mini); it creates one empty file in a
+fresh temporary directory and returns the file path.
+[libs/core/file.mini](../libs/core/file.mini) defines `file.remove(path)` and
+[libs/core/path.mini](../libs/core/path.mini) defines `path.directory_remove(path)` on top of `path.remove(path)`. `file.remove`
+skips directories; `path.directory_remove` removes only empty directories and leaves
+non-empty paths untouched. `path.remove` removes a file or directory tree
 recursively. These helpers support tool process setup and cleanup.
 `process_env(name)` covers the environment need; a bulk `process_envs()` map remains
 unnecessary until a concrete caller needs it.

@@ -2,137 +2,137 @@
 
 list := import "core/list";
 map := import "core/map";
-number := import "core/number";
+num := import "core/number";
 str := import "core/text";
 val := import "core/value";
 
 /// Build a JSON parse result with the public two-field contract.
-fn json_result(ok, value) {
-    result := map.map_new();
-    map.map_set(result, "ok", ok);
-    map.map_set(result, "value", value);
+fn result(ok, value) {
+    result := map.new();
+    map.set(result, "ok", ok);
+    map.set(result, "value", value);
     return result;
 }
 
 /// Return whether a character is JSON whitespace.
-fn json_space(character) {
+fn space(character) {
     return character == " " || character == "\t" || character == "\n" || character == "\r";
 }
 
 /// Skip JSON whitespace.
-fn json_skip(state) {
-    while map.map_get(state, "position") < str.text_length(map.map_get(state, "text"))
-        && json_space(str.text_get(map.map_get(state, "text"), map.map_get(state, "position"))) {
-        map.map_set(state, "position", map.map_get(state, "position") + 1);
+fn skip(state) {
+    while map.get(state, "position") < str.length(map.get(state, "text"))
+        && space(str.get(map.get(state, "text"), map.get(state, "position"))) {
+        map.set(state, "position", map.get(state, "position") + 1);
     }
     return 0;
 }
 
 /// Mark the parse as failed.
-fn json_fail(state) {
-    map.map_set(state, "ok", false);
+fn fail(state) {
+    map.set(state, "ok", false);
     return 0;
 }
 
 /// Return the current character, or empty text at the end.
-fn json_peek(state) {
-    position := map.map_get(state, "position");
-    if position >= str.text_length(map.map_get(state, "text")) {
+fn peek(state) {
+    position := map.get(state, "position");
+    if position >= str.length(map.get(state, "text")) {
         return "";
     }
-    return str.text_get(map.map_get(state, "text"), position);
+    return str.get(map.get(state, "text"), position);
 }
 
 /// Consume one expected character.
-fn json_take(state, expected) {
-    if json_peek(state) != expected {
-        return json_fail(state);
+fn take(state, expected) {
+    if peek(state) != expected {
+        return fail(state);
     }
-    map.map_set(state, "position", map.map_get(state, "position") + 1);
+    map.set(state, "position", map.get(state, "position") + 1);
     return 0;
 }
 
 /// Return the numeric value of a hexadecimal digit.
-fn json_hex_value(character) {
-    digit := str.text_find("0123456789abcdef", character);
+fn hex_value(character) {
+    digit := str.find("0123456789abcdef", character);
     if digit >= 0 {
         return digit;
     }
-    digit = str.text_find("0123456789ABCDEF", character);
+    digit = str.find("0123456789ABCDEF", character);
     return digit;
 }
 
 /// Parse four hexadecimal digits.
-fn json_hex4(state) {
+fn hex4(state) {
     value := 0;
     count := 0;
     while count < 4 {
-        digit := json_hex_value(json_peek(state));
+        digit := hex_value(peek(state));
         if digit < 0 {
-            json_fail(state);
+            fail(state);
             return 0;
         }
-        value = number.number_mul(value, 16) + digit;
-        map.map_set(state, "position", map.map_get(state, "position") + 1);
+        value = num.mul(value, 16) + digit;
+        map.set(state, "position", map.get(state, "position") + 1);
         count = count + 1;
     }
     return value;
 }
 
 /// Parse one JSON string and return its decoded text.
-fn json_string(state) {
-    json_take(state, "\"");
-    parts := list.list_new();
-    while map.map_get(state, "ok") && map.map_get(state, "position") < str.text_length(map.map_get(state, "text")) {
-        character := json_peek(state);
+fn string(state) {
+    take(state, "\"");
+    parts := list.new();
+    while map.get(state, "ok") && map.get(state, "position") < str.length(map.get(state, "text")) {
+        character := peek(state);
         if character == "\"" {
-            map.map_set(state, "position", map.map_get(state, "position") + 1);
-            return list.list_join("", parts);
+            map.set(state, "position", map.get(state, "position") + 1);
+            return list.join("", parts);
         }
         if character == "\\" {
-            map.map_set(state, "position", map.map_get(state, "position") + 1);
-            escaped := json_peek(state);
-            map.map_set(state, "position", map.map_get(state, "position") + 1);
+            map.set(state, "position", map.get(state, "position") + 1);
+            escaped := peek(state);
+            map.set(state, "position", map.get(state, "position") + 1);
             if escaped == "\"" {
-                list.list_set(parts, list.list_length(parts), "\"");
+                list.set(parts, list.length(parts), "\"");
             } else {
                 if escaped == "\\" {
-                    list.list_set(parts, list.list_length(parts), "\\");
+                    list.set(parts, list.length(parts), "\\");
                 } else {
                     if escaped == "/" {
-                        list.list_set(parts, list.list_length(parts), "/");
+                        list.set(parts, list.length(parts), "/");
                     } else {
                         if escaped == "b" {
-                            list.list_set(parts, list.list_length(parts), str.text_from_code(8));
+                            list.set(parts, list.length(parts), str.from_code(8));
                         } else {
                             if escaped == "f" {
-                                list.list_set(parts, list.list_length(parts), str.text_from_code(12));
+                                list.set(parts, list.length(parts), str.from_code(12));
                             } else {
                                 if escaped == "n" {
-                                    list.list_set(parts, list.list_length(parts), "\n");
+                                    list.set(parts, list.length(parts), "\n");
                                 } else {
                                     if escaped == "r" {
-                                        list.list_set(parts, list.list_length(parts), "\r");
+                                        list.set(parts, list.length(parts), "\r");
                                     } else {
                                         if escaped == "t" {
-                                            list.list_set(parts, list.list_length(parts), "\t");
+                                            list.set(parts, list.length(parts), "\t");
                                         } else {
                                             if escaped == "u" {
-                                                code := json_hex4(state);
-                                                if code >= 55296 && code <= 56319 && json_peek(state) == "\\"
-                                                    && str.text_get(map.map_get(state, "text"), map.map_get(state, "position") + 1)
+                                                code := hex4(state);
+                                                if code >= 55296 && code <= 56319 && peek(state) == "\\"
+                                                    && str.get(map.get(state, "text"), map.get(state, "position") + 1)
                                                     == "u" {
-                                                    map.map_set(state, "position", map.map_get(state, "position") + 2);
-                                                    low := json_hex4(state);
+                                                    map.set(state, "position", map.get(state, "position") + 2);
+                                                    low := hex4(state);
                                                     if low >= 56320 && low <= 57343 {
-                                                        code = 65536 + number.number_mul(code - 55296, 1024) + (low - 56320);
+                                                        code = 65536 + num.mul(code - 55296, 1024) + (low - 56320);
                                                     } else {
-                                                        json_fail(state);
+                                                        fail(state);
                                                     }
                                                 }
-                                                list.list_set(parts, list.list_length(parts), str.text_from_code(code));
+                                                list.set(parts, list.length(parts), str.from_code(code));
                                             } else {
-                                                json_fail(state);
+                                                fail(state);
                                             }
                                         }
                                     }
@@ -143,42 +143,42 @@ fn json_string(state) {
                 }
             }
         } else {
-            list.list_set(parts, list.list_length(parts), character);
-            map.map_set(state, "position", map.map_get(state, "position") + 1);
+            list.set(parts, list.length(parts), character);
+            map.set(state, "position", map.get(state, "position") + 1);
         }
     }
-    json_fail(state);
+    fail(state);
     return "";
 }
 
 /// Parse one JSON number; integer literals are supported by the Mini fallback.
-fn json_number(state) {
-    start := map.map_get(state, "position");
-    if json_peek(state) == "-" {
-        map.map_set(state, "position", map.map_get(state, "position") + 1);
+fn number(state) {
+    start := map.get(state, "position");
+    if peek(state) == "-" {
+        map.set(state, "position", map.get(state, "position") + 1);
     }
-    if str.text_find("0123456789", json_peek(state)) < 0 {
-        json_fail(state);
+    if str.find("0123456789", peek(state)) < 0 {
+        fail(state);
         return 0;
     }
-    while str.text_find("0123456789", json_peek(state)) >= 0 {
-        map.map_set(state, "position", map.map_get(state, "position") + 1);
+    while str.find("0123456789", peek(state)) >= 0 {
+        map.set(state, "position", map.get(state, "position") + 1);
     }
-    if json_peek(state) == "." || json_peek(state) == "e" || json_peek(state) == "E" {
-        json_fail(state);
+    if peek(state) == "." || peek(state) == "e" || peek(state) == "E" {
+        fail(state);
         return 0;
     }
-    return number.number_from_text(str.text_slice(map.map_get(state, "text"), start, map.map_get(state, "position")));
+    return num.from_text(str.slice(map.get(state, "text"), start, map.get(state, "position")));
 }
 
 /// Compare JSON object keys by Unicode scalar values.
-fn json_key_before(left, right) {
+fn key_before(left, right) {
     position := 0;
-    left_size := str.text_length(left);
-    right_size := str.text_length(right);
+    left_size := str.length(left);
+    right_size := str.length(right);
     while position < left_size && position < right_size {
-        left_code := str.text_to_code(left, position);
-        right_code := str.text_to_code(right, position);
+        left_code := str.to_code(left, position);
+        right_code := str.to_code(right, position);
         if left_code != right_code {
             return left_code < right_code;
         }
@@ -188,16 +188,16 @@ fn json_key_before(left, right) {
 }
 
 /// Return JSON keys sorted by Unicode scalar values.
-fn json_sorted_keys(keys) {
-    result := list.list_copy(keys);
+fn sorted_keys(keys) {
+    result := list.copy(keys);
     position := 0;
-    while position < list.list_length(result) {
+    while position < list.length(result) {
         cursor := position + 1;
-        while cursor < list.list_length(result) {
-            if json_key_before(list.list_get(result, cursor), list.list_get(result, position)) {
-                hold := list.list_get(result, position);
-                list.list_set(result, position, list.list_get(result, cursor));
-                list.list_set(result, cursor, hold);
+        while cursor < list.length(result) {
+            if key_before(list.get(result, cursor), list.get(result, position)) {
+                hold := list.get(result, position);
+                list.set(result, position, list.get(result, cursor));
+                list.set(result, cursor, hold);
             }
             cursor = cursor + 1;
         }
@@ -207,163 +207,175 @@ fn json_sorted_keys(keys) {
 }
 
 /// Parse one JSON array.
-fn json_array(state) {
-    json_take(state, "[");
-    result := list.list_new();
-    json_skip(state);
-    if json_peek(state) == "]" {
-        map.map_set(state, "position", map.map_get(state, "position") + 1);
+fn array(state) {
+    take(state, "[");
+    result := list.new();
+    skip(state);
+    if peek(state) == "]" {
+        map.set(state, "position", map.get(state, "position") + 1);
         return result;
     }
-    while map.map_get(state, "ok") {
-        value := json_parse_node(state);
-        if !map.map_get(state, "ok") {
+    while map.get(state, "ok") {
+        value := parse_node(state);
+        if !map.get(state, "ok") {
             return result;
         }
-        list.list_set(result, list.list_length(result), value);
-        json_skip(state);
-        if json_peek(state) == "]" {
-            map.map_set(state, "position", map.map_get(state, "position") + 1);
+        list.set(result, list.length(result), value);
+        skip(state);
+        if peek(state) == "]" {
+            map.set(state, "position", map.get(state, "position") + 1);
             return result;
         }
-        json_take(state, ",");
-        json_skip(state);
+        take(state, ",");
+        skip(state);
     }
     return result;
 }
 
 /// Parse one JSON object.
-fn json_object(state) {
-    json_take(state, "{");
-    result := map.map_new();
-    json_skip(state);
-    if json_peek(state) == "}" {
-        map.map_set(state, "position", map.map_get(state, "position") + 1);
+fn object(state) {
+    take(state, "{");
+    result := map.new();
+    skip(state);
+    if peek(state) == "}" {
+        map.set(state, "position", map.get(state, "position") + 1);
         return result;
     }
-    while map.map_get(state, "ok") {
-        json_skip(state);
-        key := json_string(state);
-        json_skip(state);
-        json_take(state, ":");
-        json_skip(state);
-        value := json_parse_node(state);
-        if !map.map_get(state, "ok") {
+    while map.get(state, "ok") {
+        skip(state);
+        key := string(state);
+        skip(state);
+        take(state, ":");
+        skip(state);
+        value := parse_node(state);
+        if !map.get(state, "ok") {
             return result;
         }
-        map.map_set(result, key, value);
-        json_skip(state);
-        if json_peek(state) == "}" {
-            map.map_set(state, "position", map.map_get(state, "position") + 1);
+        map.set(result, key, value);
+        skip(state);
+        if peek(state) == "}" {
+            map.set(state, "position", map.get(state, "position") + 1);
             return result;
         }
-        json_take(state, ",");
+        take(state, ",");
     }
     return result;
 }
 
 /// Parse one JSON value.
-fn json_parse_node(state) {
-    json_skip(state);
-    character := json_peek(state);
+fn parse_node(state) {
+    skip(state);
+    character := peek(state);
     if character == "\"" {
-        return json_string(state);
+        return string(state);
     }
     if character == "[" {
-        return json_array(state);
+        return array(state);
     }
     if character == "{" {
-        return json_object(state);
+        return object(state);
     }
-    if character == "-" || str.text_find("0123456789", character) >= 0 {
-        return json_number(state);
+    if character == "-" || str.find("0123456789", character) >= 0 {
+        return number(state);
     }
-    if str.text_starts_with(
-        str.text_slice(map.map_get(state, "text"), map.map_get(state, "position"), str.text_length(map.map_get(state, "text"))),
+    if str.starts_with(
+        str.slice(
+            map.get(state, "text"),
+            map.get(state, "position"),
+            str.length(map.get(state, "text"))
+        ),
         "true"
     ) {
-        map.map_set(state, "position", map.map_get(state, "position") + 4);
+        map.set(state, "position", map.get(state, "position") + 4);
         return true;
     }
-    if str.text_starts_with(
-        str.text_slice(map.map_get(state, "text"), map.map_get(state, "position"), str.text_length(map.map_get(state, "text"))),
+    if str.starts_with(
+        str.slice(
+            map.get(state, "text"),
+            map.get(state, "position"),
+            str.length(map.get(state, "text"))
+        ),
         "false"
     ) {
-        map.map_set(state, "position", map.map_get(state, "position") + 5);
+        map.set(state, "position", map.get(state, "position") + 5);
         return false;
     }
-    if str.text_starts_with(
-        str.text_slice(map.map_get(state, "text"), map.map_get(state, "position"), str.text_length(map.map_get(state, "text"))),
+    if str.starts_with(
+        str.slice(
+            map.get(state, "text"),
+            map.get(state, "position"),
+            str.length(map.get(state, "text"))
+        ),
         "null"
     ) {
-        map.map_set(state, "position", map.map_get(state, "position") + 4);
+        map.set(state, "position", map.get(state, "position") + 4);
         return 0;
     }
-    json_fail(state);
+    fail(state);
     return 0;
 }
 
 /// Parse JSON into a result map containing ok and value.
-#intrinsic fn json_value(text) {
-    state := map.map_new();
-    map.map_set(state, "text", text);
-    map.map_set(state, "position", 0);
-    map.map_set(state, "ok", true);
-    if !val.value_is_text(text) {
-        map.map_set(state, "ok", false);
-        return json_result(false, 0);
+#intrinsic fn value(text) {
+    state := map.new();
+    map.set(state, "text", text);
+    map.set(state, "position", 0);
+    map.set(state, "ok", true);
+    if !val.is_text(text) {
+        map.set(state, "ok", false);
+        return result(false, 0);
     }
-    value := json_parse_node(state);
-    json_skip(state);
-    if map.map_get(state, "position") != str.text_length(text) {
-        json_fail(state);
+    value := parse_node(state);
+    skip(state);
+    if map.get(state, "position") != str.length(text) {
+        fail(state);
     }
-    if !map.map_get(state, "ok") {
-        return json_result(false, 0);
+    if !map.get(state, "ok") {
+        return result(false, 0);
     }
-    return json_result(true, value);
+    return result(true, value);
 }
 
 /// Escape one JSON string.
-fn json_escape(text) {
-    parts := list.list_of("\"");
+fn escape(text) {
+    parts := list.of("\"");
     position := 0;
-    while position < str.text_length(text) {
-        character := str.text_get(text, position);
+    while position < str.length(text) {
+        character := str.get(text, position);
         if character == "\"" {
-            list.list_set(parts, list.list_length(parts), "\\\"");
+            list.set(parts, list.length(parts), "\\\"");
         } else {
             if character == "\\" {
-                list.list_set(parts, list.list_length(parts), "\\\\");
+                list.set(parts, list.length(parts), "\\\\");
             } else {
-                if str.text_to_code(character, 0) == 8 {
-                    list.list_set(parts, list.list_length(parts), "\\b");
+                if str.to_code(character, 0) == 8 {
+                    list.set(parts, list.length(parts), "\\b");
                 } else {
-                    if str.text_to_code(character, 0) == 12 {
-                        list.list_set(parts, list.list_length(parts), "\\f");
+                    if str.to_code(character, 0) == 12 {
+                        list.set(parts, list.length(parts), "\\f");
                     } else {
                         if character == "\n" {
-                            list.list_set(parts, list.list_length(parts), "\\n");
+                            list.set(parts, list.length(parts), "\\n");
                         } else {
                             if character == "\r" {
-                                list.list_set(parts, list.list_length(parts), "\\r");
+                                list.set(parts, list.length(parts), "\\r");
                             } else {
                                 if character == "\t" {
-                                    list.list_set(parts, list.list_length(parts), "\\t");
+                                    list.set(parts, list.length(parts), "\\t");
                                 } else {
-                                    if str.text_to_code(character, 0) < 32 {
-                                        code := str.text_to_code(character, 0);
+                                    if str.to_code(character, 0) < 32 {
+                                        code := str.to_code(character, 0);
                                         digits := "0123456789abcdef";
-                                        list.list_set(
+                                        list.set(
                                             parts,
-                                            list.list_length(parts),
-                                            "\\u00" + str.text_get(digits, number.number_div(code, 16)) + str.text_get(
+                                            list.length(parts),
+                                            "\\u00" + str.get(digits, num.div(code, 16)) + str.get(
                                                 digits,
-                                                number.number_mod(code, 16)
+                                                num.mod(code, 16)
                                             )
                                         );
                                     } else {
-                                        list.list_set(parts, list.list_length(parts), character);
+                                        list.set(parts, list.length(parts), character);
                                     }
                                 }
                             }
@@ -374,85 +386,84 @@ fn json_escape(text) {
         }
         position = position + 1;
     }
-    list.list_set(parts, list.list_length(parts), "\"");
-    return list.list_join("", parts);
+    list.set(parts, list.length(parts), "\"");
+    return list.join("", parts);
 }
 
 /// Read a list item for JSON encoding; targets may preserve absent positions.
-#intrinsic fn json_list_item(items, index) {
-    return list.list_get(items, index);
+#intrinsic fn list_item(items, index) {
+    return list.get(items, index);
 }
 
 /// Encode one JSON value into a state map.
-fn json_encode(value, seen, state) {
-    if val.value_is_text(value) {
-        return json_escape(value);
+fn encode(value, seen, state) {
+    if val.is_text(value) {
+        return escape(value);
     }
-    if val.value_is_number(value) {
-        if number.number_to_text(value) == "" {
+    if val.is_number(value) {
+        if num.to_text(value) == "" {
             return "null";
         }
-        return number.number_to_text(value);
+        return num.to_text(value);
     }
-    if val.value_is_boolean(value) {
+    if val.is_boolean(value) {
         if value {
             return "true";
         }
         return "false";
     }
-    if val.value_is_list(value) || val.value_is_map(value) {
-        if list.list_contains(seen, value) {
-            map.map_set(state, "ok", false);
+    if val.is_list(value) || val.is_map(value) {
+        if list.contains(seen, value) {
+            map.set(state, "ok", false);
             return "";
         }
-        list.list_push_back(seen, value);
-        parts := list.list_new();
-        if val.value_is_list(value) {
-            list.list_set(parts, list.list_length(parts), "[");
+        list.push_back(seen, value);
+        parts := list.new();
+        if val.is_list(value) {
+            list.set(parts, list.length(parts), "[");
             position := 0;
-            while position < list.list_length(value) {
+            while position < list.length(value) {
                 if position > 0 {
-                    list.list_set(parts, list.list_length(parts), ",");
+                    list.set(parts, list.length(parts), ",");
                 }
-                list.list_set(parts, list.list_length(parts), json_encode(json_list_item(value, position), seen, state));
-                if !map.map_get(state, "ok") {
+                list.set(parts, list.length(parts), encode(list_item(value, position), seen, state));
+                if !map.get(state, "ok") {
                     return "";
                 }
                 position = position + 1;
             }
-            list.list_set(parts, list.list_length(parts), "]");
+            list.set(parts, list.length(parts), "]");
         } else {
-            list.list_set(parts, list.list_length(parts), "{");
-            keys := json_sorted_keys(map.map_keys(value));
+            list.set(parts, list.length(parts), "{");
+            keys := sorted_keys(map.keys(value));
             index := 0;
-            while index < list.list_length(keys) {
+            while index < list.length(keys) {
                 if index > 0 {
-                    list.list_set(parts, list.list_length(parts), ",");
+                    list.set(parts, list.length(parts), ",");
                 }
-                key := list.list_get(keys, index);
-                list.list_set(parts, list.list_length(parts), json_escape(key) + ":");
-                list.list_set(parts, list.list_length(parts), json_encode(map.map_get(value, key), seen, state));
-                if !map.map_get(state, "ok") {
+                key := list.get(keys, index);
+                list.set(parts, list.length(parts), escape(key) + ":");
+                list.set(parts, list.length(parts), encode(map.get(value, key), seen, state));
+                if !map.get(state, "ok") {
                     return "";
                 }
                 index = index + 1;
             }
-            list.list_set(parts, list.list_length(parts), "}");
+            list.set(parts, list.length(parts), "}");
         }
-        list.list_pop_back(seen);
-        return list.list_join("", parts);
+        list.pop_back(seen);
+        return list.join("", parts);
     }
     return "null";
 }
 
 /// Serialize one Mini value as compact deterministic JSON.
-#intrinsic fn json_text(value) {
-    state := map.map_new();
-    map.map_set(state, "ok", true);
-    output := json_encode(value, list.list_new(), state);
-    if !map.map_get(state, "ok") {
+#intrinsic fn text(value) {
+    state := map.new();
+    map.set(state, "ok", true);
+    output := encode(value, list.new(), state);
+    if !map.get(state, "ok") {
         return "";
     }
     return output;
 }
-

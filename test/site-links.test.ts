@@ -105,7 +105,7 @@ test("site build publishes /docs/ and emits valid relative links for both / and 
 
     // Check /modules/core/list.html Stage 1 metadata & bidirectional crosslinks.
     const listModHtml = readFileSync(join(siteDir, "modules", "core", "list.html"), "utf8");
-    assert.ok(listModHtml.includes('id="list_new"'));
+    assert.ok(listModHtml.includes('id="new"'));
     assert.ok(listModHtml.includes("hard #intrinsic"));
     assert.ok(listModHtml.includes("soft #intrinsic"));
     assert.ok(listModHtml.includes("Used in Samples &amp; Docs"));
@@ -130,8 +130,8 @@ test("site build publishes /docs/ and emits valid relative links for both / and 
         "../playground/?sample=fibonacci",
     );
     assert.equal(
-        resolveMiniUri(index, "mini://module/core/list#list_join", "docs/language.html"),
-        "../modules/core/list.html#list_join",
+        resolveMiniUri(index, "mini://module/core/list#join", "docs/language.html"),
+        "../modules/core/list.html#join",
     );
     assert.equal(
         resolveMiniUri(index, "mini://tool/format", "index.html"),
@@ -236,7 +236,7 @@ test("stateless #share=<payload> codec round-trips raw (v1r.) and deflate-raw (v
     assert.deepEqual(decodedRaw.args, ["a", "b"]);
 
     const large = {
-        source: 'import "core/io";\n' + 'io_write("hello world from mini share codec\\n");\n'.repeat(20),
+        source: 'io := import "core/io";\n' + 'io.write("hello world from mini share codec\\n");\n'.repeat(20),
         title: "Compressed",
     };
     const compressed = await encodeSharePayload(large);

@@ -33,16 +33,16 @@ x = x + 1;     // reassign existing binding (assigning undeclared is an error)
 
 | Operator | Operand kinds | Notes |
 |---|---|---|
-| `+` | `number + number` or `text + text` | Never coerces mixed kinds; use `number_to_text(n)` |
+| `+` | `number + number` or `text + text` | Never coerces mixed kinds; use `number.to_text(n)` |
 | `-` | `number - number` | Binary subtraction (`0 - x` to negate a variable) |
-| `<`, `<=`, `>`, `>=` | `number` only | For text sorting use `list_sorted_text` (`util/list`) |
+| `<`, `<=`, `>`, `>=` | `number` only | For text sorting use `list.sorted_text` (`core/list`) |
 | `==`, `!=` | Same scalar kind (`number`, `text`, `boolean`) | No coercion; collections are not scalar-comparable |
 | `!` | `boolean` only | Strict boolean negation |
 | `&&`, `||` | `boolean` only | Short-circuiting |
 
-More math (`number_mul`, `number_div`, `number_mod`, `number_floor`,
-`number_pow`, `number_min`, `number_max`, `number_to_text`,
-`number_from_text`) lives in `core/number`.
+More math (`number.mul`, `number.div`, `number.mod`, `number.floor`,
+`number.pow`, `number.min`, `number.max`, `number.to_text`,
+`number.from_text`) lives in `core/number`.
 
 ---
 
@@ -80,22 +80,24 @@ fn add(a, b) {
 
 | Operation | Module | Behavior on missing / out-of-range |
 |---|---|---|
-| `text_get(s, i)` | `core/text` | Returns `""` (Unicode scalar indexing) |
-| `text_slice(s, a, b)` | `core/text` | Clamps bounds, supports negative indices, `""` if reversed |
-| `list_get(xs, i)` | `core/list` | Returns `0`; supports negative indices (`-1` = last) |
-| `list_set(xs, i, v)` | `core/list` | Grows list (gaps read as `0`); negative on empty is no-op |
-| `map_get(m, k)` | `core/map` | Returns `0`; use `map_has(m, k)` to test key presence |
-| `map_keys(m)` | `core/map` | Snapshot list of string keys |
-| `json_text(v)` | `core/json` | Deterministic JSON with sorted object keys |
+| `text.get(s, i)` | `core/text` | Returns `""` (Unicode scalar indexing) |
+| `text.slice(s, a, b)` | `core/text` | Clamps bounds, supports negative indices, `""` if reversed |
+| `list.get(xs, i)` | `core/list` | Returns `0`; supports negative indices (`-1` = last) |
+| `list.set(xs, i, v)` | `core/list` | Grows list (gaps read as `0`); negative on empty is no-op |
+| `map.get(m, k)` | `core/map` | Returns `0`; use `map.has(m, k)` to test key presence |
+| `map.keys(m)` | `core/map` | Snapshot list of string keys |
+| `json.text(v)` | `core/json` | Deterministic JSON with sorted object keys |
 
 ---
 
 ## 5. Imports & project manifest (`mini.json`)
 
+All imports bind a purely compile-time local module alias (`alias.member`):
+
 ```mini
-import "core/list";      // stdlib (core/, util/, extra/)
-import "./helpers";      // relative file (./helpers.mini)
-import "shared/math";    // package mapped in mini.json or --pkg shared=DIR
+list := import "core/list";      // stdlib (core/, util/, extra/)
+helpers := import "./helpers";   // relative file (./helpers.mini)
+math := import "shared/math";    // package mapped in mini.json or --pkg shared=DIR
 ```
 
 ```json

@@ -77,7 +77,7 @@ function list_get(items = 0, index = 0) {
   }
   return index >= 0 && index < items.length && index in items ? items[index] : 0;
 }
-function io_write_line() {
+function write_line() {
     const $mini_fn_args = Array.prototype.slice.call(arguments);
     let values = $mini_fn_args;
     let position = 0;
@@ -87,11 +87,11 @@ function io_write_line() {
     }
     return io_write("\n");
 }
-function $file_init_4() {
-    io_write_line("ok");
+function $file_init_5() {
+    write_line("ok");
     return 0;
 }
 function $mini_main() {
-    $file_init_4();
+    $file_init_5();
 }
 $mini_main();

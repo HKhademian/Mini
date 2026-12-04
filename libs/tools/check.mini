@@ -10,10 +10,7 @@ list := import "core/list";
 str := import "core/text";
 json := import "core/json";
 file := import "core/file";
-upath := import "util/path";
 process := import "core/process";
-uprocess := import "util/process";
-uio := import "util/io";
 res := import "util/result";
 cases := import "./cases";
 links := import "./links";
@@ -21,24 +18,24 @@ fpath := import "core/path";
 
 /// Report a check failure and stop.
 fn check_fail(message) {
-    io.io_write_error(message + "\n");
-    process.process_exit(1);
+    io.write_error(message + "\n");
+    process.exit(1);
     return 0;
 }
 
 /// Run a command with inherited standard streams.
 fn check_inherit(command, args, directory) {
-    options := map.map_new();
-    map.map_set(options, "command", command);
-    map.map_set(options, "arguments", args);
-    map.map_set(options, "directory", directory);
-    map.map_set(options, "mode", "inherit");
-    return process.process_spawn(options);
+    options := map.new();
+    map.set(options, "command", command);
+    map.set(options, "arguments", args);
+    map.set(options, "directory", directory);
+    map.set(options, "mode", "inherit");
+    return process.spawn(options);
 }
 
 /// Find needle at or after offset.
 fn check_find_from(text, needle, offset) {
-    position := str.text_find(str.text_slice(text, offset, str.text_length(text)), needle);
+    position := str.find(str.slice(text, offset, str.length(text)), needle);
     if position < 0 {
         return -1;
     }
@@ -47,15 +44,15 @@ fn check_find_from(text, needle, offset) {
 
 /// Return whether text is decimal digits without a leading zero unless zero.
 fn check_digits(text) {
-    if str.text_length(text) == 0 {
+    if str.length(text) == 0 {
         return false;
     }
-    if str.text_length(text) > 1 && str.text_get(text, 0) == "0" {
+    if str.length(text) > 1 && str.get(text, 0) == "0" {
         return false;
     }
     position := 0;
-    while position < str.text_length(text) {
-        if str.text_find("0123456789", str.text_get(text, position)) < 0 {
+    while position < str.length(text) {
+        if str.find("0123456789", str.get(text, position)) < 0 {
             return false;
         }
         position = position + 1;
@@ -65,13 +62,13 @@ fn check_digits(text) {
 
 /// Return whether a dotted numeric version has three parts.
 fn check_plain_version(text) {
-    parts := str.text_split(text, ".");
-    if list.list_length(parts) != 3 {
+    parts := str.split(text, ".");
+    if list.length(parts) != 3 {
         return false;
     }
     position := 0;
-    while position < list.list_length(parts) {
-        if !check_digits(list.list_get(parts, position)) {
+    while position < list.length(parts) {
+        if !check_digits(list.get(parts, position)) {
             return false;
         }
         position = position + 1;
@@ -81,51 +78,51 @@ fn check_plain_version(text) {
 
 /// Return whether a product version is valid.
 fn check_product_version(text) {
-    parts := str.text_split(text, "-");
-    if list.list_length(parts) == 1 {
+    parts := str.split(text, "-");
+    if list.length(parts) == 1 {
         return check_plain_version(text);
     }
-    if list.list_length(parts) != 2 || !check_plain_version(list.list_get(parts, 0)) {
+    if list.length(parts) != 2 || !check_plain_version(list.get(parts, 0)) {
         return false;
     }
-    pre := str.text_split(list.list_get(parts, 1), ".");
-    if list.list_length(pre) != 2 {
+    pre := str.split(list.get(parts, 1), ".");
+    if list.length(pre) != 2 {
         return false;
     }
-    stage := list.list_get(pre, 0);
+    stage := list.get(pre, 0);
     if stage != "alpha" && stage != "beta" && stage != "rc" {
         return false;
     }
-    return check_digits(list.list_get(pre, 1));
+    return check_digits(list.get(pre, 1));
 }
 
 /// Return a sorted text list.
 
 /// Return sorted map keys.
 fn check_keys(value) {
-    return list.list_sorted(map.map_keys(value));
+    return list.sorted(map.keys(value));
 }
 
 /// Read a JSON file and stop on failure.
 fn check_json(path) {
-    if !fpath.path_is_exists(path) {
+    if !fpath.is_exists(path) {
         check_fail("cannot read " + path);
     }
-    parsed := json.json_value(file.file_read(path));
-    if res.result_is_fail(parsed) {
+    parsed := json.value(file.read(path));
+    if res.is_fail(parsed) {
         check_fail("invalid JSON: " + path);
     }
-    return res.result_get_value(parsed);
+    return res.get_value(parsed);
 }
 
 /// Compare two text lists element by element.
 fn check_same_list(left, right) {
-    if list.list_length(left) != list.list_length(right) {
+    if list.length(left) != list.length(right) {
         return false;
     }
     position := 0;
-    while position < list.list_length(left) {
-        if list.list_get(left, position) != list.list_get(right, position) {
+    while position < list.length(left) {
+        if list.get(left, position) != list.get(right, position) {
             return false;
         }
         position = position + 1;
@@ -135,37 +132,37 @@ fn check_same_list(left, right) {
 
 /// Count code fence markers and verify canonical mini:// and local links in one document.
 fn check_document(path, links_index) {
-    text := file.file_read(path);
-    lines := str.text_split_lines(text);
+    text := file.read(path);
+    lines := str.split_lines(text);
     in_fence := false;
-    directory := upath.path_parent(path);
+    directory := fpath.parent(path);
     position := 0;
-    while position < list.list_length(lines) {
-        line := list.list_get(lines, position);
-        if str.text_starts_with(line, "```") {
+    while position < list.length(lines) {
+        line := list.get(lines, position);
+        if str.starts_with(line, "```") {
             in_fence = !in_fence;
         } else {
             if !in_fence {
                 targets := links.links_extract_line_targets(line);
                 t_idx := 0;
-                while t_idx < list.list_length(targets) {
-                    raw_target := list.list_get(targets, t_idx);
-                    if str.text_starts_with(raw_target, "mini:") {
+                while t_idx < list.length(targets) {
+                    raw_target := list.get(targets, t_idx);
+                    if str.starts_with(raw_target, "mini:") {
                         resolved := links.links_resolve(links_index, raw_target);
-                        if !map.map_get(resolved, "ok") {
+                        if !map.get(resolved, "ok") {
                             check_fail(
-                                "invalid mini link in " + path + ":" + number.number_to_text(position + 1) + ": "
-                                + raw_target + " (" + map.map_get(resolved, "error") + ")"
+                                "invalid mini link in " + path + ":" + number.to_text(position + 1) + ": "
+                                + raw_target + " (" + map.get(resolved, "error") + ")"
                             );
                         }
                     } else {
                         target := raw_target;
-                        hash := str.text_find(target, "#");
+                        hash := str.find(target, "#");
                         if hash >= 0 {
-                            target = str.text_slice(target, 0, hash);
+                            target = str.slice(target, 0, hash);
                         }
-                        if str.text_length(target) > 0 && !check_is_url(target)
-                            && !fpath.path_is_exists(upath.path_resolve(directory, target)) {
+                        if str.length(target) > 0 && !check_is_url(target)
+                            && !fpath.is_exists(fpath.resolve(directory, target)) {
                             check_fail("broken local link in " + path + ": " + target);
                         }
                     }
@@ -183,15 +180,15 @@ fn check_document(path, links_index) {
 
 /// Return whether a link target has a URL scheme.
 fn check_is_url(target) {
-    colon := str.text_find(target, ":");
+    colon := str.find(target, ":");
     if colon <= 0 {
         return false;
     }
-    prefix := str.text_slice(target, 0, colon);
+    prefix := str.slice(target, 0, colon);
     position := 0;
-    while position < str.text_length(prefix) {
-        character := str.text_get(prefix, position);
-        if str.text_find("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", character) < 0 {
+    while position < str.length(prefix) {
+        character := str.get(prefix, position);
+        if str.find("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", character) < 0 {
             return false;
         }
         position = position + 1;
@@ -203,24 +200,24 @@ fn check_is_url(target) {
 fn check_documents(directory, links_index) {
     entries := fpath.directory_list(directory);
     position := 0;
-    while position < list.list_length(entries) {
-        name := list.list_get(entries, position);
-        path := upath.path_join(directory, name);
+    while position < list.length(entries) {
+        name := list.get(entries, position);
+        path := fpath.join(directory, name);
         if cases.case_entry_excluded(name) {
         } else {
-            if fpath.path_is_directory(path) {
+            if fpath.is_directory(path) {
                 check_documents(path, links_index);
             } else {
-                if str.text_ends_with(name, ".md") || str.text_ends_with(name, ".mdc") {
+                if str.ends_with(name, ".md") || str.ends_with(name, ".mdc") {
                     check_document(path, links_index);
                 } else {
-                    if str.text_ends_with(name, ".mini") {
-                        doc_errors := links.links_check_mini_docs(links_index, path, file.file_read(path));
-                        if list.list_length(doc_errors) > 0 {
-                            first_err := list.list_get(doc_errors, 0);
+                    if str.ends_with(name, ".mini") {
+                        doc_errors := links.links_check_mini_docs(links_index, path, file.read(path));
+                        if list.length(doc_errors) > 0 {
+                            first_err := list.get(doc_errors, 0);
                             check_fail(
-                                "invalid mini link in " + path + ":" + number.number_to_text(map.map_get(first_err, "line")) + ": "
-                                + map.map_get(first_err, "target") + " (" + map.map_get(first_err, "error") + ")"
+                                "invalid mini link in " + path + ":" + number.to_text(map.get(first_err, "line")) + ": "
+                                + map.get(first_err, "target") + " (" + map.get(first_err, "error") + ")"
                             );
                         }
                     }
@@ -234,7 +231,7 @@ fn check_documents(directory, links_index) {
 
 /// Return whether a file name has a checked extension.
 fn check_portable_file(name) {
-    suffixes := list.list_of(
+    suffixes := list.of(
         ".json",
         ".ts",
         ".md",
@@ -249,8 +246,8 @@ fn check_portable_file(name) {
         ".js"
     );
     position := 0;
-    while position < list.list_length(suffixes) {
-        if str.text_ends_with(name, list.list_get(suffixes, position)) {
+    while position < list.length(suffixes) {
+        if str.ends_with(name, list.get(suffixes, position)) {
             return true;
         }
         position = position + 1;
@@ -262,22 +259,22 @@ fn check_portable_file(name) {
 fn check_portable_paths(directory) {
     entries := fpath.directory_list(directory);
     position := 0;
-    while position < list.list_length(entries) {
-        name := list.list_get(entries, position);
-        path := upath.path_join(directory, name);
+    while position < list.length(entries) {
+        name := list.get(entries, position);
+        path := fpath.join(directory, name);
         if cases.case_entry_excluded(name) {
         } else {
-            if fpath.path_is_directory(path) {
+            if fpath.is_directory(path) {
                 check_portable_paths(path);
             } else {
                 if check_portable_file(name) {
-                    text := file.file_read(path);
-                    users := list.list_join("/", list.list_of("", "Users", ""));
-                    homes := list.list_join("/", list.list_of("", "home", ""));
-                    windows := list.list_join("\\", list.list_of("C:", "Users", ""));
-                    home_variable := list.list_join("", list.list_of("$", "HOME/"));
-                    if str.text_find(text, users) >= 0 || str.text_find(text, homes) >= 0
-                        || str.text_find(text, windows) >= 0 || str.text_find(text, home_variable) >= 0 {
+                    text := file.read(path);
+                    users := list.join("/", list.of("", "Users", ""));
+                    homes := list.join("/", list.of("", "home", ""));
+                    windows := list.join("\\", list.of("C:", "Users", ""));
+                    home_variable := list.join("", list.of("$", "HOME/"));
+                    if str.find(text, users) >= 0 || str.find(text, homes) >= 0
+                        || str.find(text, windows) >= 0 || str.find(text, home_variable) >= 0 {
                         check_fail("absolute home path in " + path);
                     }
                 }
@@ -290,23 +287,23 @@ fn check_portable_paths(directory) {
 
 /// Check every sample and example has a non-tool case source.
 fn check_sample_cases(root, fixtures) {
-    covered := map.map_new();
+    covered := map.new();
     position := 0;
-    while position < list.list_length(fixtures) {
-        fixture := list.list_get(fixtures, position);
-        definition := map.map_get(fixture, "definition");
-        if map.map_get(definition, "kind") != "tool" {
-            source := upath.path_resolve(upath.path_parent(map.map_get(fixture, "path")), map.map_get(definition, "source"));
-            map.map_set(covered, source, true);
+    while position < list.length(fixtures) {
+        fixture := list.get(fixtures, position);
+        definition := map.get(fixture, "definition");
+        if map.get(definition, "kind") != "tool" {
+            source := fpath.resolve(fpath.parent(map.get(fixture, "path")), map.get(definition, "source"));
+            map.set(covered, source, true);
         }
         position = position + 1;
     }
-    directories := list.list_of("samples", "examples");
+    directories := list.of("samples", "examples");
     position = 0;
-    while position < list.list_length(directories) {
-        name := list.list_get(directories, position);
-        directory := upath.path_join(root, name);
-        if fpath.path_is_exists(directory) {
+    while position < list.length(directories) {
+        name := list.get(directories, position);
+        directory := fpath.join(root, name);
+        if fpath.is_exists(directory) {
             check_sample_walk(directory, name, covered);
         }
         position = position + 1;
@@ -318,13 +315,13 @@ fn check_sample_cases(root, fixtures) {
 fn check_sample_walk(directory, relative, covered) {
     entries := fpath.directory_list(directory);
     position := 0;
-    while position < list.list_length(entries) {
-        name := list.list_get(entries, position);
-        path := upath.path_join(directory, name);
-        if fpath.path_is_directory(path) {
+    while position < list.length(entries) {
+        name := list.get(entries, position);
+        path := fpath.join(directory, name);
+        if fpath.is_directory(path) {
             check_sample_walk(path, relative + "/" + name, covered);
         } else {
-            if str.text_ends_with(name, ".mini") && !map.map_has(covered, path) {
+            if str.ends_with(name, ".mini") && !map.has(covered, path) {
                 check_fail("missing case: " + relative + "/" + name);
             }
         }
@@ -335,9 +332,9 @@ fn check_sample_walk(directory, relative, covered) {
 
 /// Check the version registry and editor metadata.
 fn check_versions(root) {
-    current := check_json(upath.path_join(root, "config/versions.json"));
-    expected := list.list_new();
-    names := list.list_of(
+    current := check_json(fpath.join(root, "config/versions.json"));
+    expected := list.new();
+    names := list.of(
         "group",
         "mini",
         "language",
@@ -360,43 +357,43 @@ fn check_versions(root) {
         "play"
     );
     position := 0;
-    while position < list.list_length(names) {
-        list.list_set(expected, position, list.list_get(names, position));
+    while position < list.length(names) {
+        list.set(expected, position, list.get(names, position));
         position = position + 1;
     }
-    if !check_same_list(check_keys(current), list.list_sorted(expected)) {
+    if !check_same_list(check_keys(current), list.sorted(expected)) {
         check_fail("invalid version registry keys");
     }
-    group := map.map_get(current, "group");
-    if !val.value_is_text(group) || !check_plain_version(group) {
+    group := map.get(current, "group");
+    if !val.is_text(group) || !check_plain_version(group) {
         check_fail("group requires MAJOR.MINOR.PATCH");
     }
     position = 0;
-    while position < list.list_length(expected) {
-        key := list.list_get(expected, position);
-        version := map.map_get(current, key);
-        if key != "group" && !val.value_is_number(version) && !val.value_is_text(version) {
+    while position < list.length(expected) {
+        key := list.get(expected, position);
+        version := map.get(current, key);
+        if key != "group" && !val.is_number(version) && !val.is_text(version) {
             check_fail("invalid version: " + key);
         }
-        if val.value_is_text(version) && !check_product_version(version) {
+        if val.is_text(version) && !check_product_version(version) {
             check_fail("invalid version: " + version);
         }
         position = position + 1;
     }
-    editor := check_json(upath.path_join(root, "editors/vscode/package.json"));
-    lock := check_json(upath.path_join(root, "editors/vscode/package-lock.json"));
-    editor_version := map.map_get(editor, "version");
-    lock_package := map.map_get(map.map_get(lock, "packages"), "");
-    if editor_version != map.map_get(current, "vscode") {
+    editor := check_json(fpath.join(root, "editors/vscode/package.json"));
+    lock := check_json(fpath.join(root, "editors/vscode/package-lock.json"));
+    editor_version := map.get(editor, "version");
+    lock_package := map.get(map.get(lock, "packages"), "");
+    if editor_version != map.get(current, "vscode") {
         check_fail("VS Code version must match the registry");
     }
-    if str.text_find(editor_version, "-") >= 0 {
+    if str.find(editor_version, "-") >= 0 {
         check_fail("VS Code versions require plain MAJOR.MINOR.PATCH");
     }
-    if map.map_get(lock, "version") != editor_version {
+    if map.get(lock, "version") != editor_version {
         check_fail("VS Code lockfile version differs");
     }
-    if map.map_get(lock_package, "version") != editor_version {
+    if map.get(lock_package, "version") != editor_version {
         check_fail("VS Code lockfile package version differs");
     }
     return 0;
@@ -404,19 +401,19 @@ fn check_versions(root) {
 
 /// Check the Node runtime version.
 fn check_node(root) {
-    args := list.list_new();
-    list.list_set(args, 0, "-v");
-    result := uprocess.process_capture("node", args, root, list.list_new());
-    version := str.text_from_bytes(map.map_get(result, "stdout"));
-    if !str.text_starts_with(version, "v") {
+    args := list.new();
+    list.set(args, 0, "-v");
+    result := process.capture("node", args, root, list.new());
+    version := str.from_bytes(map.get(result, "stdout"));
+    if !str.starts_with(version, "v") {
         check_fail("use Node 22.18.0 or newer");
     }
-    parts := str.text_split(str.text_slice(version, 1, str.text_length(version)), ".");
-    if list.list_length(parts) < 2 {
+    parts := str.split(str.slice(version, 1, str.length(version)), ".");
+    if list.length(parts) < 2 {
         check_fail("use Node 22.18.0 or newer");
     }
-    major := number.number_from_text(list.list_get(parts, 0));
-    minor := number.number_from_text(list.list_get(parts, 1));
+    major := number.from_text(list.get(parts, 0));
+    minor := number.from_text(list.get(parts, 1));
     if major < 22 || (major == 22 && minor < 18) {
         check_fail("use Node 22.18.0 or newer");
     }
@@ -426,46 +423,46 @@ fn check_node(root) {
 /// Run repository checks and return success.
 fn check_repository(root, docs_only) {
     if !docs_only {
-        tsc := list.list_of(upath.path_join(root, "node_modules/typescript/bin/tsc"), "--noEmit");
+        tsc := list.of(fpath.join(root, "node_modules/typescript/bin/tsc"), "--noEmit");
         typed := check_inherit("node", tsc, root);
-        if map.map_get(typed, "status") != 0 {
-            process.process_exit(map.map_get(typed, "status"));
+        if map.get(typed, "status") != 0 {
+            process.exit(map.get(typed, "status"));
         }
     }
-    tools := list.list_of(upath.path_join(root, "dist/build.js"), "--check");
+    tools := list.of(fpath.join(root, "dist/build.js"), "--check");
     verified_tools := check_inherit("node", tools, root);
-    if map.map_get(verified_tools, "status") != 0 {
-        process.process_exit(map.map_get(verified_tools, "status"));
+    if map.get(verified_tools, "status") != 0 {
+        process.exit(map.get(verified_tools, "status"));
     }
-    seed := upath.path_join(root, "bin/bootstrap");
-    generated_seed := upath.path_join(root, "dist/bootstrap.js");
-    if !fpath.path_is_exists(seed) || !fpath.path_is_exists(generated_seed) || file.file_read(seed) != file.file_read(generated_seed) {
+    seed := fpath.join(root, "bin/bootstrap");
+    generated_seed := fpath.join(root, "dist/bootstrap.js");
+    if !fpath.is_exists(seed) || !fpath.is_exists(generated_seed) || file.read(seed) != file.read(generated_seed) {
         check_fail("bin/bootstrap is stale; run ./bin/bootstrap or rebuild the seed");
     }
     check_versions(root);
     check_node(root);
     loaded := cases.case_load_cases("", root);
-    if res.result_is_fail(loaded) {
-        check_fail(res.result_get_message(loaded));
+    if res.is_fail(loaded) {
+        check_fail(res.get_message(loaded));
     }
-    check_sample_cases(root, map.map_get(loaded, "fixtures"));
+    check_sample_cases(root, map.get(loaded, "fixtures"));
     links_index := links.links_build_index(root);
     check_documents(root, links_index);
     check_portable_paths(root);
-    bootstrap := check_json(upath.path_join(root, "config/bootstrap.json"));
-    if !val.value_is_map(bootstrap) {
+    bootstrap := check_json(fpath.join(root, "config/bootstrap.json"));
+    if !val.is_map(bootstrap) {
         check_fail("self-hosted bootstrap unavailable; promote a generated compiler");
     }
-    active := check_json(upath.path_join(root, "config/compiler.json"));
-    if map.map_get(active, "entry") != map.map_get(bootstrap, "compiler") {
+    active := check_json(fpath.join(root, "config/compiler.json"));
+    if map.get(active, "entry") != map.get(bootstrap, "compiler") {
         check_fail("active compiler must be the generated bootstrap");
     }
-    verify := list.list_of(upath.path_join(root, "dist/verify.js"), "--root", root);
-    verified := uprocess.process_capture("node", verify, root, list.list_new());
-    if map.map_get(verified, "status") != 0 {
-        io.io_write_error(str.text_from_bytes(map.map_get(verified, "stderr")));
-        process.process_exit(map.map_get(verified, "status"));
+    verify := list.of(fpath.join(root, "dist/verify.js"), "--root", root);
+    verified := process.capture("node", verify, root, list.new());
+    if map.get(verified, "status") != 0 {
+        io.write_error(str.from_bytes(map.get(verified, "stderr")));
+        process.exit(map.get(verified, "status"));
     }
-    uio.io_write_line("Repository checks and bootstrap fixed point passed.");
+    io.write_line("Repository checks and bootstrap fixed point passed.");
     return 0;
 }

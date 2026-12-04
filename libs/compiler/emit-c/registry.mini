@@ -4,26 +4,26 @@ list := import "core/list";
 map := import "core/map";
 text := import "core/text";
 
-c_host_function_names := list.list_new();
-c_host_function_definitions := map.map_new();
-c_host_runtime_names := list.list_new();
-c_host_runtime_definitions := map.map_new();
-c_host_late_runtime_names := list.list_new();
-c_host_late_runtime_definitions := map.map_new();
-c_host_include_names := list.list_new();
-c_host_include_set := map.map_new();
-c_host_preamble_lines := list.list_new();
+c_host_function_names := list.new();
+c_host_function_definitions := map.new();
+c_host_runtime_names := list.new();
+c_host_runtime_definitions := map.new();
+c_host_late_runtime_names := list.new();
+c_host_late_runtime_definitions := map.new();
+c_host_include_names := list.new();
+c_host_include_set := map.new();
+c_host_preamble_lines := list.new();
 
 /// Wrap a hosted-only C definition so it is excluded under -DMINI_FREESTANDING.
 fn emit_c_hosted_wrap(definition) {
-    out := list.list_of("#if !defined(MINI_FREESTANDING)");
+    out := list.of("#if !defined(MINI_FREESTANDING)");
     i := 0;
-    while i < list.list_length(definition) {
-        list.list_push_back(out, list.list_get(definition, i));
+    while i < list.length(definition) {
+        list.push_back(out, list.get(definition, i));
         i = i + 1;
     }
-    list.list_push_back(out, "#endif");
-    list.list_push_back(out, "");
+    list.push_back(out, "#endif");
+    list.push_back(out, "");
     return out;
 }
 
@@ -39,24 +39,24 @@ fn emit_c_host_runtime_after_context_add_hosted(name, definition) {
 
 /// Register one C implementation under its public Mini function name.
 fn emit_c_host_function_add(name, definition) {
-    if !map.map_has(c_host_function_definitions, name) {
-        list.list_set(c_host_function_names, list.list_length(c_host_function_names), name);
+    if !map.has(c_host_function_definitions, name) {
+        list.set(c_host_function_names, list.length(c_host_function_names), name);
     }
-    map.map_set(c_host_function_definitions, name, definition);
+    map.set(c_host_function_definitions, name, definition);
     return 0;
 }
 
 /// Return whether C replaces one Mini function.
 fn emit_c_host_function_exists(name) {
-    return map.map_has(c_host_function_definitions, name);
+    return map.has(c_host_function_definitions, name);
 }
 
 /// Return a map of registered C host function names for MiniIR lowering.
 fn emit_c_host_overrides() {
-    out := map.map_new();
+    out := map.new();
     i := 0;
-    while i < list.list_length(c_host_function_names) {
-        map.map_set(out, list.list_get(c_host_function_names, i), true);
+    while i < list.length(c_host_function_names) {
+        map.set(out, list.get(c_host_function_names, i), true);
         i = i + 1;
     }
     return out;
@@ -64,20 +64,20 @@ fn emit_c_host_overrides() {
 
 /// Register one target runtime fragment used by host function replacements.
 fn emit_c_host_runtime_add(name, definition) {
-    if !map.map_has(c_host_runtime_definitions, name) {
-        list.list_set(c_host_runtime_names, list.list_length(c_host_runtime_names), name);
+    if !map.has(c_host_runtime_definitions, name) {
+        list.set(c_host_runtime_names, list.length(c_host_runtime_names), name);
     }
-    map.map_set(c_host_runtime_definitions, name, definition);
+    map.set(c_host_runtime_definitions, name, definition);
     return 0;
 }
 
 /// Return registered runtime fragments that support the host replacements.
 fn emit_c_host_runtime_definitions() {
-    output := list.list_new();
+    output := list.new();
     position := 0;
-    while position < list.list_length(c_host_runtime_names) {
-        name := list.list_get(c_host_runtime_names, position);
-        list.list_set(output, list.list_length(output), map.map_get(c_host_runtime_definitions, name));
+    while position < list.length(c_host_runtime_names) {
+        name := list.get(c_host_runtime_names, position);
+        list.set(output, list.length(output), map.get(c_host_runtime_definitions, name));
         position = position + 1;
     }
     return output;
@@ -85,10 +85,10 @@ fn emit_c_host_runtime_definitions() {
 
 /// Register a host runtime fragment that needs the generated invocation context.
 fn emit_c_host_runtime_after_context_add(name, definition) {
-    if !map.map_has(c_host_late_runtime_definitions, name) {
-        list.list_set(c_host_late_runtime_names, list.list_length(c_host_late_runtime_names), name);
+    if !map.has(c_host_late_runtime_definitions, name) {
+        list.set(c_host_late_runtime_names, list.length(c_host_late_runtime_names), name);
     }
-    map.map_set(c_host_late_runtime_definitions, name, definition);
+    map.set(c_host_late_runtime_definitions, name, definition);
     return 0;
 }
 
@@ -98,52 +98,52 @@ fn emit_c_late_runtime_needed(name, used_hosts) {
         return true;
     }
     if name == "process_spawn" {
-        return map.map_has(used_hosts, "process_spawn");
+        return map.has(used_hosts, "process_spawn");
     }
     if name == "process_script_path" {
-        return map.map_has(used_hosts, "process_script_path") || map.map_has(used_hosts, "process_executable_path");
+        return map.has(used_hosts, "process_script_path") || map.has(used_hosts, "process_executable_path");
     }
     if name == "display" {
-        return map.map_has(used_hosts, "list_to_text") || map.map_has(used_hosts, "value_join");
+        return map.has(used_hosts, "list_to_text") || map.has(used_hosts, "value_join");
     }
     if name == "text_scalar_extract" {
-        return map.map_has(used_hosts, "text_get") || map.map_has(used_hosts, "text_to_code")
-            || map.map_has(used_hosts, "text_slice") || map.map_has(used_hosts, "text_find")
-            || map.map_has(used_hosts, "text_find_from");
+        return map.has(used_hosts, "text_get") || map.has(used_hosts, "text_to_code")
+            || map.has(used_hosts, "text_slice") || map.has(used_hosts, "text_find")
+            || map.has(used_hosts, "text_find_from");
     }
     if name == "text_scalar_slice" {
-        return map.map_has(used_hosts, "text_get") || map.map_has(used_hosts, "text_slice");
+        return map.has(used_hosts, "text_get") || map.has(used_hosts, "text_slice");
     }
     if name == "text_find_impl" {
-        return map.map_has(used_hosts, "text_find") || map.map_has(used_hosts, "text_find_from");
+        return map.has(used_hosts, "text_find") || map.has(used_hosts, "text_find_from");
     }
     if name == "file_path_helper" {
-        return map.map_has(used_hosts, "file_read") || map.map_has(used_hosts, "file_write")
-            || map.map_has(used_hosts, "file_read_bytes") || map.map_has(used_hosts, "file_write_bytes");
+        return map.has(used_hosts, "file_read") || map.has(used_hosts, "file_write")
+            || map.has(used_hosts, "file_read_bytes") || map.has(used_hosts, "file_write_bytes");
     }
     if name == "path_string_helper" {
-        return map.map_has(used_hosts, "directory_create") || map.map_has(used_hosts, "directory_list")
-            || map.map_has(used_hosts, "path_copy") || map.map_has(used_hosts, "path_is_directory")
-            || map.map_has(used_hosts, "path_is_exists") || map.map_has(used_hosts, "path_is_file")
-            || map.map_has(used_hosts, "path_remove") || map.map_has(used_hosts, "path_temp_directory");
+        return map.has(used_hosts, "directory_create") || map.has(used_hosts, "directory_list")
+            || map.has(used_hosts, "path_copy") || map.has(used_hosts, "path_is_directory")
+            || map.has(used_hosts, "path_is_exists") || map.has(used_hosts, "path_is_file")
+            || map.has(used_hosts, "path_remove") || map.has(used_hosts, "path_temp_directory");
     }
     if name == "path_dir_make" {
-        return map.map_has(used_hosts, "directory_create") || map.map_has(used_hosts, "path_copy");
+        return map.has(used_hosts, "directory_create") || map.has(used_hosts, "path_copy");
     }
     if name == "path_join_helper" {
-        return map.map_has(used_hosts, "path_copy") || map.map_has(used_hosts, "path_remove");
+        return map.has(used_hosts, "path_copy") || map.has(used_hosts, "path_remove");
     }
     return true;
 }
 
 /// Return registered context-dependent host runtime fragments filtered to used_hosts.
 fn emit_c_host_runtime_after_context_definitions_for(used_hosts) {
-    output := list.list_new();
+    output := list.new();
     position := 0;
-    while position < list.list_length(c_host_late_runtime_names) {
-        name := list.list_get(c_host_late_runtime_names, position);
+    while position < list.length(c_host_late_runtime_names) {
+        name := list.get(c_host_late_runtime_names, position);
         if emit_c_late_runtime_needed(name, used_hosts) {
-            list.list_set(output, list.list_length(output), map.map_get(c_host_late_runtime_definitions, name));
+            list.set(output, list.length(output), map.get(c_host_late_runtime_definitions, name));
         }
         position = position + 1;
     }
@@ -152,11 +152,11 @@ fn emit_c_host_runtime_after_context_definitions_for(used_hosts) {
 
 /// Return registered context-dependent host runtime fragments.
 fn emit_c_host_runtime_after_context_definitions() {
-    output := list.list_new();
+    output := list.new();
     position := 0;
-    while position < list.list_length(c_host_late_runtime_names) {
-        name := list.list_get(c_host_late_runtime_names, position);
-        list.list_set(output, list.list_length(output), map.map_get(c_host_late_runtime_definitions, name));
+    while position < list.length(c_host_late_runtime_names) {
+        name := list.get(c_host_late_runtime_names, position);
+        list.set(output, list.length(output), map.get(c_host_late_runtime_definitions, name));
         position = position + 1;
     }
     return output;
@@ -164,32 +164,32 @@ fn emit_c_host_runtime_after_context_definitions() {
 
 /// Register a system header required by C host replacements.
 fn emit_c_host_include_add(name) {
-    if !map.map_has(c_host_include_set, name) {
-        list.list_set(c_host_include_names, list.list_length(c_host_include_names), name);
-        map.map_set(c_host_include_set, name, true);
+    if !map.has(c_host_include_set, name) {
+        list.set(c_host_include_names, list.length(c_host_include_names), name);
+        map.set(c_host_include_set, name, true);
     }
     return 0;
 }
 
 /// Register a C directive that must precede generated header includes.
 fn emit_c_host_preamble_add(line) {
-    if !list.list_contains(c_host_preamble_lines, line) {
-        list.list_set(c_host_preamble_lines, list.list_length(c_host_preamble_lines), line);
+    if !list.contains(c_host_preamble_lines, line) {
+        list.set(c_host_preamble_lines, list.length(c_host_preamble_lines), line);
     }
     return 0;
 }
 
 /// Return registered directives in insertion order.
 fn emit_c_host_preambles() {
-    return list.list_copy(c_host_preamble_lines);
+    return list.copy(c_host_preamble_lines);
 }
 
 /// Return registered system includes in insertion order.
 fn emit_c_host_includes() {
-    output := list.list_new();
+    output := list.new();
     position := 0;
-    while position < list.list_length(c_host_include_names) {
-        list.list_set(output, list.list_length(output), "#include <" + list.list_get(c_host_include_names, position) + ">");
+    while position < list.length(c_host_include_names) {
+        list.set(output, list.length(output), "#include <" + list.get(c_host_include_names, position) + ">");
         position = position + 1;
     }
     return output;
@@ -197,12 +197,12 @@ fn emit_c_host_includes() {
 
 /// Return registered C implementation definitions filtered to used_hosts.
 fn emit_c_host_function_definitions_for(used_hosts) {
-    output := list.list_new();
+    output := list.new();
     position := 0;
-    while position < list.list_length(c_host_function_names) {
-        name := list.list_get(c_host_function_names, position);
-        if map.map_has(used_hosts, name) {
-            list.list_set(output, list.list_length(output), map.map_get(c_host_function_definitions, name));
+    while position < list.length(c_host_function_names) {
+        name := list.get(c_host_function_names, position);
+        if map.has(used_hosts, name) {
+            list.set(output, list.length(output), map.get(c_host_function_definitions, name));
         }
         position = position + 1;
     }
@@ -211,11 +211,11 @@ fn emit_c_host_function_definitions_for(used_hosts) {
 
 /// Return registered C implementation definitions in registration order.
 fn emit_c_host_function_definitions() {
-    output := list.list_new();
+    output := list.new();
     position := 0;
-    while position < list.list_length(c_host_function_names) {
-        name := list.list_get(c_host_function_names, position);
-        list.list_set(output, list.list_length(output), map.map_get(c_host_function_definitions, name));
+    while position < list.length(c_host_function_names) {
+        name := list.get(c_host_function_names, position);
+        list.set(output, list.length(output), map.get(c_host_function_definitions, name));
         position = position + 1;
     }
     return output;

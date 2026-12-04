@@ -2,116 +2,114 @@
 io := import "core/io";
 text := import "core/text";
 list := import "core/list";
-upath := import "util/path";
 file := import "core/file";
 cases := import "tools/cases";
 process := import "core/process";
-uprocess := import "util/process";
 
 /// Compile and run one source in host and reference modes, then compare results.
 fn reference_compare(root, name, source_text) {
-    work := path.path_temp_directory();
-    file.file_write(upath.path_join(work, "package.json"), "{\"type\":\"module\"}\n");
-    source := upath.path_join(work, name + ".mini");
-    file.file_write(source, source_text);
-    compiler := upath.path_join(root, "dist/compile.js");
-    host := upath.path_join(work, name + "-host.js");
-    reference := upath.path_join(work, name + "-reference.js");
-    host_args := list.list_of(compiler, source, host);
-    host_compile := uprocess.process_capture(process.process_exec_path(), host_args, root, list.list_new());
-    if map.map_get(host_compile, "status") != 0 {
-        path.path_remove(work);
-        io.io_write_error(name + " host compile failed: " + text.text_from_bytes(map.map_get(host_compile, "stderr")));
-        process.process_exit(1);
+    work := path.temp_directory();
+    file.write(path.join(work, "package.json"), "{\"type\":\"module\"}\n");
+    source := path.join(work, name + ".mini");
+    file.write(source, source_text);
+    compiler := path.join(root, "dist/compile.js");
+    host := path.join(work, name + "-host.js");
+    reference := path.join(work, name + "-reference.js");
+    host_args := list.of(compiler, source, host);
+    host_compile := process.capture(process.exec_path(), host_args, root, list.new());
+    if map.get(host_compile, "status") != 0 {
+        path.remove(work);
+        io.write_error(name + " host compile failed: " + text.from_bytes(map.get(host_compile, "stderr")));
+        process.exit(1);
     }
-    reference_args := list.list_of(compiler, "--reference", source, reference);
-    reference_compile := uprocess.process_capture(process.process_exec_path(), reference_args, root, list.list_new());
-    if map.map_get(reference_compile, "status") != 0 {
-        path.path_remove(work);
-        io.io_write_error(name + " reference compile failed: " + text.text_from_bytes(map.map_get(reference_compile, "stderr")));
-        process.process_exit(1);
+    reference_args := list.of(compiler, "--reference", source, reference);
+    reference_compile := process.capture(process.exec_path(), reference_args, root, list.new());
+    if map.get(reference_compile, "status") != 0 {
+        path.remove(work);
+        io.write_error(name + " reference compile failed: " + text.from_bytes(map.get(reference_compile, "stderr")));
+        process.exit(1);
     }
-    if name == "number-add" && text.text_find(file.file_read(host), "return a + b;") < 0 {
-        path.path_remove(work);
-        io.io_write_error(name + " JavaScript host override was not emitted\n");
-        process.process_exit(1);
+    if name == "number-add" && text.find(file.read(host), "return a + b;") < 0 {
+        path.remove(work);
+        io.write_error(name + " JavaScript host override was not emitted\n");
+        process.exit(1);
     }
-    if name == "number-add" && text.text_find(file.file_read(reference), "return (a - (0 - b));") < 0 {
-        path.path_remove(work);
-        io.io_write_error(name + " Mini implementation was not emitted in reference mode\n");
-        process.process_exit(1);
+    if name == "number-add" && text.find(file.read(reference), "return (a - (0 - b));") < 0 {
+        path.remove(work);
+        io.write_error(name + " Mini implementation was not emitted in reference mode\n");
+        process.exit(1);
     }
-    if name == "text" && text.text_find(file.file_read(host), "const info = $mini_text(source);") < 0 {
-        path.path_remove(work);
-        io.io_write_error(name + " JavaScript host override was not emitted\n");
-        process.process_exit(1);
+    if name == "text" && text.find(file.read(host), "const info = $mini_text(source);") < 0 {
+        path.remove(work);
+        io.write_error(name + " JavaScript host override was not emitted\n");
+        process.exit(1);
     }
-    if name == "text" && text.text_find(file.file_read(reference), "return source.slice(start, end);") >= 0 {
-        path.path_remove(work);
-        io.io_write_error(name + " Mini implementation was not emitted in reference mode\n");
-        process.process_exit(1);
+    if name == "text" && text.find(file.read(reference), "return source.slice(start, end);") >= 0 {
+        path.remove(work);
+        io.write_error(name + " Mini implementation was not emitted in reference mode\n");
+        process.exit(1);
     }
-    host_run_args := list.list_new();
-    list.list_set(host_run_args, 0, host);
-    host_run := uprocess.process_capture(process.process_exec_path(), host_run_args, work, list.list_new());
-    reference_run_args := list.list_new();
-    list.list_set(reference_run_args, 0, reference);
-    reference_run := uprocess.process_capture(process.process_exec_path(), reference_run_args, work, list.list_new());
-    if map.map_get(host_run, "status") != map.map_get(reference_run, "status") || text.text_from_bytes(map.map_get(host_run, "stdout"))
-        != text.text_from_bytes(map.map_get(reference_run, "stdout")) || text.text_from_bytes(map.map_get(host_run, "stderr")) != text.text_from_bytes(map.map_get(reference_run,
+    host_run_args := list.new();
+    list.set(host_run_args, 0, host);
+    host_run := process.capture(process.exec_path(), host_run_args, work, list.new());
+    reference_run_args := list.new();
+    list.set(reference_run_args, 0, reference);
+    reference_run := process.capture(process.exec_path(), reference_run_args, work, list.new());
+    if map.get(host_run, "status") != map.get(reference_run, "status") || text.from_bytes(map.get(host_run, "stdout"))
+        != text.from_bytes(map.get(reference_run, "stdout")) || text.from_bytes(map.get(host_run, "stderr")) != text.from_bytes(map.get(reference_run,
         "stderr")) {
-        path.path_remove(work);
-        io.io_write_error(name + " differs between host and reference modes\n");
-        process.process_exit(1);
+        path.remove(work);
+        io.write_error(name + " differs between host and reference modes\n");
+        process.exit(1);
     }
-    path.path_remove(work);
+    path.remove(work);
     return 0;
 }
 
 /// Run the reference equivalence programs.
 fn main(args) {
-    root := list.list_get(args, 0);
+    root := list.get(args, 0);
     reference_compare(
         root,
         "text",
-        "import \"core/io\";\nimport \"core/number\";\nimport \"core/text\";\nimport \"core/list\";\nio_write(text_slice(\"abcdef\", 1, 4) + \"\\n\");\nio_write(number_to_text(text_find(\"abcabc\", \"bc\")) + \"\\n\");\nparts := text_split(\"a,b,c\", \",\");\nio_write(number_to_text(list_length(parts)) + \"\\n\");\n"
+        "io := import \"core/io\";\nnumber := import \"core/number\";\ntext := import \"core/text\";\nlist := import \"core/list\";\nio.write(text.slice(\"abcdef\", 1, 4) + \"\\n\");\nio.write(number.to_text(text.find(\"abcabc\", \"bc\")) + \"\\n\");\nparts := text.split(\"a,b,c\", \",\");\nio.write(number.to_text(list.length(parts)) + \"\\n\");\n"
     );
     reference_compare(
         root,
         "copy",
-        "import \"core/io\";\nimport \"core/number\";\nimport \"core/map\";\nimport \"core/list\";\nimport \"core/json\";\nitems := list_new();\nlist_set(items, 0, \"a\");\nlist_set(items, 1, \"b\");\ncopy := list_copy(items);\nlist_set(copy, 0, \"changed\");\nio_write(list_get(items, 0) + list_get(copy, 0) + \"\\n\");\nsource := map_new();\nmap_set(source, \"a\", 1);\ntarget := map_copy(source);\nmap_set(target, \"b\", 2);\nio_write(number_to_text(list_length(map_keys(target))) + \"\\n\");\n"
+        "io := import \"core/io\";\nnumber := import \"core/number\";\nmap := import \"core/map\";\nlist := import \"core/list\";\nitems := list.new();\nlist.set(items, 0, \"a\");\nlist.set(items, 1, \"b\");\ncopy := list.copy(items);\nlist.set(copy, 0, \"changed\");\nio.write(list.get(items, 0) + list.get(copy, 0) + \"\\n\");\nsource := map.new();\nmap.set(source, \"a\", 1);\ntarget := map.copy(source);\nmap.set(target, \"b\", 2);\nio.write(number.to_text(list.length(map.keys(target))) + \"\\n\");\n"
     );
     reference_compare(
         root,
         "number",
-        "import \"core/io\";\nimport \"core/number\";\nio_write(number_to_text(number_mul(6, 7)) + \"\\n\");\nio_write(number_to_text(number_div(7, 2)) + \"\\n\");\nio_write(number_to_text(number_mod(7, 3)) + \"\\n\");\nio_write(number_to_text(number_floor(3)) + \"\\n\");\nio_write(number_to_text(number_pow(2, 10)) + \"\\n\");\nio_write(number_to_text(number_from_text(\"-42\")) + \"\\n\");\n"
+        "io := import \"core/io\";\nnumber := import \"core/number\";\nio.write(number.to_text(number.mul(6, 7)) + \"\\n\");\nio.write(number.to_text(number.div(7, 2)) + \"\\n\");\nio.write(number.to_text(number.mod(7, 3)) + \"\\n\");\nio.write(number.to_text(number.floor(3)) + \"\\n\");\nio.write(number.to_text(number.pow(2, 10)) + \"\\n\");\nio.write(number.to_text(number.from_text(\"-42\")) + \"\\n\");\n"
     );
     reference_compare(
         root,
         "number-add",
-        "import \"core/io\";\nimport \"core/number\";\nimport \"core/display\";\nio_write(number_add(2, 3), \"|\", number_add(10, -4), \"|\", number_add(\"x\", 7), \"|\", number_add(1, \"y\"), \"\\n\");\n"
+        "io := import \"core/io\";\nnumber := import \"core/number\";\nio.write(number.add(2, 3), \"|\", number.add(10, -4), \"|\", number.add(\"x\", 7), \"|\", number.add(1, \"y\"), \"\\n\");\n"
     );
     reference_compare(
         root,
         "bytes",
-        "import \"core/io\";\nimport \"core/number\";\nimport \"core/text\";\nbytes := text_to_bytes(\"Aé😀\");\nio_write(text_from_bytes(bytes) + \"\\n\");\nio_write(number_to_text(text_to_code(\"é\", 0)) + \"\\n\");\nio_write(text_from_code(128512) + \"\\n\");\nio_write(text_to_bytes(text_from_bytes(list_of(237, 160, 128))), \"\\n\");\n"
+        "io := import \"core/io\";\nnumber := import \"core/number\";\ntext := import \"core/text\";\nlist := import \"core/list\";\nbytes := text.to_bytes(\"Aé😀\");\nio.write(text.from_bytes(bytes) + \"\\n\");\nio.write(number.to_text(text.to_code(\"é\", 0)) + \"\\n\");\nio.write(text.from_code(128512) + \"\\n\");\nio.write(text.to_bytes(text.from_bytes(list.of(237, 160, 128))), \"\\n\");\n"
     );
     reference_compare(
         root,
         "json",
-        "import \"core/io\";\nimport \"core/map\";\nimport \"core/json\";\nimport \"core/text\";\nparsed := json_value(\"{\\\"a\\\":[1,true,null,\\\"x\\\"],\\\"b\\\":false}\");\nio_write(json_text(map_get(parsed, \"value\")) + \"\\n\");\nagain := json_value(json_text(map_get(parsed, \"value\")));\nio_write(json_text(map_get(again, \"value\")) + \"\\n\");\nordered := map_new();\nmap_set(ordered, \"2\", 2);\nmap_set(ordered, \"10\", 10);\nmap_set(ordered, text_from_code(65536), 7);\nmap_set(ordered, text_from_code(57344), 6);\nio_write(json_text(ordered) + \"\\n\");\nio_write(ordered, \"\\n\");\nstable := map_of(\"z\", 1, \"a\", 2);\nio_write(json_text(stable) + \"\\n\");\nio_write(stable, \"\\n\");\nif list_get(map_keys(stable), 0) != \"z\" { io_write(\"serialization changed map order\\n\"); }\n"
+        "io := import \"core/io\";\nmap := import \"core/map\";\nlist := import \"core/list\";\njson := import \"core/json\";\ntext := import \"core/text\";\nparsed := json.value(\"{\\\"a\\\":[1,true,null,\\\"x\\\"],\\\"b\\\":false}\");\nio.write(json.text(map.get(parsed, \"value\")) + \"\\n\");\nagain := json.value(json.text(map.get(parsed, \"value\")));\nio.write(json.text(map.get(again, \"value\")) + \"\\n\");\nordered := map.new();\nmap.set(ordered, \"2\", 2);\nmap.set(ordered, \"10\", 10);\nmap.set(ordered, text.from_code(65536), 7);\nmap.set(ordered, text.from_code(57344), 6);\nio.write(json.text(ordered) + \"\\n\");\nio.write(ordered, \"\\n\");\nstable := map.of(\"z\", 1, \"a\", 2);\nio.write(json.text(stable) + \"\\n\");\nio.write(stable, \"\\n\");\nif list.get(map.keys(stable), 0) != \"z\" { io.write(\"serialization changed map order\\n\"); }\n"
     );
     reference_compare(
         root,
         "io-write-values",
-        "import \"core/io\";\nimport \"core/number\";\nimport \"core/display\";\nimport \"core/list\";\nimport \"core/json\";\nitems := list_new();\nlist_set(items, 0, \"a\");\nlist_set(items, 1, 2);\nio_write(items, \"|\", value_to_text(items), \"|\", json_text(items), \"|\");\nio_write(42, \"|\", value_to_text(42), \"|\", number_to_text(42), \"|\");\nio_write(\"x\", 7);\nio_write(\"y\\n\");\n"
+        "io := import \"core/io\";\nnumber := import \"core/number\";\ndisplay := import \"core/display\";\nlist := import \"core/list\";\njson := import \"core/json\";\nitems := list.new();\nlist.set(items, 0, \"a\");\nlist.set(items, 1, 2);\nio.write(items, \"|\", display.to_text(items), \"|\", json.text(items), \"|\");\nio.write(42, \"|\", display.to_text(42), \"|\", number.to_text(42), \"|\");\nio.write(\"x\", 7);\nio.write(\"y\\n\");\n"
     );
     reference_compare(
         root,
         "to-text",
-        "import \"core/io\";\nimport \"core/number\";\nimport \"core/display\";\nimport \"core/list\";\nimport \"core/json\";\nio_write(number_to_text(0) + \"\\n\");\nio_write(number_to_text(-12345) + \"\\n\");\nio_write(number_to_text(9007199254740991) + \"\\n\");\nitems := list_new();\nlist_set(items, 0, \"a\");\nlist_set(items, 1, 2);\nlist_set(items, 2, \"b\");\nio_write(list_join(\"-\", items) + \"\\n\");\n"
+        "io := import \"core/io\";\nnumber := import \"core/number\";\nlist := import \"core/list\";\nio.write(number.to_text(0) + \"\\n\");\nio.write(number.to_text(-12345) + \"\\n\");\nio.write(number.to_text(9007199254740991) + \"\\n\");\nitems := list.new();\nlist.set(items, 0, \"a\");\nlist.set(items, 1, 2);\nlist.set(items, 2, \"b\");\nio.write(list.join(\"-\", items) + \"\\n\");\n"
     );
-    io.io_write("reference modes agree\n");
+    io.write("reference modes agree\n");
     return 0;
 }
 

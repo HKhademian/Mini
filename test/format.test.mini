@@ -4,35 +4,33 @@ json := import "core/json";
 map := import "core/map";
 text := import "core/text";
 list := import "core/list";
-upath := import "util/path";
 fs := import "core/file";
 process := import "core/process";
-uprocess := import "util/process";
 fpath := import "core/path";
 
 /// Report a formatter test failure.
 fn format_fail(name, message) {
-    io.io_write_error(name + ": " + message + "\n");
-    process.process_exit(1);
+    io.write_error(name + ": " + message + "\n");
+    process.exit(1);
     return 0;
 }
 
 /// Format one temporary source and return stdout.
 fn format_source(root, work, name, source) {
-    path := upath.path_join(work, name);
-    has_io := text.text_find(source, "io_write(") >= 0 && text.text_find(source, "import \"core/io\";") < 0;
+    path := fpath.join(work, name);
+    has_io := text.find(source, "io.write(") >= 0 && text.find(source, "import \"core/io\";") < 0;
     if has_io {
-        source = "import \"core/io\";\n" + source;
+        source = "io := import \"core/io\";\n" + source;
     }
-    fs.file_write(path, source);
-    args := list.list_of(upath.path_join(root, "bin/mini-format"), path);
-    result := uprocess.process_capture(process.process_exec_path(), args, root, list.list_new());
-    if map.map_get(result, "status") != 0 {
-        format_fail(name, text.text_from_bytes(map.map_get(result, "stderr")));
+    fs.write(path, source);
+    args := list.of(fpath.join(root, "bin/mini-format"), path);
+    result := process.capture(process.exec_path(), args, root, list.new());
+    if map.get(result, "status") != 0 {
+        format_fail(name, text.from_bytes(map.get(result, "stderr")));
     }
-    output := text.text_from_bytes(map.map_get(result, "stdout"));
+    output := text.from_bytes(map.get(result, "stdout"));
     if has_io {
-        return text.text_slice(output, text.text_find(output, "\n") + 1, text.text_length(output));
+        return text.slice(output, text.find(output, "\n") + 1, text.length(output));
     }
     return output;
 }
@@ -47,21 +45,21 @@ fn format_expect(name, actual, expected) {
 
 /// Return a stable token signature for one source.
 fn format_signature(root, file) {
-    args := list.list_of(upath.path_join(root, "dist/compile.js"), "tokens", "--comments", file);
-    result := uprocess.process_capture(process.process_exec_path(), args, root, list.list_new());
-    if map.map_get(result, "status") != 0 {
-        format_fail(file, text.text_from_bytes(map.map_get(result, "stderr")));
+    args := list.of(fpath.join(root, "dist/compile.js"), "tokens", "--comments", file);
+    result := process.capture(process.exec_path(), args, root, list.new());
+    if map.get(result, "status") != 0 {
+        format_fail(file, text.from_bytes(map.get(result, "stderr")));
     }
-    parsed := json.json_value(text.text_from_bytes(map.map_get(result, "stdout")));
-    if !map.map_get(parsed, "ok") {
+    parsed := json.value(text.from_bytes(map.get(result, "stdout")));
+    if !map.get(parsed, "ok") {
         format_fail(file, "invalid token JSON");
     }
-    tokens := map.map_get(parsed, "value");
+    tokens := map.get(parsed, "value");
     signature := "";
     position := 0;
-    while position < list.list_length(tokens) {
-        token := list.list_get(tokens, position);
-        signature = signature + map.map_get(token, "kind") + ":" + map.map_get(token, "text") + "\n";
+    while position < list.length(tokens) {
+        token := list.get(tokens, position);
+        signature = signature + map.get(token, "kind") + ":" + map.get(token, "text") + "\n";
         position = position + 1;
     }
     return signature;
@@ -69,47 +67,47 @@ fn format_signature(root, file) {
 
 /// Compile one source and return generated text.
 fn format_compiled(root, file, output) {
-    args := list.list_of(upath.path_join(root, "dist/compile.js"), file, output);
-    result := uprocess.process_capture(process.process_exec_path(), args, root, list.list_new());
-    if map.map_get(result, "status") != 0 {
-        format_fail(file, text.text_from_bytes(map.map_get(result, "stderr")));
+    args := list.of(fpath.join(root, "dist/compile.js"), file, output);
+    result := process.capture(process.exec_path(), args, root, list.new());
+    if map.get(result, "status") != 0 {
+        format_fail(file, text.from_bytes(map.get(result, "stderr")));
     }
-    return fs.file_read(output);
+    return fs.read(output);
 }
 
 /// Check formatter stability for the language sample cases.
 fn format_check_samples(root, work) {
-    directory := upath.path_join(root, "cases/language");
+    directory := fpath.join(root, "cases/language");
     names := fpath.directory_list(directory);
     checked := 0;
     position := 0;
-    while position < list.list_length(names) {
-        name := list.list_get(names, position);
-        if text.text_ends_with(name, ".case.json") {
-            parsed := json.json_value(fs.file_read(upath.path_join(directory, name)));
-            if map.map_get(parsed, "ok") {
-                definition := map.map_get(parsed, "value");
-                kind := map.map_get(definition, "kind");
-                source := map.map_get(definition, "source");
-                if (kind == "sample" || kind == "example") && text.text_starts_with(source, "../../samples/") {
-                    path := upath.path_resolve(directory, source);
-                    sample := upath.path_basename(path);
-                    original := upath.path_join(work, sample);
-                    formatted := upath.path_join(work, "formatted-" + sample);
-                    fs.file_write(original, fs.file_read(path));
-                    output := format_source(root, work, sample, fs.file_read(original));
-                    fs.file_write(formatted, output);
+    while position < list.length(names) {
+        name := list.get(names, position);
+        if text.ends_with(name, ".case.json") {
+            parsed := json.value(fs.read(fpath.join(directory, name)));
+            if map.get(parsed, "ok") {
+                definition := map.get(parsed, "value");
+                kind := map.get(definition, "kind");
+                source := map.get(definition, "source");
+                if (kind == "sample" || kind == "example") && text.starts_with(source, "../../samples/") {
+                    path := fpath.resolve(directory, source);
+                    sample := fpath.basename(path);
+                    original := fpath.join(work, sample);
+                    formatted := fpath.join(work, "formatted-" + sample);
+                    fs.write(original, fs.read(path));
+                    output := format_source(root, work, sample, fs.read(original));
+                    fs.write(formatted, output);
                     if format_signature(root, formatted) != format_signature(root, original) {
                         format_fail(sample, "tokens changed");
                     }
-                    if format_compiled(root, formatted, upath.path_join(work, "formatted.js")) != format_compiled(
+                    if format_compiled(root, formatted, fpath.join(work, "formatted.js")) != format_compiled(
                         root,
                         original,
-                        upath.path_join(work, "original.js")
+                        fpath.join(work, "original.js")
                     ) {
                         format_fail(sample, "generated code changed");
                     }
-                    if format_source(root, work, sample, fs.file_read(formatted)) != output {
+                    if format_source(root, work, sample, fs.read(formatted)) != output {
                         format_fail(sample, "not idempotent");
                     }
                     checked = checked + 1;
@@ -123,8 +121,8 @@ fn format_check_samples(root, work) {
 
 /// Run the formatter checks.
 fn main(args) {
-    root := list.list_get(args, 0);
-    work := fpath.path_temp_directory();
+    root := list.get(args, 0);
+    work := fpath.temp_directory();
     example := "value:=1;// keep\nif(value==1){io_write(\"ok\");}else{io_write(\"no\");}\n";
     canonical := "value := 1; // keep\nif (value == 1) {\n    io_write(\"ok\");\n} else {\n    io_write(\"no\");\n}\n";
     format_expect("example", format_source(root, work, "example.mini", example), canonical);
@@ -198,29 +196,29 @@ fn main(args) {
         format_source(root, work, "blank.mini", "a:=1;\n\n\n\nb:=2;\n"),
         "a := 1;\n\nb := 2;\n"
     );
-    check_args := list.list_of("--check", "cases/tooling/format-unformatted.mini");
-    check := uprocess.process_capture(upath.path_join(root, "bin/mini-format"), check_args, root, list.list_new());
-    if map.map_get(check, "status") != 1 || text.text_from_bytes(map.map_get(check, "stdout")) != "" || text.text_from_bytes(
-        map.map_get(
+    check_args := list.of("--check", "cases/tooling/format-unformatted.mini");
+    check := process.capture(fpath.join(root, "bin/mini-format"), check_args, root, list.new());
+    if map.get(check, "status") != 1 || text.from_bytes(map.get(check, "stdout")) != "" || text.from_bytes(
+        map.get(
             check,
             "stderr"
         )
     ) != "cases/tooling/format-unformatted.mini: not formatted\n" {
         format_fail("check", "unexpected --check result");
     }
-    invalid_args := list.list_new();
-    list.list_set(invalid_args, 0, "cases/tooling/format-invalid.mini");
-    invalid := uprocess.process_capture(upath.path_join(root, "bin/mini-format"), invalid_args, root, list.list_new());
-    if map.map_get(invalid, "status") != 1
-        || text.text_from_bytes(map.map_get(invalid, "stderr")) != "cases/tooling/format-invalid.mini:1:10: expected expression\nvalue := ;\n         ^\n" {
+    invalid_args := list.new();
+    list.set(invalid_args, 0, "cases/tooling/format-invalid.mini");
+    invalid := process.capture(fpath.join(root, "bin/mini-format"), invalid_args, root, list.new());
+    if map.get(invalid, "status") != 1
+        || text.from_bytes(map.get(invalid, "stderr")) != "cases/tooling/format-invalid.mini:1:10: expected expression\nvalue := ;\n         ^\n" {
         format_fail("invalid", "unexpected diagnostic");
     }
     checked := format_check_samples(root, work);
     if checked <= 15 {
         format_fail("samples", "expected more samples");
     }
-    fpath.path_remove(work);
-    io.io_write("formatter ok\n");
+    fpath.remove(work);
+    io.write("formatter ok\n");
     return 0;
 }
 

@@ -8,11 +8,9 @@ map := import "core/map";
 text := import "core/text";
 list := import "core/list";
 file := import "core/file";
-upath := import "util/path";
 hash := import "core/hash";
 time := import "core/time";
 process := import "core/process";
-uprocess := import "util/process";
 project := import "util/project";
 res := import "util/result";
 cases := import "./cases";
@@ -20,8 +18,8 @@ fpath := import "core/path";
 
 /// Report a benchmark error and stop.
 fn bench_fail(message) {
-    io.io_write_error(message + "\n");
-    process.process_exit(1);
+    io.write_error(message + "\n");
+    process.exit(1);
     return 0;
 }
 
@@ -40,108 +38,108 @@ fn bench_half(value) {
 
 /// Return the compiler source hash from configuration.
 fn bench_compiler_hash(root) {
-    parsed := json.json_value(file.file_read(upath.path_join(root, "config/compiler.json")));
-    if res.result_is_fail(parsed) {
+    parsed := json.value(file.read(fpath.join(root, "config/compiler.json")));
+    if res.is_fail(parsed) {
         bench_fail("invalid config/compiler.json");
     }
-    sources := map.map_get(res.result_get_value(parsed), "sources");
-    parts := list.list_new();
+    sources := map.get(res.get_value(parsed), "sources");
+    parts := list.new();
     position := 0;
-    while position < list.list_length(sources) {
-        path := list.list_get(sources, position);
-        list.list_set(parts, list.list_length(parts), path + "\n" + file.file_read(upath.path_join(root, path)));
+    while position < list.length(sources) {
+        path := list.get(sources, position);
+        list.set(parts, list.length(parts), path + "\n" + file.read(fpath.join(root, path)));
         position = position + 1;
     }
-    return hash.hash_sha256(list.list_join("\n", parts));
+    return hash.sha256(list.join("\n", parts));
 }
 
 /// Return the repository commit, or empty text outside a checkout.
 fn bench_commit(root) {
-    if !fpath.path_is_exists(upath.path_join(root, ".git")) {
+    if !fpath.is_exists(fpath.join(root, ".git")) {
         return "";
     }
-    args := list.list_of("rev-parse", "HEAD");
-    result := uprocess.process_capture("git", args, root, list.list_new());
-    return text.text_chomp(text.text_from_bytes(map.map_get(result, "stdout")));
+    args := list.of("rev-parse", "HEAD");
+    result := process.capture("git", args, root, list.new());
+    return text.chomp(text.from_bytes(map.get(result, "stdout")));
 }
 
 /// Remove trailing line-ending characters.
 
 /// Run benchmark cases and return the number of report rows written.
 fn bench_run(root, output, filter) {
-    if fpath.path_is_exists(output) {
+    if fpath.is_exists(output) {
         bench_fail("benchmark output already exists; choose a new report path");
     }
     selected := cases.case_load_cases(filter, root);
-    if res.result_is_fail(selected) {
-        bench_fail(res.result_get_message(selected));
+    if res.is_fail(selected) {
+        bench_fail(res.get_message(selected));
     }
-    fixtures := map.map_get(selected, "fixtures");
-    results := list.list_new();
+    fixtures := map.get(selected, "fixtures");
+    results := list.new();
     fixture_index := 0;
-    while fixture_index < list.list_length(fixtures) {
-        fixture := list.list_get(fixtures, fixture_index);
-        definition := map.map_get(fixture, "definition");
-        if map.map_has(definition, "benchmark") {
-            settings := map.map_get(definition, "benchmark");
-            warmups := map.map_get(settings, "warmups");
-            sample_count := map.map_get(settings, "samples");
+    while fixture_index < list.length(fixtures) {
+        fixture := list.get(fixtures, fixture_index);
+        definition := map.get(fixture, "definition");
+        if map.has(definition, "benchmark") {
+            settings := map.get(definition, "benchmark");
+            warmups := map.get(settings, "warmups");
+            sample_count := map.get(settings, "samples");
             identity := cases.case_case_identity(fixture, root);
-            scenarios := map.map_get(definition, "cases");
+            scenarios := map.get(definition, "cases");
             scenario_index := 0;
-            while scenario_index < list.list_length(scenarios) {
-                scenario := list.list_get(scenarios, scenario_index);
+            while scenario_index < list.length(scenarios) {
+                scenario := list.get(scenarios, scenario_index);
                 warmup_index := 0;
                 while warmup_index < warmups {
                     warmed := cases.case_verify_scenario(fixture, scenario, root, "");
-                    if res.result_is_fail(warmed) {
-                        bench_fail(res.result_get_message(warmed));
+                    if res.is_fail(warmed) {
+                        bench_fail(res.get_message(warmed));
                     }
                     warmup_index = warmup_index + 1;
                 }
-                samples := list.list_new();
+                samples := list.new();
                 sample_index := 0;
                 while sample_index < sample_count {
-                    started := time.time_millis();
+                    started := time.millis();
                     measured := cases.case_verify_scenario(fixture, scenario, root, "");
-                    if res.result_is_fail(measured) {
-                        bench_fail(res.result_get_message(measured));
+                    if res.is_fail(measured) {
+                        bench_fail(res.get_message(measured));
                     }
-                    list.list_set(samples, list.list_length(samples), time.time_millis() - started);
+                    list.set(samples, list.length(samples), time.millis() - started);
                     sample_index = sample_index + 1;
                 }
-                sorted := list.list_sorted(samples);
-                row := map.map_new();
-                map.map_set(row, "id", map.map_get(definition, "id"));
-                map.map_set(row, "scenario", map.map_get(scenario, "name"));
-                map.map_set(row, "kind", map.map_get(definition, "kind"));
-                map.map_set(row, "identity", identity);
-                map.map_set(row, "warmups", warmups);
-                map.map_set(row, "milliseconds", samples);
-                map.map_set(row, "medianMilliseconds", list.list_get(sorted, bench_half(list.list_length(sorted))));
-                list.list_set(results, list.list_length(results), row);
+                sorted := list.sorted(samples);
+                row := map.new();
+                map.set(row, "id", map.get(definition, "id"));
+                map.set(row, "scenario", map.get(scenario, "name"));
+                map.set(row, "kind", map.get(definition, "kind"));
+                map.set(row, "identity", identity);
+                map.set(row, "warmups", warmups);
+                map.set(row, "milliseconds", samples);
+                map.set(row, "medianMilliseconds", list.get(sorted, bench_half(list.length(sorted))));
+                list.set(results, list.length(results), row);
                 scenario_index = scenario_index + 1;
             }
         }
         fixture_index = fixture_index + 1;
     }
-    if list.list_length(results) == 0 {
+    if list.length(results) == 0 {
         bench_fail("no benchmark cases selected");
     }
-    versions_parsed := json.json_value(file.file_read(upath.path_join(root, "config/versions.json")));
-    report := map.map_new();
-    map.map_set(report, "commit", bench_commit(root));
-    if res.result_is_ok(versions_parsed) {
-        map.map_set(report, "versions", res.result_get_value(versions_parsed));
+    versions_parsed := json.value(file.read(fpath.join(root, "config/versions.json")));
+    report := map.new();
+    map.set(report, "commit", bench_commit(root));
+    if res.is_ok(versions_parsed) {
+        map.set(report, "versions", res.get_value(versions_parsed));
     }
-    map.map_set(report, "compiler", bench_compiler_hash(root));
-    map.map_set(
+    map.set(report, "compiler", bench_compiler_hash(root));
+    map.set(
         report,
         "scope",
         "fresh-process wall time including startup, IO, verification, and compilation for program cases"
     );
-    map.map_set(report, "results", results);
-    fpath.directory_create(upath.path_parent(output));
-    file.file_write(output, json.json_text(report) + "\n");
-    return list.list_length(results);
+    map.set(report, "results", results);
+    fpath.directory_create(fpath.parent(output));
+    file.write(output, json.text(report) + "\n");
+    return list.length(results);
 }

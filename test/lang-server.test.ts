@@ -262,7 +262,7 @@ test('blank lines do not split declaration docs and header docs stay file scoped
     const uri = 'file:///doc-boundaries.mini';
     const text = [
       '/// File purpose.',
-      'import "core/io";',
+      'io := import "core/io";',
       '',
       '/// Declaration detail.',
       '',
@@ -277,43 +277,45 @@ test('blank lines do not split declaration docs and header docs stay file scoped
   });
 });
 
-test('hovers common functions and returns null for unknown identifiers', async () => {
+test('hovers imported module members and aliases and returns null for unimported identifiers', async () => {
   await session(async client => {
     const uri = 'file:///common-functions.mini';
-    const text = 'io_write("ok");\nvalue_to_text("ok");\nvalue := missing;\n';
+    const text = 'io := import "core/io";\ndisplay := import "core/display";\nio.write("ok");\ndisplay.to_text("ok");\nvalue := missing;\n';
     await openDocument(client, uri, text);
 
-    client.send({ jsonrpc: '2.0', id: 2, method: 'textDocument/hover', params: { textDocument: { uri }, position: positionOf(text, 'io_write') } });
+    client.send({ jsonrpc: '2.0', id: 2, method: 'textDocument/hover', params: { textDocument: { uri }, position: positionOf(text, 'write') } });
     const commonFunction = await client.next();
-    assert.match(commonFunction.result.contents.value, /fn io_write\(\)/);
+    assert.match(commonFunction.result.contents.value, /fn write\(\)/);
 
-    client.send({ jsonrpc: '2.0', id: 3, method: 'textDocument/hover', params: { textDocument: { uri }, position: positionOf(text, 'value_to_text') } });
+    client.send({ jsonrpc: '2.0', id: 3, method: 'textDocument/hover', params: { textDocument: { uri }, position: positionOf(text, 'to_text') } });
     const toText = await client.next();
-    assert.match(toText.result.contents.value, /fn value_to_text\(value\)/);
+    assert.match(toText.result.contents.value, /fn to_text\(value\)/);
 
     client.send({ jsonrpc: '2.0', id: 4, method: 'textDocument/hover', params: { textDocument: { uri }, position: positionOf(text, 'missing') } });
     assert.equal((await client.next()).result, null);
   });
 });
 
-test('completes declarations, common functions, and keywords by prefix', async () => {
+test('completes local declarations, import aliases, dot-qualified members, and keywords', async () => {
   await session(async client => {
     const uri = 'file:///complete.mini';
-    const text = documented + 'io\n';
+    const text = 'io := import "core/io";\n' + documented + 'io.wr\n';
     await openDocument(client, uri, text);
 
-    client.send({ jsonrpc: '2.0', id: 2, method: 'textDocument/completion', params: { textDocument: { uri }, position: { line: 8, character: 2 } } });
-    const prefixed = await client.next();
-    const prefixedLabels = prefixed.result.items.map((item: { label: string }) => item.label);
-    assert.ok(prefixedLabels.includes('io_write'));
-    assert.ok(prefixedLabels.includes('io_write_error'));
-    assert.ok(!prefixedLabels.includes('add'));
-    assert.ok(prefixedLabels.every((label: string) => label.startsWith('io')));
+    client.send({ jsonrpc: '2.0', id: 2, method: 'textDocument/completion', params: { textDocument: { uri }, position: { line: 9, character: 5 } } });
+    const dotPrefixed = await client.next();
+    const dotLabels = dotPrefixed.result.items.map((item: { label: string }) => item.label);
+    assert.ok(dotLabels.includes('write'));
+    assert.ok(dotLabels.includes('write_error'));
+    assert.ok(dotLabels.includes('write_line'));
+    assert.ok(!dotLabels.includes('add'));
+    assert.ok(dotLabels.every((label: string) => label.startsWith('wr')));
 
-    client.send({ jsonrpc: '2.0', id: 3, method: 'textDocument/completion', params: { textDocument: { uri }, position: { line: 9, character: 0 } } });
+    client.send({ jsonrpc: '2.0', id: 3, method: 'textDocument/completion', params: { textDocument: { uri }, position: { line: 10, character: 0 } } });
     const all = await client.next();
     const labels = all.result.items.map((item: { label: string }) => item.label);
-    for (const label of ['add', 'answer', 'io_write', 'import', 'fn', 'while']) assert.ok(labels.includes(label), label);
+    for (const label of ['add', 'answer', 'io', 'import', 'fn', 'while']) assert.ok(labels.includes(label), label);
+    assert.ok(!labels.includes('io_write'));
     assert.ok(!labels.includes('var'));
     const add = all.result.items.find((item: { label: string }) => item.label === 'add');
     assert.equal(add.detail, 'fn add(a, b)');
@@ -412,7 +414,7 @@ test('Stage S7: multi-file cross-definition, unsaved cross-buffer hover, import 
     const greetPath = join(proj, 'src', 'lib', 'greet.mini');
     const mainPath = join(proj, 'src', 'main.mini');
     const greetText = '/// Original greeting doc.\nfn greet_message(who) {\n    return "Hi " + who;\n}\n';
-    const mainText = 'import "greet";\n\nanswer := greet_message("mini");\n';
+    const mainText = 'greet := import "greet";\n\nanswer := greet.greet_message("mini");\n';
     writeFileSync(greetPath, greetText, 'utf8');
     writeFileSync(mainPath, mainText, 'utf8');
 
@@ -435,7 +437,7 @@ test('Stage S7: multi-file cross-definition, unsaved cross-buffer hover, import 
         jsonrpc: '2.0',
         id: 2,
         method: 'textDocument/definition',
-        params: { textDocument: { uri: mainUri }, position: { line: 2, character: 12 } },
+        params: { textDocument: { uri: mainUri }, position: { line: 2, character: 18 } },
       });
       const defRes = await client.next();
       assert.equal(defRes.result.uri, greetUri);
@@ -445,7 +447,7 @@ test('Stage S7: multi-file cross-definition, unsaved cross-buffer hover, import 
         jsonrpc: '2.0',
         id: 3,
         method: 'textDocument/definition',
-        params: { textDocument: { uri: mainUri }, position: { line: 0, character: 9 } },
+        params: { textDocument: { uri: mainUri }, position: { line: 0, character: 18 } },
       });
       const impRes = await client.next();
       assert.equal(impRes.result.uri, greetUri);
@@ -455,7 +457,7 @@ test('Stage S7: multi-file cross-definition, unsaved cross-buffer hover, import 
         jsonrpc: '2.0',
         id: 4,
         method: 'textDocument/hover',
-        params: { textDocument: { uri: mainUri }, position: { line: 2, character: 12 } },
+        params: { textDocument: { uri: mainUri }, position: { line: 2, character: 18 } },
       });
       const hover1 = await client.next();
       assert.match(hover1.result.contents.value, /Original greeting doc\./);
@@ -468,7 +470,7 @@ test('Stage S7: multi-file cross-definition, unsaved cross-buffer hover, import 
         jsonrpc: '2.0',
         id: 5,
         method: 'textDocument/hover',
-        params: { textDocument: { uri: mainUri }, position: { line: 2, character: 12 } },
+        params: { textDocument: { uri: mainUri }, position: { line: 2, character: 18 } },
       });
       const hover2 = await client.next();
       assert.match(hover2.result.contents.value, /Live unsaved doc update!/);
@@ -488,7 +490,7 @@ test('Stage S7: multi-file cross-definition, unsaved cross-buffer hover, import 
         jsonrpc: '2.0',
         id: 7,
         method: 'textDocument/references',
-        params: { textDocument: { uri: mainUri }, position: { line: 2, character: 12 } },
+        params: { textDocument: { uri: mainUri }, position: { line: 2, character: 18 } },
       });
       const refs = await client.next();
       const refUris = refs.result.map((r: { uri: string }) => r.uri);

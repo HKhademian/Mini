@@ -27,23 +27,23 @@ test("mini doc lists stdlib modules, renders modules/symbols/files, and emits JS
   const mod = runBin(MINI_BIN, ["doc", "core/list"]);
   assert.equal(mod.status, 0, mod.stderr);
   assert.match(mod.stdout, /^module core\/list/m);
-  assert.match(mod.stdout, /list_join/);
-  assert.match(mod.stdout, /list_sorted/);
+  assert.match(mod.stdout, /fn join\(/);
+  assert.match(mod.stdout, /fn sorted\(/);
   const modAlias = runBin(MINI_DOC_BIN, ["core/list"]);
   assert.equal(modAlias.status, 0, modAlias.stderr);
   assert.equal(modAlias.stdout, mod.stdout);
 
-  // 3. Symbol reference
-  const sym = runBin(MINI_BIN, ["doc", "list_join"]);
+  // 3. Symbol reference (dot-qualified `list.join`)
+  const sym = runBin(MINI_BIN, ["doc", "list.join"]);
   assert.equal(sym.status, 0, sym.stderr);
-  assert.match(sym.stdout, /fn list_join\(\)/);
+  assert.match(sym.stdout, /fn join\(\)/);
   assert.match(sym.stdout, /module: core\/list/);
   assert.match(sym.stdout, /Join text values/);
 
   // 4. Structured JSON output
-  const symJson = JSON.parse(execFileSync(MINI_BIN, ["doc", "--json", "list_join"], { cwd: REPO_ROOT, encoding: "utf8" }));
+  const symJson = JSON.parse(execFileSync(MINI_BIN, ["doc", "--json", "list.join"], { cwd: REPO_ROOT, encoding: "utf8" }));
   assert.equal(symJson.module, "core/list");
-  assert.equal(symJson.declaration.name, "list_join");
+  assert.equal(symJson.declaration.name, "join");
 
   const allJson = JSON.parse(execFileSync(MINI_BIN, ["doc", "--json"], { cwd: REPO_ROOT, encoding: "utf8" }));
   assert.ok(Array.isArray(allJson.modules) && allJson.modules.length > 10);
@@ -74,10 +74,10 @@ test("mini doc lists stdlib modules, renders modules/symbols/files, and emits JS
   }
 
   // 6. Unknown target exits 1 with closest suggestions
-  const missing = runBin(MINI_BIN, ["doc", "list_j"]);
+  const missing = runBin(MINI_BIN, ["doc", "list.j"]);
   assert.equal(missing.status, 1);
-  assert.match(missing.stderr, /not found: list_j/);
-  assert.match(missing.stderr, /list_join/);
+  assert.match(missing.stderr, /not found: list\.j/);
+  assert.match(missing.stderr, /list\.join/);
 });
 
 test("mini help looks up commands, docs, sections, stdlib symbols, and suggests on unknown topics", () => {
@@ -109,9 +109,9 @@ test("mini help looks up commands, docs, sections, stdlib symbols, and suggests 
   assert.match(section.stdout, /source: docs\/parameter-passing\.md/);
 
   // 4. Stdlib symbol & module via shared metadata
-  const sym = runBin(MINI_BIN, ["help", "list_join"]);
+  const sym = runBin(MINI_BIN, ["help", "list.join"]);
   assert.equal(sym.status, 0, sym.stderr);
-  assert.match(sym.stdout, /fn list_join\(\)/);
+  assert.match(sym.stdout, /fn join\(\)/);
   assert.match(sym.stdout, /module: core\/list/);
 
   const mod = runBin(MINI_BIN, ["help", "core/list"]);
@@ -119,8 +119,8 @@ test("mini help looks up commands, docs, sections, stdlib symbols, and suggests 
   assert.match(mod.stdout, /^module core\/list/m);
 
   // 5. Unknown topic returns exit 1 with closest suggestions
-  const missing = runBin(MINI_BIN, ["help", "list_j"]);
+  const missing = runBin(MINI_BIN, ["help", "list.j"]);
   assert.equal(missing.status, 1);
-  assert.match(missing.stderr, /unknown topic: list_j/);
-  assert.match(missing.stderr, /Closest topics:.*list_join/);
+  assert.match(missing.stderr, /unknown topic: list\.j/);
+  assert.match(missing.stderr, /Closest topics:.*list\.join/);
 });

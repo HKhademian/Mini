@@ -5,72 +5,72 @@ number := import "core/number";
 val := import "core/value";
 
 /// Return the number of Unicode scalar values; targets without a host implementation panic.
-#intrinsic fn text_length(source);
+#intrinsic fn length(source);
 
 /// Return one Unicode scalar value as text; targets without a host implementation panic.
-#intrinsic fn text_get(source, index);
+#intrinsic fn get(source, index);
 
 /// Return the Unicode scalar at a character index, or zero when unavailable.
-#intrinsic fn text_to_code(source, index);
+#intrinsic fn to_code(source, index);
 
 /// Construct one Unicode code point; targets without a host implementation panic.
-#intrinsic fn text_from_code(code);
+#intrinsic fn from_code(code);
 
 /// Return one Unicode scalar code per character index.
-fn text_to_codes(source) {
-    codes := list.list_new();
-    if !val.value_is_text(source) {
+fn to_codes(source) {
+    codes := list.new();
+    if !val.is_text(source) {
         return codes;
     }
     position := 0;
-    while position < text_length(source) {
-        list.list_set(codes, list.list_length(codes), text_to_code(source, position));
+    while position < length(source) {
+        list.set(codes, list.length(codes), to_code(source, position));
         position = position + 1;
     }
     return codes;
 }
 
 /// Return one text value per Unicode scalar character index.
-fn text_to_chars(source) {
-    characters := list.list_new();
-    if !val.value_is_text(source) {
+fn to_chars(source) {
+    characters := list.new();
+    if !val.is_text(source) {
         return characters;
     }
     position := 0;
-    while position < text_length(source) {
-        list.list_set(characters, list.list_length(characters), text_get(source, position));
+    while position < length(source) {
+        list.set(characters, list.length(characters), get(source, position));
         position = position + 1;
     }
     return characters;
 }
 
 /// Build text by encoding each valid Unicode scalar code in a list.
-fn text_from_codes(codes) {
-    if !val.value_is_list(codes) {
+fn from_codes(codes) {
+    if !val.is_list(codes) {
         return "";
     }
-    characters := list.list_new();
+    characters := list.new();
     position := 0;
-    while position < list.list_length(codes) {
-        list.list_set(characters, list.list_length(characters), text_from_code(list.list_get(codes, position)));
+    while position < list.length(codes) {
+        list.set(characters, list.length(characters), from_code(list.get(codes, position)));
         position = position + 1;
     }
-    return list.list_join("", characters);
+    return list.join("", characters);
 }
 
 /// Merge a list of character texts into one text value.
-fn text_from_chars(characters) {
-    return list.list_join("", characters);
+fn from_chars(characters) {
+    return list.join("", characters);
 }
 
 /// Merge text arguments into one text value, ignoring non-text arguments.
-#intrinsic fn text_merge() {
+#intrinsic fn merge() {
     values := fn_args();
     output := "";
     position := 0;
-    while position < list.list_length(values) {
-        value := list.list_get(values, position);
-        if val.value_is_text(value) {
+    while position < list.length(values) {
+        value := list.get(values, position);
+        if val.is_text(value) {
             output = output + value;
         }
         position = position + 1;
@@ -79,23 +79,23 @@ fn text_from_chars(characters) {
 }
 
 /// Join text arguments with a separator; non-text arguments contribute empty text.
-#intrinsic fn text_join() {
+#intrinsic fn join() {
     values := fn_args();
-    if list.list_length(values) == 0 {
+    if list.length(values) == 0 {
         return "";
     }
-    separator := list.list_get(values, 0);
-    if !val.value_is_text(separator) {
+    separator := list.get(values, 0);
+    if !val.is_text(separator) {
         return "";
     }
     output := "";
     position := 1;
-    while position < list.list_length(values) {
+    while position < list.length(values) {
         if position > 1 {
             output = output + separator;
         }
-        value := list.list_get(values, position);
-        if val.value_is_text(value) {
+        value := list.get(values, position);
+        if val.is_text(value) {
             output = output + value;
         }
         position = position + 1;
@@ -104,13 +104,13 @@ fn text_from_chars(characters) {
 }
 
 /// Return lines split on LF or CRLF, retaining a final empty line.
-fn text_split_lines(source) {
-    lines := text_split(source, "\n");
+fn split_lines(source) {
+    lines := split(source, "\n");
     position := 0;
-    while position < list.list_length(lines) - 1 {
-        line := list.list_get(lines, position);
-        if text_length(line) > 0 && text_get(line, text_length(line) - 1) == "\r" {
-            list.list_set(lines, position, text_slice(line, 0, text_length(line) - 1));
+    while position < list.length(lines) - 1 {
+        line := list.get(lines, position);
+        if length(line) > 0 && get(line, length(line) - 1) == "\r" {
+            list.set(lines, position, slice(line, 0, length(line) - 1));
         }
         position = position + 1;
     }
@@ -118,12 +118,12 @@ fn text_split_lines(source) {
 }
 
 /// Slice text by Unicode scalar indexes and zero-based end-exclusive bounds; negative bounds count from the end.
-#intrinsic fn text_slice(source, start, end) {
-    if val.value_kind(source) != "text" || val.value_kind(start) != "number" || val.value_kind(end) != "number"
-        || number.number_floor(start) != start || number.number_floor(end) != end {
+#intrinsic fn slice(source, start, end) {
+    if val.kind(source) != "text" || val.kind(start) != "number" || val.kind(end) != "number"
+        || number.floor(start) != start || number.floor(end) != end {
         return "";
     }
-    size := text_length(source);
+    size := length(source);
     if start < 0 {
         start = size + start;
     }
@@ -145,80 +145,80 @@ fn text_split_lines(source) {
     if end <= start {
         return "";
     }
-    parts := list.list_new();
+    parts := list.new();
     position := start;
     while position < end {
-        list.list_set(parts, list.list_length(parts), text_get(source, position));
+        list.set(parts, list.length(parts), get(source, position));
         position = position + 1;
     }
-    return list.list_join("", parts);
+    return list.join("", parts);
 }
 
 /// Return whether text ends with suffix.
-fn text_ends_with(source, suffix) {
-    size := text_length(suffix);
-    length := text_length(source);
+fn ends_with(source, suffix) {
+    size := length(suffix);
+    length := length(source);
     if size > length {
         return false;
     }
-    return text_slice(source, length - size, length) == suffix;
+    return slice(source, length - size, length) == suffix;
 }
 
 /// Return whether text starts with prefix.
-fn text_starts_with(source, prefix) {
-    size := text_length(prefix);
-    if size > text_length(source) {
+fn starts_with(source, prefix) {
+    size := length(prefix);
+    if size > length(source) {
         return false;
     }
-    return text_slice(source, 0, size) == prefix;
+    return slice(source, 0, size) == prefix;
 }
 
 /// Remove trailing CR/LF characters.
-fn text_chomp(text) {
-    length := text_length(text);
-    while length > 0 && (text_get(text, length - 1) == "\n" || text_get(text, length - 1) == "\r") {
+fn chomp(text) {
+    length := length(text);
+    while length > 0 && (get(text, length - 1) == "\n" || get(text, length - 1) == "\r") {
         length = length - 1;
     }
-    return text_slice(text, 0, length);
+    return slice(text, 0, length);
 }
 
 /// Remove trailing spaces, tabs, and CR characters.
-fn text_trim_end(text) {
-    length := text_length(text);
+fn trim_end(text) {
+    length := length(text);
     while length > 0 {
-        character := text_get(text, length - 1);
+        character := get(text, length - 1);
         if character == " " || character == "\t" || character == "\r" {
             length = length - 1;
         } else {
-            return text_slice(text, 0, length);
+            return slice(text, 0, length);
         }
     }
     return "";
 }
 
 /// Remove leading and trailing spaces, tabs, CR, and LF characters.
-fn text_trim(text) {
+fn trim(text) {
     start := 0;
-    end := text_length(text);
-    while start < end && text_find(" \t\r\n", text_get(text, start)) >= 0 {
+    end := length(text);
+    while start < end && find(" \t\r\n", get(text, start)) >= 0 {
         start = start + 1;
     }
-    while end > start && text_find(" \t\r\n", text_get(text, end - 1)) >= 0 {
+    while end > start && find(" \t\r\n", get(text, end - 1)) >= 0 {
         end = end - 1;
     }
-    return text_slice(text, start, end);
+    return slice(text, start, end);
 }
 
 /// Search for a match starting at a Unicode scalar offset; return -1 when absent.
-#intrinsic fn text_find_from(text, needle, start) {
-    if !val.value_is_text(text) || !val.value_is_text(needle) || !val.value_is_number(start) {
+#intrinsic fn find_from(text, needle, start) {
+    if !val.is_text(text) || !val.is_text(needle) || !val.is_number(start) {
         return -1;
     }
     if start < 0 {
         start = 0;
     }
-    text_size := text_length(text);
-    needle_size := text_length(needle);
+    text_size := length(text);
+    needle_size := length(needle);
     if needle_size == 0 {
         if start <= text_size {
             return start;
@@ -230,7 +230,7 @@ fn text_trim(text) {
         offset := 0;
         matched := true;
         while offset < needle_size {
-            if text_get(text, position + offset) != text_get(needle, offset) {
+            if get(text, position + offset) != get(needle, offset) {
                 matched = false;
                 offset = needle_size;
             } else {
@@ -246,45 +246,45 @@ fn text_trim(text) {
 }
 
 /// Return the first Unicode scalar index of a match, or -1.
-#intrinsic fn text_find(text, needle) {
-    if !val.value_is_text(text) || !val.value_is_text(needle) {
+#intrinsic fn find(text, needle) {
+    if !val.is_text(text) || !val.is_text(needle) {
         return -1;
     }
-    return text_find_from(text, needle, 0);
+    return find_from(text, needle, 0);
 }
 
 /// Split text around each divider, preserving empty fields.
-#intrinsic fn text_split(text, divider) {
-    if !val.value_is_text(text) || !val.value_is_text(divider) {
-        return list.list_new();
+#intrinsic fn split(text, divider) {
+    if !val.is_text(text) || !val.is_text(divider) {
+        return list.new();
     }
     if divider == "" {
-        whole := list.list_new();
-        list.list_set(whole, 0, text);
+        whole := list.new();
+        list.set(whole, 0, text);
         return whole;
     }
-    result := list.list_new();
+    result := list.new();
     start := 0;
-    position := text_find_from(text, divider, start);
+    position := find_from(text, divider, start);
     while position >= 0 {
-        list.list_set(result, list.list_length(result), text_slice(text, start, position));
-        start = position + text_length(divider);
-        position = text_find_from(text, divider, start);
+        list.set(result, list.length(result), slice(text, start, position));
+        start = position + length(divider);
+        position = find_from(text, divider, start);
     }
-    list.list_set(result, list.list_length(result), text_slice(text, start, text_length(text)));
+    list.set(result, list.length(result), slice(text, start, length(text)));
     return result;
 }
 
 /// Normalize one byte value for UTF-8 conversion.
-fn text_byte_at(bytes, index) {
-    if !val.value_is_list(bytes) || index < 0 || index >= list.list_length(bytes) {
+fn byte_at(bytes, index) {
+    if !val.is_list(bytes) || index < 0 || index >= list.length(bytes) {
         return 0;
     }
-    value := list.list_get(bytes, index);
-    if !val.value_is_number(value) || number.number_floor(value) != value {
+    value := list.get(bytes, index);
+    if !val.is_number(value) || number.floor(value) != value {
         return 0;
     }
-    byte := number.number_mod(value, 256);
+    byte := number.mod(value, 256);
     if byte < 0 {
         byte = byte + 256;
     }
@@ -292,45 +292,45 @@ fn text_byte_at(bytes, index) {
 }
 
 /// Append one byte value to the result.
-fn text_byte_push(bytes, value) {
-    list.list_set(bytes, list.list_length(bytes), value);
+fn byte_push(bytes, value) {
+    list.set(bytes, list.length(bytes), value);
     return 0;
 }
 
 /// Encode text as UTF-8 bytes.
-#intrinsic fn text_to_bytes(text) {
-    bytes := list.list_new();
-    if !val.value_is_text(text) {
+#intrinsic fn to_bytes(text) {
+    bytes := list.new();
+    if !val.is_text(text) {
         return bytes;
     }
     position := 0;
-    while position < text_length(text) {
-        code := text_to_code(text, position);
+    while position < length(text) {
+        code := to_code(text, position);
         if code < 0 {
             code = 65533;
         }
         if code <= 127 {
-            text_byte_push(bytes, code);
+            byte_push(bytes, code);
         } else {
             if code <= 2047 {
-                text_byte_push(bytes, 192 + number.number_div(code, 64));
-                text_byte_push(bytes, 128 + number.number_mod(code, 64));
+                byte_push(bytes, 192 + number.div(code, 64));
+                byte_push(bytes, 128 + number.mod(code, 64));
             } else {
                 if code <= 65535 {
                     if code >= 55296 && code <= 57343 {
-                        text_byte_push(bytes, 239);
-                        text_byte_push(bytes, 191);
-                        text_byte_push(bytes, 189);
+                        byte_push(bytes, 239);
+                        byte_push(bytes, 191);
+                        byte_push(bytes, 189);
                     } else {
-                        text_byte_push(bytes, 224 + number.number_div(code, 4096));
-                        text_byte_push(bytes, 128 + number.number_mod(number.number_div(code, 64), 64));
-                        text_byte_push(bytes, 128 + number.number_mod(code, 64));
+                        byte_push(bytes, 224 + number.div(code, 4096));
+                        byte_push(bytes, 128 + number.mod(number.div(code, 64), 64));
+                        byte_push(bytes, 128 + number.mod(code, 64));
                     }
                 } else {
-                    text_byte_push(bytes, 240 + number.number_div(code, 262144));
-                    text_byte_push(bytes, 128 + number.number_mod(number.number_div(code, 4096), 64));
-                    text_byte_push(bytes, 128 + number.number_mod(number.number_div(code, 64), 64));
-                    text_byte_push(bytes, 128 + number.number_mod(code, 64));
+                    byte_push(bytes, 240 + number.div(code, 262144));
+                    byte_push(bytes, 128 + number.mod(number.div(code, 4096), 64));
+                    byte_push(bytes, 128 + number.mod(number.div(code, 64), 64));
+                    byte_push(bytes, 128 + number.mod(code, 64));
                 }
             }
         }
@@ -340,71 +340,71 @@ fn text_byte_push(bytes, value) {
 }
 
 /// Decode UTF-8 bytes, replacing invalid sequences.
-#intrinsic fn text_from_bytes(bytes) {
-    if !val.value_is_list(bytes) {
+#intrinsic fn from_bytes(bytes) {
+    if !val.is_list(bytes) {
         return "";
     }
-    parts := list.list_new();
+    parts := list.new();
     position := 0;
-    while position < list.list_length(bytes) {
-        first := text_byte_at(bytes, position);
+    while position < list.length(bytes) {
+        first := byte_at(bytes, position);
         if first < 128 {
-            list.list_set(parts, list.list_length(parts), text_from_code(first));
+            list.set(parts, list.length(parts), from_code(first));
             position = position + 1;
         } else {
-            if first >= 194 && first <= 223 && position + 1 < list.list_length(bytes) {
-                second := text_byte_at(bytes, position + 1);
+            if first >= 194 && first <= 223 && position + 1 < list.length(bytes) {
+                second := byte_at(bytes, position + 1);
                 if second >= 128 && second <= 191 {
-                    list.list_set(parts, list.list_length(parts), text_from_code(number.number_mul(first - 192, 64) + (second - 128)));
+                    list.set(parts, list.length(parts), from_code(number.mul(first - 192, 64) + (second - 128)));
                     position = position + 2;
                 } else {
-                    list.list_set(parts, list.list_length(parts), text_from_code(65533));
+                    list.set(parts, list.length(parts), from_code(65533));
                     position = position + 1;
                 }
             } else {
-                if first >= 224 && first <= 239 && position + 2 < list.list_length(bytes) {
-                    second := text_byte_at(bytes, position + 1);
-                    third := text_byte_at(bytes, position + 2);
+                if first >= 224 && first <= 239 && position + 2 < list.length(bytes) {
+                    second := byte_at(bytes, position + 1);
+                    third := byte_at(bytes, position + 2);
                     if second >= 128 && second <= 191 && third >= 128 && third <= 191
                         && !(first == 224 && second < 160) && !(first == 237 && second >= 160) {
-                        list.list_set(
+                        list.set(
                             parts,
-                            list.list_length(parts),
-                            text_from_code(number.number_mul(first - 224, 4096) + number.number_mul(second - 128, 64) + (third - 128))
+                            list.length(parts),
+                            from_code(number.mul(first - 224, 4096) + number.mul(second - 128, 64) + (third - 128))
                         );
                         position = position + 3;
                     } else {
-                        list.list_set(parts, list.list_length(parts), text_from_code(65533));
+                        list.set(parts, list.length(parts), from_code(65533));
                         position = position + 1;
                     }
                 } else {
-                    if first >= 240 && first <= 244 && position + 3 < list.list_length(bytes) {
-                        second := text_byte_at(bytes, position + 1);
-                        third := text_byte_at(bytes, position + 2);
-                        fourth := text_byte_at(bytes, position + 3);
+                    if first >= 240 && first <= 244 && position + 3 < list.length(bytes) {
+                        second := byte_at(bytes, position + 1);
+                        third := byte_at(bytes, position + 2);
+                        fourth := byte_at(bytes, position + 3);
                         if second >= 128 && second <= 191 && third >= 128 && third <= 191
                             && fourth >= 128 && fourth <= 191 && !(first == 240 && second < 144)
                             && !(first == 244 && second > 143) {
-                            list.list_set(
+                            list.set(
                                 parts,
-                                list.list_length(parts),
-                                text_from_code(
-                                    number.number_mul(first - 240, 262144) + number.number_mul(second - 128, 4096)
-                                + number.number_mul(third - 128, 64) + (fourth - 128)
+                                list.length(parts),
+                                from_code(
+                                    number.mul(first - 240, 262144) + number.mul(second - 128, 4096)
+                                + number.mul(third - 128, 64) + (fourth - 128)
                                 )
                             );
                             position = position + 4;
                         } else {
-                            list.list_set(parts, list.list_length(parts), text_from_code(65533));
+                            list.set(parts, list.length(parts), from_code(65533));
                             position = position + 1;
                         }
                     } else {
-                        list.list_set(parts, list.list_length(parts), text_from_code(65533));
+                        list.set(parts, list.length(parts), from_code(65533));
                         position = position + 1;
                     }
                 }
             }
         }
     }
-    return list.list_join("", parts);
+    return list.join("", parts);
 }

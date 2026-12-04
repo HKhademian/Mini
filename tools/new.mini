@@ -8,38 +8,36 @@ list := import "core/list";
 path := import "core/path";
 process := import "core/process";
 text := import "core/text";
-uio := import "util/io";
-upath := import "util/path";
 
 /// Validate a project directory/name argument.
 fn new_fail(message) {
-    io.io_write_error("mini new: " + message + "\n");
-    process.process_exit(1);
+    io.write_error("mini new: " + message + "\n");
+    process.exit(1);
     return 0;
 }
 
 /// Create a standalone Mini project scaffold.
 fn main(args) {
-    if list.list_length(args) != 1 {
-        io.io_write_error("usage: mini new NAME\n");
-        process.process_exit(1);
+    if list.length(args) != 1 {
+        io.write_error("usage: mini new NAME\n");
+        process.exit(1);
     }
-    target_dir := upath.path_normalize(list.list_get(args, 0));
+    target_dir := path.normalize(list.get(args, 0));
     if target_dir == "" || target_dir == "." || target_dir == ".." {
         new_fail("project name must be a valid directory name");
     }
-    if path.path_is_exists(target_dir) {
+    if path.is_exists(target_dir) {
         new_fail("destination already exists: " + target_dir);
     }
-    proj_name := upath.path_basename(target_dir);
-    path.directory_create(upath.path_join(target_dir, "src/lib"));
-    path.directory_create(upath.path_join(target_dir, "test"));
+    proj_name := path.basename(target_dir);
+    path.directory_create(path.join(target_dir, "src/lib"));
+    path.directory_create(path.join(target_dir, "test"));
 
-    manifest := list.list_join(
+    manifest := list.join(
         "\n",
-        list.list_of(
+        list.of(
             "{",
-            "  \"name\": " + json.json_text(proj_name) + ",",
+            "  \"name\": " + json.text(proj_name) + ",",
             "  \"entry\": \"src/main.mini\",",
             "  \"libs\": [\"src/lib\"],",
             "  \"target\": \"js\"",
@@ -47,11 +45,11 @@ fn main(args) {
             ""
         )
     );
-    file.file_write(upath.path_join(target_dir, "mini.json"), manifest);
+    file.write(path.join(target_dir, "mini.json"), manifest);
 
-    greet_src := list.list_join(
+    greet_src := list.join(
         "\n",
-        list.list_of(
+        list.of(
             "/// Project library helper for " + proj_name + ".",
             "",
             "/// Return a greeting message for `who`.",
@@ -61,43 +59,43 @@ fn main(args) {
             ""
         )
     );
-    file.file_write(upath.path_join(target_dir, "src/lib/greet.mini"), greet_src);
+    file.write(path.join(target_dir, "src/lib/greet.mini"), greet_src);
 
-    main_src := list.list_join(
+    main_src := list.join(
         "\n",
-        list.list_of(
+        list.of(
             "/// Entry point for " + proj_name + ".",
             "",
-            "import \"util/io\";",
-            "import \"greet\";",
+            "io := import \"core/io\";",
+            "greet := import \"greet\";",
             "",
-            "io_write_line(greet_message(" + json.json_text(proj_name) + "));",
+            "io.write_line(greet.greet_message(" + json.text(proj_name) + "));",
             ""
         )
     );
-    file.file_write(upath.path_join(target_dir, "src/main.mini"), main_src);
+    file.write(path.join(target_dir, "src/main.mini"), main_src);
 
-    test_src := list.list_join(
+    test_src := list.join(
         "\n",
-        list.list_of(
+        list.of(
             "/// Unit test for " + proj_name + ".",
             "",
-            "import \"core/process\";",
-            "import \"util/io\";",
-            "import \"greet\";",
+            "io := import \"core/io\";",
+            "process := import \"core/process\";",
+            "greet := import \"greet\";",
             "",
-            "got := greet_message(\"mini\");",
+            "got := greet.greet_message(\"mini\");",
             "if got != \"Hello, mini!\" {",
-            "    io_write_error(\"expected 'Hello, mini!', got '\" + got + \"'\\n\");",
-            "    process_exit(1);",
+            "    io.write_error(\"expected 'Hello, mini!', got '\" + got + \"'\\n\");",
+            "    process.exit(1);",
             "}",
-            "io_write_line(\"ok: main.test.mini\");",
+            "io.write_line(\"ok: main.test.mini\");",
             ""
         )
     );
-    file.file_write(upath.path_join(target_dir, "test/main.test.mini"), test_src);
+    file.write(path.join(target_dir, "test/main.test.mini"), test_src);
 
-    uio.io_write_line("Created Mini project in " + target_dir + "/");
+    io.write_line("Created Mini project in " + target_dir + "/");
     return 0;
 }
 

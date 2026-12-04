@@ -8,7 +8,6 @@ path := import "core/path";
 process := import "core/process";
 text := import "core/text";
 value := import "core/value";
-upath := import "util/path";
 project := import "util/project";
 result := import "util/result";
 
@@ -19,32 +18,32 @@ result := import "util/result";
 /// 4. `<mini-install-root>/libs` (derived from `project_root()`)
 fn project_resolve_stdlib(explicit_stdlib) {
     if explicit_stdlib != "" {
-        return upath.path_normalize(explicit_stdlib);
+        return path.normalize(explicit_stdlib);
     }
-    env_dir := process.process_env("MINI_STDLIB_DIR");
-    if value.value_is_text(env_dir) && env_dir != "" {
-        return upath.path_normalize(env_dir);
+    env_dir := process.env("MINI_STDLIB_DIR");
+    if value.is_text(env_dir) && env_dir != "" {
+        return path.normalize(env_dir);
     }
-    if path.path_is_directory("libs") && path.path_is_directory("libs/core") {
+    if path.is_directory("libs") && path.is_directory("libs/core") {
         return "libs";
     }
-    exec_path := process.process_exec_path();
-    if value.value_is_text(exec_path) && exec_path != "" {
-        exec_dir := upath.path_parent(upath.path_normalize(exec_path));
-        exec_libs := upath.path_join(exec_dir, "libs");
-        if path.path_is_directory(upath.path_join(exec_libs, "core")) {
-            return upath.path_normalize(exec_libs);
+    exec_path := process.exec_path();
+    if value.is_text(exec_path) && exec_path != "" {
+        exec_dir := path.parent(path.normalize(exec_path));
+        exec_libs := path.join(exec_dir, "libs");
+        if path.is_directory(path.join(exec_libs, "core")) {
+            return path.normalize(exec_libs);
         }
-        parent_libs := upath.path_join(upath.path_parent(exec_dir), "libs");
-        if path.path_is_directory(upath.path_join(parent_libs, "core")) {
-            return upath.path_normalize(parent_libs);
+        parent_libs := path.join(path.parent(exec_dir), "libs");
+        if path.is_directory(path.join(parent_libs, "core")) {
+            return path.normalize(parent_libs);
         }
     }
-    candidate := upath.path_join(project.project_root(), "libs");
-    if path.path_is_directory(candidate) {
-        return upath.path_normalize(candidate);
+    candidate := path.join(project.root(), "libs");
+    if path.is_directory(candidate) {
+        return path.normalize(candidate);
     }
-    if path.path_is_directory("libs") {
+    if path.is_directory("libs") {
         return "libs";
     }
     return candidate;
@@ -52,19 +51,19 @@ fn project_resolve_stdlib(explicit_stdlib) {
 
 /// Parse one `--pkg name=dir` specification into {ok, name, dir}.
 fn project_parse_pkg_spec(spec) {
-    out := map.map_new();
-    eq := text.text_find(spec, "=");
-    if eq <= 0 || eq + 1 >= text.text_length(spec) {
-        map.map_set(out, "ok", false);
-        map.map_set(out, "name", "");
-        map.map_set(out, "dir", "");
+    out := map.new();
+    eq := text.find(spec, "=");
+    if eq <= 0 || eq + 1 >= text.length(spec) {
+        map.set(out, "ok", false);
+        map.set(out, "name", "");
+        map.set(out, "dir", "");
         return out;
     }
-    name := text.text_slice(spec, 0, eq);
-    dir := text.text_slice(spec, eq + 1, text.text_length(spec));
-    map.map_set(out, "ok", true);
-    map.map_set(out, "name", name);
-    map.map_set(out, "dir", upath.path_normalize(dir));
+    name := text.slice(spec, 0, eq);
+    dir := text.slice(spec, eq + 1, text.length(spec));
+    map.set(out, "ok", true);
+    map.set(out, "name", name);
+    map.set(out, "dir", path.normalize(dir));
     return out;
 }
 
@@ -73,27 +72,27 @@ fn project_resolve_rel(base_dir, rel_path) {
     if rel_path == "" {
         return "";
     }
-    if upath.path_is_absolute(rel_path) || base_dir == "" || base_dir == "." {
-        return upath.path_normalize(rel_path);
+    if path.is_absolute(rel_path) || base_dir == "" || base_dir == "." {
+        return path.normalize(rel_path);
     }
-    return upath.path_normalize(upath.path_join(base_dir, rel_path));
+    return path.normalize(path.join(base_dir, rel_path));
 }
 
 /// Discover `mini.json` starting from a directory (or parent of a source file).
 fn project_discover_dir(project_dir, source_path) {
     if project_dir != "" {
-        return upath.path_normalize(project_dir);
+        return path.normalize(project_dir);
     }
-    if path.path_is_file("mini.json") {
+    if path.is_file("mini.json") {
         return ".";
     }
     if source_path != "" {
-        parent := upath.path_parent(upath.path_normalize(source_path));
-        if parent != "" && path.path_is_file(upath.path_join(parent, "mini.json")) {
+        parent := path.parent(path.normalize(source_path));
+        if parent != "" && path.is_file(path.join(parent, "mini.json")) {
             return parent;
         }
-        grand := upath.path_parent(parent);
-        if grand != "" && path.path_is_file(upath.path_join(grand, "mini.json")) {
+        grand := path.parent(parent);
+        if grand != "" && path.is_file(path.join(grand, "mini.json")) {
             return grand;
         }
     }
@@ -103,75 +102,75 @@ fn project_discover_dir(project_dir, source_path) {
 /// Load an optional `mini.json` manifest from `project_dir`.
 /// Returns {ok, found, dir, name, entry, libs, target, packages, error}.
 fn project_load_manifest(project_dir) {
-    out := map.map_new();
-    map.map_set(out, "ok", true);
-    map.map_set(out, "found", false);
-    map.map_set(out, "dir", project_dir);
-    map.map_set(out, "name", "");
-    map.map_set(out, "entry", "");
-    map.map_set(out, "libs", list.list_new());
-    map.map_set(out, "target", "");
-    map.map_set(out, "packages", map.map_new());
-    map.map_set(out, "error", "");
+    out := map.new();
+    map.set(out, "ok", true);
+    map.set(out, "found", false);
+    map.set(out, "dir", project_dir);
+    map.set(out, "name", "");
+    map.set(out, "entry", "");
+    map.set(out, "libs", list.new());
+    map.set(out, "target", "");
+    map.set(out, "packages", map.new());
+    map.set(out, "error", "");
     if project_dir == "" {
         return out;
     }
     manifest_path := "mini.json";
     if project_dir != "." {
-        manifest_path = upath.path_join(project_dir, "mini.json");
+        manifest_path = path.join(project_dir, "mini.json");
     }
-    if !path.path_is_file(manifest_path) {
+    if !path.is_file(manifest_path) {
         return out;
     }
-    parsed := json.json_value(file.file_read(manifest_path));
-    if result.result_is_fail(parsed) {
-        map.map_set(out, "ok", false);
-        map.map_set(out, "error", "invalid JSON in " + manifest_path);
+    parsed := json.value(file.read(manifest_path));
+    if result.is_fail(parsed) {
+        map.set(out, "ok", false);
+        map.set(out, "error", "invalid JSON in " + manifest_path);
         return out;
     }
-    data := result.result_get_value(parsed);
-    if !value.value_is_map(data) {
-        map.map_set(out, "ok", false);
-        map.map_set(out, "error", manifest_path + " must contain a JSON object");
+    data := result.get_value(parsed);
+    if !value.is_map(data) {
+        map.set(out, "ok", false);
+        map.set(out, "error", manifest_path + " must contain a JSON object");
         return out;
     }
-    map.map_set(out, "found", true);
-    if map.map_has(data, "name") && value.value_is_text(map.map_get(data, "name")) {
-        map.map_set(out, "name", map.map_get(data, "name"));
+    map.set(out, "found", true);
+    if map.has(data, "name") && value.is_text(map.get(data, "name")) {
+        map.set(out, "name", map.get(data, "name"));
     }
-    if map.map_has(data, "entry") && value.value_is_text(map.map_get(data, "entry")) {
-        map.map_set(out, "entry", project_resolve_rel(project_dir, map.map_get(data, "entry")));
+    if map.has(data, "entry") && value.is_text(map.get(data, "entry")) {
+        map.set(out, "entry", project_resolve_rel(project_dir, map.get(data, "entry")));
     }
-    if map.map_has(data, "target") && value.value_is_text(map.map_get(data, "target")) {
-        map.map_set(out, "target", map.map_get(data, "target"));
+    if map.has(data, "target") && value.is_text(map.get(data, "target")) {
+        map.set(out, "target", map.get(data, "target"));
     }
-    if map.map_has(data, "libs") && value.value_is_list(map.map_get(data, "libs")) {
-        raw_libs := map.map_get(data, "libs");
-        resolved_libs := list.list_new();
+    if map.has(data, "libs") && value.is_list(map.get(data, "libs")) {
+        raw_libs := map.get(data, "libs");
+        resolved_libs := list.new();
         i := 0;
-        while i < list.list_length(raw_libs) {
-            item := list.list_get(raw_libs, i);
-            if value.value_is_text(item) && item != "" {
-                list.list_push_back(resolved_libs, project_resolve_rel(project_dir, item));
+        while i < list.length(raw_libs) {
+            item := list.get(raw_libs, i);
+            if value.is_text(item) && item != "" {
+                list.push_back(resolved_libs, project_resolve_rel(project_dir, item));
             }
             i = i + 1;
         }
-        map.map_set(out, "libs", resolved_libs);
+        map.set(out, "libs", resolved_libs);
     }
-    if map.map_has(data, "packages") && value.value_is_map(map.map_get(data, "packages")) {
-        raw_pkgs := map.map_get(data, "packages");
-        pkgs := map.map_new();
-        keys := map.map_keys(raw_pkgs);
+    if map.has(data, "packages") && value.is_map(map.get(data, "packages")) {
+        raw_pkgs := map.get(data, "packages");
+        pkgs := map.new();
+        keys := map.keys(raw_pkgs);
         i := 0;
-        while i < list.list_length(keys) {
-            k := list.list_get(keys, i);
-            v := map.map_get(raw_pkgs, k);
-            if value.value_is_text(v) && v != "" {
-                map.map_set(pkgs, k, project_resolve_rel(project_dir, v));
+        while i < list.length(keys) {
+            k := list.get(keys, i);
+            v := map.get(raw_pkgs, k);
+            if value.is_text(v) && v != "" {
+                map.set(pkgs, k, project_resolve_rel(project_dir, v));
             }
             i = i + 1;
         }
-        map.map_set(out, "packages", pkgs);
+        map.set(out, "packages", pkgs);
     }
     return out;
 }

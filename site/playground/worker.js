@@ -115,7 +115,7 @@ async function compileSource(source, portable) {
     emit_js_program_only_ast,
     emit_c_host_overrides,
     emit_c_from_mir,
-    emit_c_header,
+    emit_c_header_opts,
   } = await loadCompiler();
   try {
     const vfs = Object.assign(Object.create(null), globalThis.__miniFiles ?? {}, {
@@ -181,17 +181,17 @@ async function compileSource(source, portable) {
     const micoBytes = Array.from(minicode_encode(compiledCodeMod));
     let cSource = "";
     try {
-      const hLines = emit_c_header("playground.h");
+      const hLines = emit_c_header_opts("playground.h", []);
       const cLines = emit_c_from_mir(mirC, "playground.h", { library: false });
       cSource = "/* === playground.h === */\n" + hLines.join("\n") + "\n/* === playground.c === */\n" + cLines.join("\n");
     } catch (cErr) {
       cSource = "// C11 emission unavailable: " + (cErr && cErr.message ? cErr.message : String(cErr));
     }
     const play = source.includes('import "extra/canvas";')
-      && /\bcanvas_play\s*\(/.test(source);
+      && /\.[A-Za-z_]*play\s*\(/.test(source);
     const still = !play
       && source.includes('import "extra/canvas";')
-      && /^canvas_draw\s*\(/m.test(source);
+      && /\.[A-Za-z_]*draw\s*\(/.test(source);
     const audio = source.includes('import "extra/audio";');
     return {
       code,

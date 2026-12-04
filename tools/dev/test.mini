@@ -12,17 +12,17 @@ result := import "util/result";
 /// Parse arguments and run selected case scenarios.
 fn main(args) {
     verbose := false;
-    mute := process.process_env("MINI_TEST_MUTE") == "1";
+    mute := process.env("MINI_TEST_MUTE") == "1";
     jobs := 0;
-    inherited_jobs := number.number_from_text(process.process_env("MINI_TEST_JOBS"));
+    inherited_jobs := number.from_text(process.env("MINI_TEST_JOBS"));
     if inherited_jobs > 0 {
         jobs = inherited_jobs;
     }
-    report_workers := process.process_env("MINI_TEST_NESTED") != "1";
-    clean_args := list.list_new();
+    report_workers := process.env("MINI_TEST_NESTED") != "1";
+    clean_args := list.new();
     position := 0;
-    while position < list.list_length(args) {
-        arg := list.list_get(args, position);
+    while position < list.length(args) {
+        arg := list.get(args, position);
         if arg == "--verbose" || arg == "-v" {
             verbose = true;
             mute = false;
@@ -33,82 +33,82 @@ fn main(args) {
             } else {
                 if arg == "--jobs" {
                     position = position + 1;
-                    if position >= list.list_length(args) {
-                        io.io_write_error("--jobs requires a positive number\n");
-                        process.process_exit(1);
+                    if position >= list.length(args) {
+                        io.write_error("--jobs requires a positive number\n");
+                        process.exit(1);
                     }
-                    jobs = number.number_from_text(list.list_get(args, position));
+                    jobs = number.from_text(list.get(args, position));
                     if jobs < 1 {
-                        io.io_write_error("--jobs requires a positive number\n");
-                        process.process_exit(1);
+                        io.write_error("--jobs requires a positive number\n");
+                        process.exit(1);
                     }
                 } else {
-                    if text.text_starts_with(arg, "--jobs=") {
-                        jobs = number.number_from_text(text.text_slice(arg, 7, text.text_length(arg)));
+                    if text.starts_with(arg, "--jobs=") {
+                        jobs = number.from_text(text.slice(arg, 7, text.length(arg)));
                         if jobs < 1 {
-                            io.io_write_error("--jobs requires a positive number\n");
-                            process.process_exit(1);
+                            io.write_error("--jobs requires a positive number\n");
+                            process.exit(1);
                         }
                     } else {
-                        list.list_set(clean_args, list.list_length(clean_args), arg);
+                        list.set(clean_args, list.length(clean_args), arg);
                     }
                 }
             }
         }
         position = position + 1;
     }
-    if list.list_length(clean_args) > 0 && list.list_get(clean_args, 0) == "--_worker" {
-        if list.list_length(clean_args) != 2 {
-            process.process_exit(1);
+    if list.length(clean_args) > 0 && list.get(clean_args, 0) == "--_worker" {
+        if list.length(clean_args) != 2 {
+            process.exit(1);
         }
-        parsed := json.json_value(list.list_get(clean_args, 1));
-        if result.result_is_fail(parsed) {
-            process.process_exit(1);
+        parsed := json.value(list.get(clean_args, 1));
+        if result.is_fail(parsed) {
+            process.exit(1);
         }
-        io.io_write(json.json_text(test.test_worker(result.result_get_value(parsed), project.project_root())));
+        io.write(json.text(test.test_worker(result.get_value(parsed), project.root())));
         return 0;
     }
-    if list.list_length(clean_args) >= 1 && list.list_get(clean_args, 0) == "--unit" {
-        if list.list_length(clean_args) > 2 {
-            io.io_write_error(
+    if list.length(clean_args) >= 1 && list.get(clean_args, 0) == "--unit" {
+        if list.length(clean_args) > 2 {
+            io.write_error(
                 "usage: mini-test [--jobs N] [--verbose | --mute] [FILTER] | --unit [--jobs N] [--verbose | --mute] [FILTER]\n"
             );
-            process.process_exit(1);
+            process.exit(1);
         }
         filter := "";
-        if list.list_length(clean_args) == 2 {
-            filter = list.list_get(clean_args, 1);
+        if list.length(clean_args) == 2 {
+            filter = list.get(clean_args, 1);
         }
-        process.process_exit(test.test_units(project.project_root(), filter, verbose, mute, jobs, report_workers));
+        process.exit(test.test_units(project.root(), filter, verbose, mute, jobs, report_workers));
         return 0;
     }
     filter := "";
     file := "";
     candidate := "";
-    if list.list_length(clean_args) == 1 {
-        filter = list.list_get(clean_args, 0);
+    if list.length(clean_args) == 1 {
+        filter = list.get(clean_args, 0);
     } else {
-        if list.list_length(clean_args) == 2 && list.list_get(clean_args, 0) == "--file" {
-            file = list.list_get(clean_args, 1);
+        if list.length(clean_args) == 2 && list.get(clean_args, 0) == "--file" {
+            file = list.get(clean_args, 1);
         } else {
-            if list.list_length(clean_args) >= 2 && list.list_get(clean_args, 0) == "--candidate" {
-                candidate = list.list_get(clean_args, 1);
-                if list.list_length(clean_args) > 3 {
-                    io.io_write_error("usage: mini-test [--jobs N] [--verbose | --mute] [FILTER]\n");
-                    process.process_exit(1);
+            if list.length(clean_args) >= 2 && list.get(clean_args, 0) == "--candidate" {
+                candidate = list.get(clean_args, 1);
+                if list.length(clean_args) > 3 {
+                    io.write_error("usage: mini-test [--jobs N] [--verbose | --mute] [FILTER]\n");
+                    process.exit(1);
                 }
-                if list.list_length(clean_args) == 3 {
-                    filter = list.list_get(clean_args, 2);
+                if list.length(clean_args) == 3 {
+                    filter = list.get(clean_args, 2);
                 }
             } else {
-                if list.list_length(clean_args) != 0 {
-                    io.io_write_error("usage: mini-test [--jobs N] [--verbose | --mute] [FILTER]\n");
-                    process.process_exit(1);
+                if list.length(clean_args) != 0 {
+                    io.write_error("usage: mini-test [--jobs N] [--verbose | --mute] [FILTER]\n");
+                    process.exit(1);
                 }
             }
         }
     }
-    process.process_exit(test.test_run(project.project_root(), filter, file, candidate, verbose, mute, jobs, report_workers));
+    process.exit(test.test_run(project.root(), filter, file, candidate, verbose, mute, jobs, report_workers));
     return 0;
 }
 

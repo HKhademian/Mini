@@ -2,7 +2,6 @@ io := import "core/io";
 map := import "core/map";
 str := import "core/text";
 list := import "core/list";
-upath := import "util/path";
 process := import "core/process";
 json := import "core/json";
 project := import "util/project";
@@ -12,43 +11,43 @@ path := import "core/path";
 
 /// Locate the repository root for direct or `mini run` invocation.
 fn ci_root() {
-    workspace := process.process_env("GITHUB_WORKSPACE");
+    workspace := process.env("GITHUB_WORKSPACE");
     if workspace != "" {
         return workspace;
     }
-    pwd := process.process_env("PWD");
+    pwd := process.env("PWD");
     if pwd != "" {
         return pwd;
     }
-    return project.project_root();
+    return project.root();
 }
 
 /// Run a command, forward its streams, and stop on failure.
 fn ci_run(root, command, args, directory) {
-    options := map.map_new();
-    map.map_set(options, "command", command);
-    map.map_set(options, "arguments", args);
-    map.map_set(options, "mode", "capture");
-    map.map_set(options, "directory", directory);
-    map.map_set(options, "timeout", 0);
-    result := process.process_spawn(options);
-    stdout := str.text_from_bytes(map.map_get(result, "stdout"));
-    stderr := str.text_from_bytes(map.map_get(result, "stderr"));
-    if str.text_length(stdout) > 0 {
-        io.io_write(stdout);
+    options := map.new();
+    map.set(options, "command", command);
+    map.set(options, "arguments", args);
+    map.set(options, "mode", "capture");
+    map.set(options, "directory", directory);
+    map.set(options, "timeout", 0);
+    result := process.spawn(options);
+    stdout := str.from_bytes(map.get(result, "stdout"));
+    stderr := str.from_bytes(map.get(result, "stderr"));
+    if str.length(stdout) > 0 {
+        io.write(stdout);
     }
-    if str.text_length(stderr) > 0 {
-        io.io_write_error(stderr);
+    if str.length(stderr) > 0 {
+        io.write_error(stderr);
     }
-    if map.map_get(result, "status") != 0 {
-        process.process_exit(map.map_get(result, "status"));
+    if map.get(result, "status") != 0 {
+        process.exit(map.get(result, "status"));
     }
     return 0;
 }
 
 /// Run the repository dispatcher.
 fn ci_mini(root, args) {
-    return ci_run(root, upath.path_join(root, "bin/mini"), args, root);
+    return ci_run(root, path.join(root, "bin/mini"), args, root);
 }
 
 /// Run Node with arguments.
@@ -58,103 +57,103 @@ fn ci_node(root, args, directory) {
 
 /// Fail one CI task.
 fn ci_fail(message) {
-    io.io_write_error(message + "\n");
-    process.process_exit(1);
+    io.write_error(message + "\n");
+    process.exit(1);
     return 0;
 }
 
 /// Strip one trailing newline from a task name.
 fn ci_task_name(text) {
-    if str.text_ends_with(text, "\n") {
-        return str.text_slice(text, 0, str.text_length(text) - 1);
+    if str.ends_with(text, "\n") {
+        return str.slice(text, 0, str.length(text) - 1);
     }
     return text;
 }
 
 /// Package committed sources, optionally for a tag.
 fn ci_package(root) {
-    tag := process.process_env("MINI_RELEASE_TAG");
-    if tag == "" && process.process_env("GITHUB_EVENT_NAME") == "push" && process.process_env("GITHUB_REF_TYPE") == "tag" {
-        tag = process.process_env("GITHUB_REF_NAME");
+    tag := process.env("MINI_RELEASE_TAG");
+    if tag == "" && process.env("GITHUB_EVENT_NAME") == "push" && process.env("GITHUB_REF_TYPE") == "tag" {
+        tag = process.env("GITHUB_REF_NAME");
     }
-    args := list.list_of("release", upath.path_join(root, "dist/release"));
+    args := list.of("release", path.join(root, "dist/release"));
     if tag != "" {
-        list.list_set(args, 2, tag);
+        list.set(args, 2, tag);
     }
     return ci_mini(root, args);
 }
 
 /// Publish the prepared draft release with gh.
 fn ci_publish(root) {
-    tag := process.process_env("MINI_RELEASE_TAG");
-    if tag == "" && process.process_env("GITHUB_EVENT_NAME") == "push" && process.process_env("GITHUB_REF_TYPE") == "tag" {
-        tag = process.process_env("GITHUB_REF_NAME");
+    tag := process.env("MINI_RELEASE_TAG");
+    if tag == "" && process.env("GITHUB_EVENT_NAME") == "push" && process.env("GITHUB_REF_TYPE") == "tag" {
+        tag = process.env("GITHUB_REF_NAME");
     }
     if tag == "" {
         ci_fail("publish requires a release tag");
     }
-    directory := upath.path_join(root, "dist/release");
-    manifest_path := upath.path_join(directory, "manifest.json");
-    if !path.path_is_exists(manifest_path) {
+    directory := path.join(root, "dist/release");
+    manifest_path := path.join(directory, "manifest.json");
+    if !path.is_exists(manifest_path) {
         ci_fail("cannot read " + manifest_path);
     }
-    parsed := json.json_value(file.file_read(manifest_path));
-    if res.result_is_fail(parsed) {
+    parsed := json.value(file.read(manifest_path));
+    if res.is_fail(parsed) {
         ci_fail("invalid JSON: " + manifest_path);
     }
-    manifest := res.result_get_value(parsed);
-    if map.map_get(manifest, "tag") != tag {
+    manifest := res.get_value(parsed);
+    if map.get(manifest, "tag") != tag {
         ci_fail("manifest tag does not match " + tag);
     }
     files := path.directory_list(directory);
-    args := list.list_of("release", "create", tag);
+    args := list.of("release", "create", tag);
     position := 0;
-    while position < list.list_length(files) {
-        list.list_set(args, list.list_length(args), upath.path_join(directory, list.list_get(files, position)));
+    while position < list.length(files) {
+        list.set(args, list.length(args), path.join(directory, list.get(files, position)));
         position = position + 1;
     }
-    list.list_set(args, list.list_length(args), "--draft");
-    list.list_set(args, list.list_length(args), "--verify-tag");
-    list.list_set(args, list.list_length(args), "--latest=false");
-    list.list_set(args, list.list_length(args), "--title");
-    list.list_set(args, list.list_length(args), map.map_get(manifest, "title"));
-    list.list_set(args, list.list_length(args), "--notes-file");
-    list.list_set(args, list.list_length(args), upath.path_join(directory, "RELEASE-NOTES.md"));
-    version := map.map_get(map.map_get(manifest, "releasedComponent"), "version");
-    if str.text_find(version, "-") >= 0 {
-        list.list_set(args, list.list_length(args), "--prerelease");
+    list.set(args, list.length(args), "--draft");
+    list.set(args, list.length(args), "--verify-tag");
+    list.set(args, list.length(args), "--latest=false");
+    list.set(args, list.length(args), "--title");
+    list.set(args, list.length(args), map.get(manifest, "title"));
+    list.set(args, list.length(args), "--notes-file");
+    list.set(args, list.length(args), path.join(directory, "RELEASE-NOTES.md"));
+    version := map.get(map.get(manifest, "releasedComponent"), "version");
+    if str.find(version, "-") >= 0 {
+        list.set(args, list.length(args), "--prerelease");
     }
     ci_run(root, "gh", args, root);
-    edit := list.list_of("release", "edit", tag, "--draft=false", "--latest=false");
+    edit := list.of("release", "edit", tag, "--draft=false", "--latest=false");
     return ci_run(root, "gh", edit, root);
 }
 
 /// Run one named CI task.
 fn ci_task(root, task) {
     if task == "install" {
-        ci_run(root, "npm", list.list_of("ci", "--ignore-scripts", "--no-audit", "--no-fund"), root);
+        ci_run(root, "npm", list.of("ci", "--ignore-scripts", "--no-audit", "--no-fund"), root);
         return ci_run(
             root,
             "npm",
-            list.list_of("ci", "--ignore-scripts", "--no-audit", "--no-fund"),
-            upath.path_join(root, "editors/vscode")
+            list.of("ci", "--ignore-scripts", "--no-audit", "--no-fund"),
+            path.join(root, "editors/vscode")
         );
     }
     if task == "check" {
-        return ci_mini(root, list.list_of("check"));
+        return ci_mini(root, list.of("check"));
     }
     if task == "test" {
-        ci_mini(root, list.list_of("test", "--verbose"));
-        ci_mini(root, list.list_of("test", "--unit", "--verbose"));
-        ci_node(root, list.list_of("--test", "test/lang-server.test.ts"), root);
-        ci_run(root, "npm", list.list_of("run", "check"), upath.path_join(root, "editors/vscode"));
-        ci_node(root, list.list_of("--test", "test/grammar.test.ts"), upath.path_join(root, "editors/vscode"));
-        ci_node(root, list.list_of("--test", "test/release.test.ts"), root);
-        return ci_node(root, list.list_of("test/performance/application-performance.ts", "--check"), root);
+        ci_mini(root, list.of("test", "--verbose"));
+        ci_mini(root, list.of("test", "--unit", "--verbose"));
+        ci_node(root, list.of("--test", "test/lang-server.test.ts"), root);
+        ci_run(root, "npm", list.of("run", "check"), path.join(root, "editors/vscode"));
+        ci_node(root, list.of("--test", "test/grammar.test.ts"), path.join(root, "editors/vscode"));
+        ci_node(root, list.of("--test", "test/release.test.ts"), root);
+        return ci_node(root, list.of("test/performance/application-performance.ts", "--check"), root);
     }
     if task == "bench" {
-        ci_mini(root, list.list_of("bench", ".cache/bench-ci.json", "tooling.check"));
-        return ci_mini(root, list.list_of("bench", ".cache/bench-compiler-ci.json", "compiler.bindings-emission"));
+        ci_mini(root, list.of("bench", ".cache/bench-ci.json", "tooling.check"));
+        return ci_mini(root, list.of("bench", ".cache/bench-compiler-ci.json", "compiler.bindings-emission"));
     }
     if task == "package" {
         return ci_package(root);

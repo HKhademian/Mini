@@ -36,12 +36,12 @@ function compilerProbes(selected: string, directory: string) {
     for (const count of name === 'statements' ? [1000, 4000, 16000]
       : name === 'long-text' ? [10000, 40000, 160000] : [100, 1000, 4000]) {
       const source = name === 'statements'
-        ? 'import "core/io";\nimport "core/process";\nvalue := 0;\n' + 'value = value + 1;\n'.repeat(count)
-          + `if value != ${count} { process_exit(1); }\nio_write("ok\\n");\n`
+        ? 'io := import "core/io";\nproc := import "core/process";\nvalue := 0;\n' + 'value = value + 1;\n'.repeat(count)
+          + `if value != ${count} { proc.exit(1); }\nio.write("ok\\n");\n`
         : name === 'long-text'
-          ? `import "core/io";\nimport "core/process";\nimport "core/text";\nvalue := "${'a'.repeat(count)}";\nif text_length(value) != ${count} { process_exit(1); }\nio_write("ok\\n");\n`
-          : 'import "core/io";\nimport "core/process";\nvalue := ' + Array<string>(count).fill('1').join(' + ')
-            + `;\nif value != ${count} { process_exit(1); }\nio_write("ok\\n");\n`;
+          ? `io := import "core/io";\nproc := import "core/process";\ntext := import "core/text";\nvalue := "${'a'.repeat(count)}";\nif text.length(value) != ${count} { proc.exit(1); }\nio.write("ok\\n");\n`
+          : 'io := import "core/io";\nproc := import "core/process";\nvalue := ' + Array<string>(count).fill('1').join(' + ')
+            + `;\nif value != ${count} { proc.exit(1); }\nio.write("ok\\n");\n`;
       const input = join(directory, 'compiler-probe.mini');
       const output = join(directory, 'compiler-probe.js');
       writeFileSync(input, source);

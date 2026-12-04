@@ -9,18 +9,18 @@ documentation website.
 
 ## 1. Your first program
 
-Mini files end in `.mini`. Import what you need from the standard library at
-the top of the file, and write statements terminated by `;`:
+Mini files end in `.mini`. Bind the modules you need at the top of the file as
+compile-time local aliases (`io := import "core/io";`), call members with `.`,
+and terminate statements with `;`:
 
 ```mini
-import "util/io";
+io := import "core/io";
 
-io_write_line("Hello, mini!");
+io.write_line("Hello, mini!");
 ```
 
-`util/io` provides `io_write_line(value)` (writes a value plus a newline). The
-lower-level `core/io` module provides `io_write(...)`, `io_write_error(...)`,
-and stdin readers.
+`core/io` provides `io.write_line(...)`, `io.write(...)`, `io.write_error(...)`,
+and standard input readers (`io.read_line`, `io.read_all`, `io.read_bytes`).
 
 ---
 
@@ -33,20 +33,20 @@ Mini has five runtime value kinds and **no `null` or `undefined`**:
 | Number | `0`, `42`, `-7` (safe integers / IEEE-754 numbers) |
 | Text | `"hello"`, `"line1\nline2"` (Unicode scalar strings) |
 | Boolean | `true`, `false` |
-| List | `list_of(1, 2, 3)` |
-| Map | `map_of("host", "localhost", "port", 8080)` |
+| List | `list.of(1, 2, 3)` |
+| Map | `map.of("host", "localhost", "port", 8080)` |
 
 Use `:=` to **declare** a new binding and `=` to **reassign** an existing one:
 
 ```mini
-import "util/io";
+io := import "core/io";
 
 name := "mini";
 count := 1;
 count = count + 2;
 
-io_write_line(name);
-io_write_line(count);
+io.write_line(name);
+io.write_line(count);
 ```
 
 - Declaring the same name twice in the same scope with `:=` is a compile error.
@@ -62,11 +62,11 @@ Mini never silently coerces between numbers, text, and booleans:
 
 - **Numbers:** `+` and `-` are built-in operators (`a + b`, `a - b`, `-1`). For
   multiplication, division, modulo, powers, and formatting, import
-  `core/number` (`number_mul`, `number_div`, `number_mod`, `number_to_text`,
-  `number_from_text`).
+  `core/number` (`number.mul`, `number.div`, `number.mod`, `number.to_text`,
+  `number.from_text`).
 - **Text concatenation:** `+` joins two text values (`"a" + "b"`). Mixing text
   and a number with `+` is rejected — convert explicitly with
-  `number_to_text(n)`.
+  `number.to_text(n)`.
 - **Ordering:** `<`, `<=`, `>`, `>=` compare numbers.
 - **Equality:** `==` and `!=` compare scalar values of the same kind (number,
   text, or boolean).
@@ -74,13 +74,13 @@ Mini never silently coerces between numbers, text, and booleans:
   short-circuit).
 
 ```mini
-import "core/number";
-import "util/io";
+io := import "core/io";
+number := import "core/number";
 
 width := 6;
 height := 7;
-area := number_mul(width, height);
-io_write_line("area = " + number_to_text(area));
+area := number.mul(width, height);
+io.write_line("area = " + number.to_text(area));
 ```
 
 ---
@@ -91,8 +91,8 @@ Conditions in `if` and `while` **must be booleans** (numbers and strings are
 never truthy or falsy), and braces `{ ... }` are always required:
 
 ```mini
-import "core/number";
-import "util/io";
+io := import "core/io";
+number := import "core/number";
 
 fn classify(n) {
     if n < 0 {
@@ -106,7 +106,7 @@ fn classify(n) {
 
 i := -1;
 while i <= 1 {
-    io_write_line(number_to_text(i) + ": " + classify(i));
+    io.write_line(number.to_text(i) + ": " + classify(i));
     i = i + 1;
 }
 ```
@@ -118,13 +118,13 @@ while i <= 1 {
 Declare named functions at the top level with `fn`:
 
 ```mini
-import "util/io";
+io := import "core/io";
 
 fn greet(who, punctuation) {
     return "Hi, " + who + punctuation;
 }
 
-io_write_line(greet("Ada", "!"));
+io.write_line(greet("Ada", "!"));
 ```
 
 Key function rules:
@@ -137,18 +137,18 @@ Key function rules:
   *is* visible to the caller (see [parameter passing](parameter-passing.md)).
 
 ```mini
-import "core/list";
-import "util/io";
+io := import "core/io";
+list := import "core/list";
 
 fn append_tag(items, tag) {
-    list_push_back(items, tag);
-    items = list_new(); // only rebinds the local parameter
+    list.push_back(items, tag);
+    items = list.new(); // only rebinds the local parameter
     return 0;
 }
 
-tags := list_of("fast", "small");
+tags := list.of("fast", "small");
 append_tag(tags, "portable");
-io_write_line(list_join(", ", tags));
+io.write_line(list.join(", ", tags));
 ```
 
 ---
@@ -156,114 +156,113 @@ io_write_line(list_join(", ", tags));
 ## 6. Working with text, lists, maps, and JSON
 
 Because mini has no `null`, out-of-range reads and missing keys return safe
-default values (`""` for `text_get`, `0` for `list_get` and `map_get`). Always
-check `map_has(m, key)` when you need to distinguish a missing key from a
+default values (`""` for `text.get`, `0` for `list.get` and `map.get`). Always
+check `map.has(m, key)` when you need to distinguish a missing key from a
 stored `0`.
 
 ### Text (`core/text`)
 
 ```mini
-import "core/list";
-import "core/number";
-import "core/text";
-import "util/io";
+io := import "core/io";
+list := import "core/list";
+number := import "core/number";
+text := import "core/text";
 
 csv := "alpha,beta,gamma";
-parts := text_split(csv, ",");
-io_write_line("count: " + number_to_text(list_length(parts)));
-io_write_line("first: " + list_get(parts, 0));
-io_write_line("slice: " + text_slice(csv, 0, 5));
+parts := text.split(csv, ",");
+io.write_line("count: " + number.to_text(list.length(parts)));
+io.write_line("first: " + list.get(parts, 0));
+io.write_line("slice: " + text.slice(csv, 0, 5));
 ```
 
-### Lists (`core/list` and `util/list`)
+### Lists (`core/list`)
 
-Lists support dynamic growth, stack/queue operations (`list_push_back`,
-`list_pop_back`, `list_push_front`, `list_pop_front`), negative indexing
-(`list_get(xs, -1)`), shallow copies (`list_copy`), and sorting (`list_sorted`
-for numbers, `list_sorted_text` in `util/list` for text):
+Lists support dynamic growth, stack/queue operations (`list.push_back`,
+`list.pop_back`, `list.push_front`, `list.pop_front`), negative indexing
+(`list.get(xs, -1)`), shallow copies (`list.copy`), and sorting (`list.sorted`
+for numbers, `list.sorted_text` for text):
 
 ```mini
-import "core/list";
-import "util/list";
-import "util/io";
+io := import "core/io";
+list := import "core/list";
 
-names := list_of("zeta", "alpha", "mu");
-ordered := list_sorted_text(names);
-io_write_line(list_join(" < ", ordered));
+names := list.of("zeta", "alpha", "mu");
+ordered := list.sorted_text(names);
+io.write_line(list.join(" < ", ordered));
 ```
 
 ### Maps (`core/map`) and JSON (`core/json`)
 
 Maps use text keys and serialize deterministically with sorted keys via
-`json_text`:
+`json.text`:
 
 ```mini
-import "core/json";
-import "core/map";
-import "util/io";
+io := import "core/io";
+json := import "core/json";
+map := import "core/map";
 
-cfg := map_of("name", "mini", "backends", 3);
-map_set(cfg, "self_hosted", true);
-io_write_line(json_text(cfg));
+cfg := map.of("name", "mini", "backends", 3);
+map.set(cfg, "self_hosted", true);
+io.write_line(json.text(cfg));
 ```
 
 ---
 
 ## 7. Modules, imports, and `///` doc comments
 
-Split larger programs across files using `import`:
+Split larger programs across files using local compile-time `import` aliases:
 
-- **Standard library imports:** `import "core/list";`, `import "util/path";`,
-  `import "extra/canvas";`
-- **Relative imports:** `import "./helpers";` (resolves `./helpers.mini`)
+- **Standard library imports:** `list := import "core/list";`,
+  `path := import "core/path";`, `canvas := import "extra/canvas";`
+- **Relative imports:** `helpers := import "./helpers";` (resolves `./helpers.mini`)
 - **Project / package imports:** Configure `"libs"` and `"packages"` in
   `mini.json` (or pass `--pkg NAME=DIR`).
 
-Document modules and declarations with `///` comments:
+Import aliases exist only at compile time — they are never runtime values, and
+imports are never transitive. Document modules and declarations with `///` comments:
 
 ```mini
 /// Small math helpers for the demo app.
 
-import "core/number";
-import "util/io";
+io := import "core/io";
+number := import "core/number";
 
 /// Return the square of n.
 fn square(n) {
-    return number_mul(n, n);
+    return number.mul(n, n);
 }
 
-io_write_line(square(9));
+io.write_line(square(9));
 ```
 
 Run `mini doc path/to/helpers.mini` to extract deterministic documentation from
 your `///` comments, and open the file in an editor connected to `mini lsp` to
-see live hover docs and cross-file go-to-definition.
+see live hover docs, `alias.` completion, and cross-file go-to-definition.
 
 ---
 
 ## 8. Putting it together: a mini word counter
 
 ```mini
-import "core/list";
-import "core/map";
-import "core/number";
-import "core/text";
-import "util/list";
-import "util/io";
+io := import "core/io";
+list := import "core/list";
+map := import "core/map";
+number := import "core/number";
+text := import "core/text";
 
 /// Count space-separated words and return a map of word -> count.
 fn count_words(line) {
-    counts := map_new();
-    words := text_split(line, " ");
+    counts := map.new();
+    words := text.split(line, " ");
     i := 0;
-    while i < list_length(words) {
-        w := list_get(words, i);
+    while i < list.length(words) {
+        w := list.get(words, i);
         if w != "" {
             prev := 0;
-            if map_has(counts, w) {
-                prev = map_get(counts, w);
+            if map.has(counts, w) {
+                prev = map.get(counts, w);
             }
-            map_set(counts, w, prev + 1);
+            map.set(counts, w, prev + 1);
         }
         i = i + 1;
     }
@@ -271,11 +270,11 @@ fn count_words(line) {
 }
 
 counts := count_words("mini runs on js c and mini vm");
-keys := list_sorted_text(map_keys(counts));
+keys := list.sorted_text(map.keys(counts));
 k := 0;
-while k < list_length(keys) {
-    word := list_get(keys, k);
-    io_write_line(word + ": " + number_to_text(map_get(counts, word)));
+while k < list.length(keys) {
+    word := list.get(keys, k);
+    io.write_line(word + ": " + number.to_text(map.get(counts, word)));
     k = k + 1;
 }
 ```

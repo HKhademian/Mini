@@ -71,7 +71,9 @@ test('keyword boundaries and illustrated operators stay distinct', () => {
   for (const value of ['true', 'false']) {
     assert.ok(scopes(value, value).includes('constant.language.mini'));
   }
-  assert.ok(scopes('import "library";', 'import').includes('keyword.control.import.mini'));
+  assert.ok(scopes('lib := import "library";', 'import').includes('keyword.control.import.mini'));
+  assert.ok(scopes('io.write("hi");', '.').includes('punctuation.accessor.mini'));
+  assert.ok(scopes('io.write("hi");', 'write').includes('entity.name.function.call.mini'));
   assert.ok(scopes('#intrinsic fn io_read_all();', '#intrinsic').includes('storage.modifier.intrinsic.mini'));
   assert.ok(scopes('#intrinsic fn io_read_all();', 'fn').includes('storage.type.mini'));
   assert.ok(scopes('#intrinsic fn io_read_all();', 'io_read_all').includes('entity.name.function.mini'));

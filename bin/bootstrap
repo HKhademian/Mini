@@ -639,29 +639,19 @@ function directory_create(path = 0) {
   process.getBuiltinModule("node:fs").mkdirSync(path, {recursive: true});
   return 0;
 }
-function value_is_text(value = 0) {
+function core_value__is_text(value = 0) {
     return (value_kind(value) === "text");
 }
-function value_is_number(value = 0) {
+function is_number(value = 0) {
     return (value_kind(value) === "number");
 }
-function value_is_list(value = 0) {
+function is_list(value = 0) {
     return (value_kind(value) === "list");
 }
-function value_is_map(value = 0) {
+function is_map(value = 0) {
     return (value_kind(value) === "map");
 }
-function list_push_back(items = 0, value = 0) {
-    if (value_is_list(items)) {
-        list_set(items, (items).length, value);
-    }
-    return 0;
-}
-function list_of() {
-    const $mini_fn_args = Array.prototype.slice.call(arguments);
-    return $mini_fn_args;
-}
-function text_split_lines(source = 0) {
+function split_lines(source = 0) {
     let lines = text_split(source, "\n");
     let position = 0;
     while ((position < ((lines).length - 1))) {
@@ -677,7 +667,7 @@ function text_split_lines(source = 0) {
     }
     return lines;
 }
-function text_ends_with(source = 0, suffix = 0) {
+function ends_with(source = 0, suffix = 0) {
     let size = text_length(suffix);
     let length = text_length(source);
     if ((size > length)) {
@@ -685,14 +675,14 @@ function text_ends_with(source = 0, suffix = 0) {
     }
     return (text_slice(source, (length - size), length) === suffix);
 }
-function text_starts_with(source = 0, prefix = 0) {
+function starts_with(source = 0, prefix = 0) {
     let size = text_length(prefix);
     if ((size > text_length(source))) {
         return false;
     }
     return (text_slice(source, 0, size) === prefix);
 }
-function text_trim(text = 0) {
+function trim(text = 0) {
     let start = 0;
     let end = text_length(text);
     for (;;) {
@@ -713,7 +703,51 @@ function text_trim(text = 0) {
     }
     return text_slice(text, start, end);
 }
-function path_join(left = 0, right = 0) {
+function push_back(items = 0, value = 0) {
+    if (is_list(items)) {
+        list_set(items, (items).length, value);
+    }
+    return 0;
+}
+function core_list__of() {
+    const $mini_fn_args = Array.prototype.slice.call(arguments);
+    return $mini_fn_args;
+}
+function write_line() {
+    const $mini_fn_args = Array.prototype.slice.call(arguments);
+    let values = $mini_fn_args;
+    let position = 0;
+    while ((position < (values).length)) {
+        io_write(list_get(values, position));
+        position = (position + 1);
+    }
+    return io_write("\n");
+}
+function is_ok(result = 0) {
+    if ((!is_map(result))) {
+        return false;
+    }
+    return (map_get(result, "ok") === true);
+}
+function is_fail(result = 0) {
+    return (!is_ok(result));
+}
+function get_value(result = 0) {
+    if ((!is_map(result))) {
+        return 0;
+    }
+    return map_get(result, "value");
+}
+function capture(command = 0, args = 0, directory = 0, input = 0) {
+    let options = map_new();
+    map_set(options, "command", command);
+    map_set(options, "arguments", args);
+    map_set(options, "directory", directory);
+    map_set(options, "input", input);
+    map_set(options, "timeout", 120000);
+    return process_spawn(options);
+}
+function core_path__join(left = 0, right = 0) {
     if ((left === "")) {
         return right;
     }
@@ -721,16 +755,16 @@ function path_join(left = 0, right = 0) {
         return left;
     }
     let $sc2$2 = true;
-    if (text_ends_with(left, "/")) {
+    if (ends_with(left, "/")) {
     } else {
-        $sc2$2 = text_ends_with(left, "\\");
+        $sc2$2 = ends_with(left, "\\");
     }
     if ($sc2$2) {
         return (left + right);
     }
     return ((left + "/") + right);
 }
-function path_parent(path = 0) {
+function parent(path = 0) {
     let position = (text_length(path) - 1);
     while ((position >= 0)) {
         let character = text_get(path, position);
@@ -746,7 +780,7 @@ function path_parent(path = 0) {
     }
     return "";
 }
-function path_basename(path = 0) {
+function basename(path = 0) {
     let position = (text_length(path) - 1);
     while ((position >= 0)) {
         let character = text_get(path, position);
@@ -763,8 +797,8 @@ function path_basename(path = 0) {
     }
     return path;
 }
-function path_normalize(path = 0) {
-    let absolute = text_starts_with(path, "/");
+function normalize(path = 0) {
+    let absolute = starts_with(path, "/");
     let parts = text_split(path, "/");
     let stack = list_new();
     let position = 0;
@@ -812,37 +846,13 @@ function path_normalize(path = 0) {
     }
     return output;
 }
-function result_is_ok(result = 0) {
-    if ((!value_is_map(result))) {
-        return false;
-    }
-    return (map_get(result, "ok") === true);
-}
-function result_is_fail(result = 0) {
-    return (!result_is_ok(result));
-}
-function result_get_value(result = 0) {
-    if ((!value_is_map(result))) {
-        return 0;
-    }
-    return map_get(result, "value");
-}
-function project_root() {
+function root() {
     let script = process_script_path();
-    let base = path_parent(path_parent(script));
-    if ((path_basename(base) === "dist")) {
-        return path_parent(base);
+    let base = parent(parent(script));
+    if ((basename(base) === "dist")) {
+        return parent(base);
     }
     return base;
-}
-function process_capture(command = 0, args = 0, directory = 0, input = 0) {
-    let options = map_new();
-    map_set(options, "command", command);
-    map_set(options, "arguments", args);
-    map_set(options, "directory", directory);
-    map_set(options, "input", input);
-    map_set(options, "timeout", 120000);
-    return process_spawn(options);
 }
 function diag_new(severity = 0, phase = 0, token = 0, message = 0) {
     let item = map_new();
@@ -873,11 +883,11 @@ function diag_warning(phase = 0, token = 0, message = 0) {
     return diag_new($mini_global($init_1, DIAG_WARNING, "DIAG_WARNING"), phase, token, message);
 }
 function diag_push_error(diagnostics = 0, phase = 0, token = 0, message = 0) {
-    list_push_back(diagnostics, diag_error(phase, token, message));
+    push_back(diagnostics, diag_error(phase, token, message));
     return 0;
 }
 function diag_push_warning(diagnostics = 0, phase = 0, token = 0, message = 0) {
-    list_push_back(diagnostics, diag_warning(phase, token, message));
+    push_back(diagnostics, diag_warning(phase, token, message));
     return 0;
 }
 function diag_has_errors(diagnostics = 0) {
@@ -903,9 +913,9 @@ function diag_indent(context = 0, column = 0) {
         }
         if (!($sc6$6)) break;
         if ((text_get(context, position) === "\t")) {
-            list_push_back(parts, "\t");
+            push_back(parts, "\t");
         } else {
-            list_push_back(parts, " ");
+            push_back(parts, " ");
         }
         position = (position + 1);
     }
@@ -921,14 +931,14 @@ function diag_format(diagnostic = 0) {
     let $t4$4 = (($t3$3 + number_to_text(map_get(diagnostic, "line"))) + ":");
     let header = ((($t4$4 + number_to_text(map_get(diagnostic, "column"))) + ": ") + label);
     let context = map_get(diagnostic, "context");
-    let lines = list_of(header, context, (diag_indent(context, map_get(diagnostic, "column")) + "^"), "");
+    let lines = core_list__of(header, context, (diag_indent(context, map_get(diagnostic, "column")) + "^"), "");
     return list_join("\n", lines);
 }
 function diag_format_all(diagnostics = 0) {
     let parts = list_new();
     let index = 0;
     while ((index < (diagnostics).length)) {
-        list_push_back(parts, diag_format(list_get(diagnostics, index)));
+        push_back(parts, diag_format(list_get(diagnostics, index)));
         index = (index + 1);
     }
     return list_join("", parts);
@@ -1054,21 +1064,21 @@ function text_unescape_literal(quoted = 0) {
         if ($sc6$6) {
             let next = text_get(quoted, (index + 1));
             if ((next === "n")) {
-                list_push_back(parts, "\n");
+                push_back(parts, "\n");
             } else {
                 if ((next === "r")) {
-                    list_push_back(parts, "\r");
+                    push_back(parts, "\r");
                 } else {
                     if ((next === "t")) {
-                        list_push_back(parts, "\t");
+                        push_back(parts, "\t");
                     } else {
-                        list_push_back(parts, next);
+                        push_back(parts, next);
                     }
                 }
             }
             index = (index + 2);
         } else {
-            list_push_back(parts, ch);
+            push_back(parts, ch);
             index = (index + 1);
         }
     }
@@ -1129,7 +1139,7 @@ function lex_comment(state = 0, source = 0, include_comments = 0, include_docs =
     }
     let $t8$8 = map_get(comment_token, "start");
     let comment_text = text_slice(source, $t8$8, map_get(state, "position"));
-    let is_doc = text_starts_with(comment_text, "///");
+    let is_doc = starts_with(comment_text, "///");
     let $sc11$11 = true;
     if ($mini_bool(include_comments)) {
     } else {
@@ -1143,7 +1153,7 @@ function lex_comment(state = 0, source = 0, include_comments = 0, include_docs =
         map_set(comment_token, "kind", "comment");
         map_set(comment_token, "text", comment_text);
         map_set(comment_token, "end", map_get(state, "position"));
-        list_push_back(map_get(state, "tokens"), comment_token);
+        push_back(map_get(state, "tokens"), comment_token);
     }
     return 0;
 }
@@ -1275,7 +1285,7 @@ function lex_tokenize_opts(source = 0, source_name = 0, include_comments = 0, in
     map_set(state, "source", source_name);
     map_set(state, "tokens", list_new());
     map_set(state, "diagnostics", list_new());
-    map_set(state, "lines", text_split_lines(source));
+    map_set(state, "lines", split_lines(source));
     map_set(state, "position", 0);
     map_set(state, "line", 1);
     map_set(state, "column", 1);
@@ -1306,7 +1316,7 @@ function lex_tokenize_opts(source = 0, source_name = 0, include_comments = 0, in
         let $t11$11 = map_get(shebang_token, "start");
         map_set(shebang_token, "text", text_slice(source, $t11$11, map_get(state, "position")));
         map_set(shebang_token, "end", map_get(state, "position"));
-        list_push_back(map_get(state, "tokens"), shebang_token);
+        push_back(map_get(state, "tokens"), shebang_token);
     }
     while ((map_get(state, "position") < length)) {
         let pos = map_get(state, "position");
@@ -1401,14 +1411,14 @@ function lex_tokenize_opts(source = 0, source_name = 0, include_comments = 0, in
                     let $t28$28 = map_get(token, "start");
                     map_set(token, "text", text_slice(source, $t28$28, map_get(state, "position")));
                     map_set(token, "end", map_get(state, "position"));
-                    list_push_back(map_get(state, "tokens"), token);
+                    push_back(map_get(state, "tokens"), token);
                 }
             }
         }
     }
     let end_token = lex_start(state);
     map_set(end_token, "kind", "eof");
-    list_push_back(map_get(state, "tokens"), end_token);
+    push_back(map_get(state, "tokens"), end_token);
     let diagnostics = map_get(state, "diagnostics");
     let result = map_new();
     map_set(result, "ok", (!diag_has_errors(diagnostics)));
@@ -1433,9 +1443,9 @@ function parser_prepare_tokens(raw_tokens = 0) {
         let kind = map_get(token, "kind");
         if ((kind === "comment")) {
             let comment_text = map_get(token, "text");
-            if (text_starts_with(comment_text, "///")) {
-                let prose = text_trim(text_slice(comment_text, 3, text_length(comment_text)));
-                list_push_back(pending, prose);
+            if (starts_with(comment_text, "///")) {
+                let prose = trim(text_slice(comment_text, 3, text_length(comment_text)));
+                push_back(pending, prose);
             } else {
                 let $sc13$13 = false;
                 if (before_first_code) {
@@ -1464,7 +1474,7 @@ function parser_prepare_tokens(raw_tokens = 0) {
             if ((kind !== "shebang")) {
                 before_first_code = false;
             }
-            list_push_back(code_tokens, token);
+            push_back(code_tokens, token);
         }
         index = (index + 1);
     }
@@ -1729,10 +1739,10 @@ function parser_primary(parser = 0) {
                 $sc21$21 = (map_get(parser_token(parser), "kind") !== "eof");
             }
             if ($sc21$21) {
-                list_push_back(args, parser_expression(parser));
+                push_back(args, parser_expression(parser));
                 while ((map_get(parser_token(parser), "text") === ",")) {
                     parser_take(parser);
-                    list_push_back(args, parser_expression(parser));
+                    push_back(args, parser_expression(parser));
                 }
             }
             let close$22 = parser_expect(parser, ")");
@@ -1774,10 +1784,10 @@ function parser_primary(parser = 0) {
             $sc27$27 = (map_get(parser_token(parser), "kind") !== "eof");
         }
         if ($sc27$27) {
-            list_push_back(args$26, parser_expression(parser));
+            push_back(args$26, parser_expression(parser));
             while ((map_get(parser_token(parser), "text") === ",")) {
                 parser_take(parser);
-                list_push_back(args$26, parser_expression(parser));
+                push_back(args$26, parser_expression(parser));
             }
         }
         let close$28 = parser_expect(parser, ")");
@@ -1853,7 +1863,7 @@ function parser_block(parser = 0) {
         let before_err = (map_get(parser, "diagnostics")).length;
         let stmt = parser_statement(parser);
         if ((stmt !== 0)) {
-            list_push_back(statements, stmt);
+            push_back(statements, stmt);
         }
         let $sc7$7 = false;
         if (((map_get(parser, "diagnostics")).length > before_err)) {
@@ -1907,7 +1917,7 @@ function parser_function(parser = 0, is_intrinsic = 0, marker = 0, doc = 0) {
             let pnode = ast_node($mini_global($init_15, AST_NAME, "AST_NAME"), first);
             map_set(pnode, "name", map_get(first, "text"));
             map_set(pnode, "role", "parameter");
-            list_push_back(parameter_nodes, pnode);
+            push_back(parameter_nodes, pnode);
         }
         while ((map_get(parser_token(parser), "text") === ",")) {
             parser_take(parser);
@@ -1916,7 +1926,7 @@ function parser_function(parser = 0, is_intrinsic = 0, marker = 0, doc = 0) {
                 let pnode$13 = ast_node($mini_global($init_15, AST_NAME, "AST_NAME"), next);
                 map_set(pnode$13, "name", map_get(next, "text"));
                 map_set(pnode$13, "role", "parameter");
-                list_push_back(parameter_nodes, pnode$13);
+                push_back(parameter_nodes, pnode$13);
             }
         }
     }
@@ -2245,9 +2255,9 @@ function parser_parse_file(raw_tokens = 0, source_name = 0) {
             first_item = false;
             let $t18$18 = map_get(stmt, "node_kind");
             if (($t18$18 === $mini_global($init_5, AST_IMPORT, "AST_IMPORT"))) {
-                list_push_back(imports, stmt);
+                push_back(imports, stmt);
             }
-            list_push_back(body, stmt);
+            push_back(body, stmt);
         } else {
             first_item = false;
             if ((map_get(parser, "position") === before_pos)) {
@@ -2280,18 +2290,18 @@ function parser_parse_file(raw_tokens = 0, source_name = 0) {
     return result;
 }
 function modules_logical_path(canonical_path = 0, libs_root = 0) {
-    let clean = path_normalize(canonical_path);
-    let prefix = path_normalize(libs_root);
+    let clean = normalize(canonical_path);
+    let prefix = normalize(libs_root);
     let $sc4$4 = false;
     if ((prefix !== "")) {
-        $sc4$4 = (!text_ends_with(prefix, "/"));
+        $sc4$4 = (!ends_with(prefix, "/"));
     }
     if ($sc4$4) {
         prefix = (prefix + "/");
     }
     let $sc5$5 = false;
     if ((prefix !== "")) {
-        $sc5$5 = text_starts_with(clean, prefix);
+        $sc5$5 = starts_with(clean, prefix);
     }
     if ($sc5$5) {
         let $t6$6 = text_length(prefix);
@@ -2303,44 +2313,44 @@ function modules_logical_path(canonical_path = 0, libs_root = 0) {
             let $t9$9 = (idx + text_length(marker));
             clean = text_slice(clean, $t9$9, text_length(clean));
         } else {
-            if (text_starts_with(clean, "libs/")) {
+            if (starts_with(clean, "libs/")) {
                 clean = text_slice(clean, 5, text_length(clean));
             }
         }
     }
-    if (text_ends_with(clean, ".mini")) {
+    if (ends_with(clean, ".mini")) {
         clean = text_slice(clean, 0, (text_length(clean) - 5));
     }
     return clean;
 }
 function modules_resolve_import(base = 0, spec = 0, libs_root = 0) {
     let resolved = spec;
-    if ((!text_ends_with(resolved, ".mini"))) {
+    if ((!ends_with(resolved, ".mini"))) {
         resolved = (resolved + ".mini");
     }
-    if (text_starts_with(spec, "/")) {
-        return path_normalize(resolved);
+    if (starts_with(spec, "/")) {
+        return normalize(resolved);
     }
     let $sc4$4 = true;
-    if (text_starts_with(spec, "./")) {
+    if (starts_with(spec, "./")) {
     } else {
-        $sc4$4 = text_starts_with(spec, "../");
+        $sc4$4 = starts_with(spec, "../");
     }
     if ($sc4$4) {
-        let directory = path_parent(base);
+        let directory = parent(base);
         if ((directory === "")) {
-            return path_normalize(resolved);
+            return normalize(resolved);
         }
-        return path_normalize(((directory + "/") + resolved));
+        return normalize(((directory + "/") + resolved));
     }
     if ((libs_root === "")) {
-        return path_normalize(("libs/" + resolved));
+        return normalize(("libs/" + resolved));
     }
-    return path_normalize(path_join(libs_root, resolved));
+    return normalize(core_path__join(libs_root, resolved));
 }
 function modules_candidate_exists(candidate = 0, sources = 0, read_disk = 0) {
     let $sc3$3 = false;
-    if (value_is_map(sources)) {
+    if (is_map(sources)) {
         $sc3$3 = $mini_bool(map_has(sources, candidate));
     }
     if ($sc3$3) {
@@ -2361,23 +2371,23 @@ function modules_candidate_exists(candidate = 0, sources = 0, read_disk = 0) {
 }
 function modules_resolve_import_multi(base = 0, spec = 0, libs_root = 0, extra_libs = 0, pkg_roots = 0, sources = 0, read_disk = 0) {
     let $sc7$7 = true;
-    if (text_starts_with(spec, "/")) {
+    if (starts_with(spec, "/")) {
     } else {
-        $sc7$7 = text_starts_with(spec, "./");
+        $sc7$7 = starts_with(spec, "./");
     }
     let $sc8$8 = true;
     if ($sc7$7) {
     } else {
-        $sc8$8 = text_starts_with(spec, "../");
+        $sc8$8 = starts_with(spec, "../");
     }
     if ($sc8$8) {
         return modules_resolve_import(base, spec, libs_root);
     }
     let resolved = spec;
-    if ((!text_ends_with(resolved, ".mini"))) {
+    if ((!ends_with(resolved, ".mini"))) {
         resolved = (resolved + ".mini");
     }
-    if (value_is_map(pkg_roots)) {
+    if (is_map(pkg_roots)) {
         let slash = text_find(spec, "/");
         let pkg_name = spec;
         if ((slash > 0)) {
@@ -2388,28 +2398,28 @@ function modules_resolve_import_multi(base = 0, spec = 0, libs_root = 0, extra_l
             if ((slash > 0)) {
                 let $t13$13 = (slash + 1);
                 let rest = text_slice(spec, $t13$13, text_length(spec));
-                if ((!text_ends_with(rest, ".mini"))) {
+                if ((!ends_with(rest, ".mini"))) {
                     rest = (rest + ".mini");
                 }
-                return path_normalize(path_join(pkg_dir, rest));
+                return normalize(core_path__join(pkg_dir, rest));
             }
-            let idx_cand = path_normalize(path_join(pkg_dir, "index.mini"));
+            let idx_cand = normalize(core_path__join(pkg_dir, "index.mini"));
             if (modules_candidate_exists(idx_cand, sources, read_disk)) {
                 return idx_cand;
             }
-            return path_normalize(path_join(pkg_dir, (pkg_name + ".mini")));
+            return normalize(core_path__join(pkg_dir, (pkg_name + ".mini")));
         }
     }
-    if (value_is_list(extra_libs)) {
+    if (is_list(extra_libs)) {
         let i = 0;
         while ((i < (extra_libs).length)) {
             let lib_dir = list_get(extra_libs, i);
             let $sc18$18 = false;
-            if (value_is_text(lib_dir)) {
+            if (core_value__is_text(lib_dir)) {
                 $sc18$18 = (lib_dir !== "");
             }
             if ($sc18$18) {
-                let cand = path_normalize(path_join(lib_dir, resolved));
+                let cand = normalize(core_path__join(lib_dir, resolved));
                 if (modules_candidate_exists(cand, sources, read_disk)) {
                     return cand;
                 }
@@ -2420,14 +2430,14 @@ function modules_resolve_import_multi(base = 0, spec = 0, libs_root = 0, extra_l
     return modules_resolve_import(base, spec, libs_root);
 }
 function modules_read_source(canonical_path = 0, sources = 0, read_disk = 0) {
-    if (value_is_map(sources)) {
+    if (is_map(sources)) {
         if ($mini_bool(map_has(sources, canonical_path))) {
             let found = map_new();
             map_set(found, "ok", true);
             map_set(found, "text", map_get(sources, canonical_path));
             return found;
         }
-        let normalized = path_normalize(canonical_path);
+        let normalized = normalize(canonical_path);
         if ($mini_bool(map_has(sources, normalized))) {
             let found$5 = map_new();
             map_set(found$5, "ok", true);
@@ -2459,7 +2469,7 @@ function modules_function_signature(node = 0) {
     let names = list_new();
     let i = 0;
     while ((i < (params).length)) {
-        list_push_back(names, map_get(list_get(params, i), "name"));
+        push_back(names, map_get(list_get(params, i), "name"));
         i = (i + 1);
     }
     let prefix = "fn ";
@@ -2480,7 +2490,7 @@ function modules_parameter_names(node = 0) {
     let names = list_new();
     let i = 0;
     while ((i < (params).length)) {
-        list_push_back(names, map_get(list_get(params, i), "name"));
+        push_back(names, map_get(list_get(params, i), "name"));
         i = (i + 1);
     }
     return names;
@@ -2497,9 +2507,9 @@ function modules_export_signature(ast_mod = 0) {
         }
         if ((alias !== "")) {
             let $t6$6 = (("imp:" + alias) + "=");
-            list_push_back(parts, ($t6$6 + map_get(imp, "path")));
+            push_back(parts, ($t6$6 + map_get(imp, "path")));
         } else {
-            list_push_back(parts, ("imp:" + map_get(imp, "path")));
+            push_back(parts, ("imp:" + map_get(imp, "path")));
         }
         i = (i + 1);
     }
@@ -2512,14 +2522,14 @@ function modules_export_signature(ast_mod = 0) {
             let ikind = map_get(stmt, "intrinsic_kind");
             let arity = number_to_text((map_get(stmt, "parameters")).length);
             let $t13$13 = (("fn:" + ikind) + ":");
-            list_push_back(parts, ((($t13$13 + map_get(stmt, "name")) + "/") + arity));
+            push_back(parts, ((($t13$13 + map_get(stmt, "name")) + "/") + arity));
         } else {
             let $sc14$14 = false;
             if ((kind === $mini_global($init_11, AST_BINDING, "AST_BINDING"))) {
                 $sc14$14 = $mini_bool(map_get(stmt, "top_level"));
             }
             if ($sc14$14) {
-                list_push_back(parts, ("var:" + map_get(stmt, "name")));
+                push_back(parts, ("var:" + map_get(stmt, "name")));
             }
         }
         j = (j + 1);
@@ -2551,7 +2561,7 @@ function modules_visit(loader = 0, canonical_path = 0, display_name = 0, is_entr
     let lex_diags = list_new();
     let parse_diags = list_new();
     let ast_mod = 0;
-    if (value_is_map(mod_cache)) {
+    if (is_map(mod_cache)) {
         let entries = map_get(mod_cache, "entries");
         if ($mini_bool(map_has(entries, canonical_path))) {
             let cached = map_get(entries, canonical_path);
@@ -2576,7 +2586,7 @@ function modules_visit(loader = 0, canonical_path = 0, display_name = 0, is_entr
         parse_diags = map_get(parsed, "diagnostics");
         ast_mod = map_get(parsed, "module");
         map_set(ast_mod, "file", canonical_path);
-        if (value_is_map(mod_cache)) {
+        if (is_map(mod_cache)) {
             let entries$22 = map_get(mod_cache, "entries");
             let new_sig = modules_export_signature(ast_mod);
             if ($mini_bool(map_has(entries$22, canonical_path))) {
@@ -2602,14 +2612,14 @@ function modules_visit(loader = 0, canonical_path = 0, display_name = 0, is_entr
     while ((i < (lex_diags).length)) {
         let d = list_get(lex_diags, i);
         map_set(d, "file", canonical_path);
-        list_push_back(map_get(loader, "diagnostics"), d);
+        push_back(map_get(loader, "diagnostics"), d);
         i = (i + 1);
     }
     i = 0;
     while ((i < (parse_diags).length)) {
         let d$28 = list_get(parse_diags, i);
         map_set(d$28, "file", canonical_path);
-        list_push_back(map_get(loader, "diagnostics"), d$28);
+        push_back(map_get(loader, "diagnostics"), d$28);
         i = (i + 1);
     }
     map_set(ast_mod, "file", canonical_path);
@@ -2637,7 +2647,7 @@ function modules_visit(loader = 0, canonical_path = 0, display_name = 0, is_entr
         let spec = map_get(imp, "path");
         let target = modules_resolve_import_multi(canonical_path, spec, libs_root, extra_libs, pkg_roots, sources, read_disk);
         map_set(imp, "resolved_path", target);
-        list_push_back(resolved_imports, target);
+        push_back(resolved_imports, target);
         modules_visit(loader, target, spec, false, imp);
         i = (i + 1);
     }
@@ -2655,7 +2665,7 @@ function modules_visit(loader = 0, canonical_path = 0, display_name = 0, is_entr
     map_set(record, "order", mod_order);
     map_set(record, "has_shebang", map_get(ast_mod, "has_shebang"));
     map_set(map_get(loader, "modules"), canonical_path, record);
-    list_push_back(order, canonical_path);
+    push_back(order, canonical_path);
     return 0;
 }
 function modules_build_decl_index(modules_map = 0, order = 0) {
@@ -2707,7 +2717,7 @@ function modules_build_decl_index(modules_map = 0, order = 0) {
                     map_set(functions, name, info);
                     map_set(functions_by_key, qkey, info);
                     map_set(mod_fns, name, info);
-                    list_push_back(declarations, info);
+                    push_back(declarations, info);
                 }
             } else {
                 let $sc22$22 = false;
@@ -2744,7 +2754,7 @@ function modules_build_decl_index(modules_map = 0, order = 0) {
                         if ((!$mini_bool(map_has(mod_globals, name$23)))) {
                             map_set(mod_globals, name$23, info$25);
                         }
-                        list_push_back(declarations, info$25);
+                        push_back(declarations, info$25);
                     }
                 }
             }
@@ -2768,7 +2778,7 @@ function modules_load(entry_path = 0, sources = 0, options = 0) {
     let pkg_roots = map_new();
     let module_cache = 0;
     let display_name = entry_path;
-    if (value_is_map(options)) {
+    if (is_map(options)) {
         if ($mini_bool(map_has(options, "read_disk"))) {
             read_disk = map_get(options, "read_disk");
         }
@@ -2788,7 +2798,7 @@ function modules_load(entry_path = 0, sources = 0, options = 0) {
             display_name = map_get(options, "display_name");
         }
     }
-    let canonical_entry = path_normalize(entry_path);
+    let canonical_entry = normalize(entry_path);
     let loader = map_new();
     map_set(loader, "sources", sources);
     map_set(loader, "read_disk", read_disk);
@@ -2857,7 +2867,7 @@ function check_expression(state = 0, node = 0) {
     let $sc2$2 = true;
     if ((node === 0)) {
     } else {
-        $sc2$2 = (!value_is_map(node));
+        $sc2$2 = (!is_map(node));
     }
     if ($sc2$2) {
         return "unknown";
@@ -2910,7 +2920,7 @@ function check_expression(state = 0, node = 0) {
         for (;;) {
             let $sc14$14 = false;
             if ((cur !== 0)) {
-                $sc14$14 = value_is_map(cur);
+                $sc14$14 = is_map(cur);
             }
             let $sc15$15 = false;
             if ($sc14$14) {
@@ -2918,7 +2928,7 @@ function check_expression(state = 0, node = 0) {
                 $sc15$15 = ($t16$16 === $mini_global($init_20, AST_BINARY, "AST_BINARY"));
             }
             if (!($sc15$15)) break;
-            list_push_back(chain, cur);
+            push_back(chain, cur);
             cur = map_get(cur, "left");
         }
         let left_kind = check_expression(state, cur);
@@ -3249,7 +3259,7 @@ function check_condition(state = 0, node = 0) {
         anchor = map_get(node, "condition_token");
     }
     let $sc4$4 = false;
-    if (value_is_map(cond)) {
+    if (is_map(cond)) {
         let $t5$5 = map_get(cond, "node_kind");
         $sc4$4 = ($t5$5 === $mini_global($init_21, AST_GROUP, "AST_GROUP"));
     }
@@ -3270,7 +3280,7 @@ function check_block(state = 0, block = 0) {
     let $sc2$2 = true;
     if ((block === 0)) {
     } else {
-        $sc2$2 = (!value_is_map(block));
+        $sc2$2 = (!is_map(block));
     }
     if ($sc2$2) {
         return 0;
@@ -3295,7 +3305,7 @@ function check_statement(state = 0, stmt = 0) {
     let $sc2$2 = true;
     if ((stmt === 0)) {
     } else {
-        $sc2$2 = (!value_is_map(stmt));
+        $sc2$2 = (!is_map(stmt));
     }
     if ($sc2$2) {
         return 0;
@@ -3314,7 +3324,7 @@ function check_statement(state = 0, stmt = 0) {
         check_block(state, map_get(stmt, "consequent"));
         if ($mini_bool(map_has(stmt, "alternate"))) {
             let alt = map_get(stmt, "alternate");
-            if (value_is_map(alt)) {
+            if (is_map(alt)) {
                 let $t5$5 = map_get(alt, "node_kind");
                 if (($t5$5 === $mini_global($init_9, AST_IF, "AST_IF"))) {
                     check_statement(state, alt);
@@ -3465,7 +3475,7 @@ function check_statement(state = 0, stmt = 0) {
 function check_program(program = 0, options = 0) {
     let warn = true;
     let $sc3$3 = false;
-    if (value_is_map(options)) {
+    if (is_map(options)) {
         $sc3$3 = $mini_bool(map_has(options, "warn"));
     }
     if ($sc3$3) {
@@ -3690,9 +3700,9 @@ function lower_mangle_name(logical_module = 0, name = 0) {
     while ((i < n)) {
         let ch = text_get(logical_module, i);
         if (text_is_identifier_part(ch)) {
-            list_push_back(out, ch);
+            push_back(out, ch);
         } else {
-            list_push_back(out, "_");
+            push_back(out, "_");
         }
         i = (i + 1);
     }
@@ -3719,7 +3729,7 @@ function lower_kind_hint(node = 0) {
     let $sc1$1 = true;
     if ((node === 0)) {
     } else {
-        $sc1$1 = (!value_is_map(node));
+        $sc1$1 = (!is_map(node));
     }
     let $sc2$2 = true;
     if ($sc1$1) {
@@ -3741,6 +3751,120 @@ function lower_kind_hint(node = 0) {
     }
     return "dyn";
 }
+function lower_host_target_name(logical_module = 0, name = 0) {
+    let $sc2$2 = false;
+    if ((logical_module === "core/io")) {
+        $sc2$2 = (!starts_with(name, "io_"));
+    }
+    if ($sc2$2) {
+        return ("io_" + name);
+    }
+    let $sc3$3 = false;
+    if ((logical_module === "core/list")) {
+        $sc3$3 = (!starts_with(name, "list_"));
+    }
+    if ($sc3$3) {
+        return ("list_" + name);
+    }
+    let $sc4$4 = false;
+    if ((logical_module === "core/map")) {
+        $sc4$4 = (!starts_with(name, "map_"));
+    }
+    if ($sc4$4) {
+        return ("map_" + name);
+    }
+    let $sc5$5 = false;
+    if ((logical_module === "core/text")) {
+        $sc5$5 = (!starts_with(name, "text_"));
+    }
+    if ($sc5$5) {
+        return ("text_" + name);
+    }
+    let $sc6$6 = false;
+    if ((logical_module === "core/number")) {
+        $sc6$6 = (!starts_with(name, "number_"));
+    }
+    if ($sc6$6) {
+        return ("number_" + name);
+    }
+    let $sc7$7 = false;
+    if ((logical_module === "core/value")) {
+        $sc7$7 = (!starts_with(name, "value_"));
+    }
+    if ($sc7$7) {
+        return ("value_" + name);
+    }
+    let $sc8$8 = false;
+    if ((logical_module === "core/file")) {
+        $sc8$8 = (!starts_with(name, "file_"));
+    }
+    if ($sc8$8) {
+        return ("file_" + name);
+    }
+    if ((logical_module === "core/path")) {
+        let $sc9$9 = true;
+        if (starts_with(name, "directory_")) {
+        } else {
+            $sc9$9 = starts_with(name, "path_");
+        }
+        if ($sc9$9) {
+            return name;
+        }
+        return ("path_" + name);
+    }
+    let $sc10$10 = false;
+    if ((logical_module === "core/process")) {
+        $sc10$10 = (!starts_with(name, "process_"));
+    }
+    if ($sc10$10) {
+        return ("process_" + name);
+    }
+    let $sc11$11 = false;
+    if ((logical_module === "core/hash")) {
+        $sc11$11 = (!starts_with(name, "hash_"));
+    }
+    if ($sc11$11) {
+        return ("hash_" + name);
+    }
+    let $sc12$12 = false;
+    if ((logical_module === "core/time")) {
+        $sc12$12 = (!starts_with(name, "time_"));
+    }
+    if ($sc12$12) {
+        return ("time_" + name);
+    }
+    let $sc13$13 = false;
+    if ((logical_module === "core/json")) {
+        $sc13$13 = (!starts_with(name, "json_"));
+    }
+    if ($sc13$13) {
+        return ("json_" + name);
+    }
+    let $sc14$14 = false;
+    if ((logical_module === "core/host")) {
+        $sc14$14 = (!starts_with(name, "host_"));
+    }
+    if ($sc14$14) {
+        return ("host_" + name);
+    }
+    if ((logical_module === "core/display")) {
+        if ((name === "join")) {
+            return "value_join";
+        }
+        if ((name === "to_text")) {
+            return "value_to_text";
+        }
+        return name;
+    }
+    let $sc15$15 = false;
+    if ((logical_module === "util/merge")) {
+        $sc15$15 = (name === "values");
+    }
+    if ($sc15$15) {
+        return "value_merge";
+    }
+    return name;
+}
 function lower_host_key(logical_module = 0, name = 0) {
     return ((logical_module + "::") + name);
 }
@@ -3755,17 +3879,30 @@ function lower_is_host_function(fn_info = 0, reference_mode$1 = 0, host_override
     }
     let $sc5$5 = false;
     if ($sc4$4) {
-        $sc5$5 = value_is_map(host_overrides);
+        $sc5$5 = is_map(host_overrides);
     }
     if ($sc5$5) {
+        let logical = map_get(fn_info, "logical_module");
         let name = map_get(fn_info, "name");
-        let key = lower_host_key(map_get(fn_info, "logical_module"), name);
-        let $sc8$8 = true;
+        let host_sym = lower_host_target_name(logical, name);
+        let key = lower_host_key(logical, name);
+        let key_sym = lower_host_key(logical, host_sym);
+        let $sc11$11 = true;
         if ($mini_bool(map_has(host_overrides, key))) {
         } else {
-            $sc8$8 = $mini_bool(map_has(host_overrides, name));
+            $sc11$11 = $mini_bool(map_has(host_overrides, key_sym));
         }
-        if ($sc8$8) {
+        let $sc12$12 = true;
+        if ($sc11$11) {
+        } else {
+            $sc12$12 = $mini_bool(map_has(host_overrides, host_sym));
+        }
+        let $sc13$13 = true;
+        if ($sc12$12) {
+        } else {
+            $sc13$13 = $mini_bool(map_has(host_overrides, name));
+        }
+        if ($sc13$13) {
             return true;
         }
     }
@@ -3794,7 +3931,7 @@ function lower_is_leaf(expr = 0) {
 function lower_alloc_local(fn_ctx = 0, name = 0) {
     let slot = map_get(fn_ctx, "local_count");
     map_set(fn_ctx, "local_count", (slot + 1));
-    list_push_back(map_get(fn_ctx, "local_names"), name);
+    push_back(map_get(fn_ctx, "local_names"), name);
     return slot;
 }
 function lower_hoist_temp(fn_ctx = 0, expr = 0, out_stmts = 0) {
@@ -3802,14 +3939,14 @@ function lower_hoist_temp(fn_ctx = 0, expr = 0, out_stmts = 0) {
         return expr;
     }
     let slot = lower_alloc_local(fn_ctx, ("$t" + number_to_text(map_get(fn_ctx, "local_count"))));
-    list_push_back(out_stmts, mir_decl_local(slot, list_get(map_get(fn_ctx, "local_names"), slot), expr));
+    push_back(out_stmts, mir_decl_local(slot, list_get(map_get(fn_ctx, "local_names"), slot), expr));
     return mir_local(slot);
 }
 function lower_mark_expr(reach = 0, node = 0) {
     let $sc2$2 = true;
     if ((node === 0)) {
     } else {
-        $sc2$2 = (!value_is_map(node));
+        $sc2$2 = (!is_map(node));
     }
     if ($sc2$2) {
         return 0;
@@ -3829,7 +3966,7 @@ function lower_mark_expr(reach = 0, node = 0) {
         for (;;) {
             let $sc6$6 = false;
             if ((cur !== 0)) {
-                $sc6$6 = value_is_map(cur);
+                $sc6$6 = is_map(cur);
             }
             let $sc7$7 = false;
             if ($sc6$6) {
@@ -3837,7 +3974,7 @@ function lower_mark_expr(reach = 0, node = 0) {
                 $sc7$7 = ($t8$8 === $mini_global($init_20, AST_BINARY, "AST_BINARY"));
             }
             if (!($sc7$7)) break;
-            list_push_back(chain, cur);
+            push_back(chain, cur);
             cur = map_get(cur, "left");
         }
         lower_mark_expr(reach, cur);
@@ -3869,7 +4006,7 @@ function lower_mark_stmt(reach = 0, stmt = 0) {
     let $sc2$2 = true;
     if ((stmt === 0)) {
     } else {
-        $sc2$2 = (!value_is_map(stmt));
+        $sc2$2 = (!is_map(stmt));
     }
     if ($sc2$2) {
         return 0;
@@ -3926,16 +4063,17 @@ function lower_mark_function_key(reach = 0, qkey = 0) {
     let is_host = lower_is_host_function(fn_info, $t5$5, map_get(reach, "host_overrides"));
     if (is_host) {
         let host_set = map_get(reach, "host_set");
-        let hkey = lower_host_key(map_get(fn_info, "canonical_module"), name);
+        let host_sym = lower_host_target_name(map_get(fn_info, "logical_module"), name);
+        let hkey = lower_host_key(map_get(fn_info, "canonical_module"), host_sym);
         if ((!$mini_bool(map_has(host_set, hkey)))) {
             map_set(host_set, hkey, true);
             let hrec = map_new();
-            map_set(hrec, "name", name);
+            map_set(hrec, "name", host_sym);
             map_set(hrec, "canonical_module", map_get(fn_info, "canonical_module"));
             map_set(hrec, "logical_module", map_get(fn_info, "logical_module"));
             map_set(hrec, "intrinsic_kind", map_get(fn_info, "intrinsic_kind"));
             map_set(hrec, "arity", map_get(fn_info, "arity"));
-            list_push_back(map_get(reach, "host_calls"), hrec);
+            push_back(map_get(reach, "host_calls"), hrec);
         }
         return 0;
     }
@@ -3979,7 +4117,7 @@ function lower_expr_binary_chain(ctx = 0, fn_ctx = 0, chain = 0, leaf_node = 0, 
         }
         let i = 0;
         while ((i < (right_stmts).length)) {
-            list_push_back(out_stmts, list_get(right_stmts, i));
+            push_back(out_stmts, list_get(right_stmts, i));
             i = (i + 1);
         }
         let $t15$15 = lower_kind_hint(left_node);
@@ -4069,13 +4207,13 @@ function lower_expr(ctx = 0, fn_ctx = 0, node = 0, out_stmts = 0) {
             if ((lower_kind_hint(right_node) !== "bool")) {
                 rhs_expr = mir_check_bool(rhs_expr);
             }
-            list_push_back(rhs_stmts, mir_set_local(res_slot, rhs_expr));
+            push_back(rhs_stmts, mir_set_local(res_slot, rhs_expr));
             if ((op === "&&")) {
-                list_push_back(out_stmts, mir_decl_local(res_slot, res_name, mir_const("boolean", false)));
-                list_push_back(out_stmts, mir_if(lhs_expr, lhs_hint, rhs_stmts, list_new()));
+                push_back(out_stmts, mir_decl_local(res_slot, res_name, mir_const("boolean", false)));
+                push_back(out_stmts, mir_if(lhs_expr, lhs_hint, rhs_stmts, list_new()));
             } else {
-                list_push_back(out_stmts, mir_decl_local(res_slot, res_name, mir_const("boolean", true)));
-                list_push_back(out_stmts, mir_if(lhs_expr, lhs_hint, list_new(), rhs_stmts));
+                push_back(out_stmts, mir_decl_local(res_slot, res_name, mir_const("boolean", true)));
+                push_back(out_stmts, mir_if(lhs_expr, lhs_hint, list_new(), rhs_stmts));
             }
             return mir_local(res_slot);
         }
@@ -4084,7 +4222,7 @@ function lower_expr(ctx = 0, fn_ctx = 0, node = 0, out_stmts = 0) {
         for (;;) {
             let $sc34$34 = false;
             if ((cur !== 0)) {
-                $sc34$34 = value_is_map(cur);
+                $sc34$34 = is_map(cur);
             }
             let $sc35$35 = false;
             if ($sc34$34) {
@@ -4107,7 +4245,7 @@ function lower_expr(ctx = 0, fn_ctx = 0, node = 0, out_stmts = 0) {
                     }
                 }
             }
-            list_push_back(chain, cur);
+            push_back(chain, cur);
             cur = map_get(cur, "left");
         }
         return lower_expr_binary_chain(ctx, fn_ctx, chain, cur, out_stmts);
@@ -4129,11 +4267,14 @@ function lower_expr(ctx = 0, fn_ctx = 0, node = 0, out_stmts = 0) {
         let $t46$46 = map_get(ctx, "reference");
         let is_host = lower_is_host_function(fn_info, $t46$46, map_get(ctx, "host_overrides"));
         let target_callee = callee;
-        if ((!is_host)) {
+        if (is_host) {
+            let $t49$49 = map_get(fn_info, "logical_module");
+            target_callee = lower_host_target_name($t49$49, map_get(fn_info, "name"));
+        } else {
             let fn_mir_names = map_get(ctx, "fn_mir_names");
-            let qkey$50 = map_get(fn_info, "qkey");
-            if ($mini_bool(map_has(fn_mir_names, qkey$50))) {
-                target_callee = map_get(fn_mir_names, qkey$50);
+            let qkey$51 = map_get(fn_info, "qkey");
+            if ($mini_bool(map_has(fn_mir_names, qkey$51))) {
+                target_callee = map_get(fn_mir_names, qkey$51);
             }
         }
         let args = map_get(node, "arguments");
@@ -4145,36 +4286,36 @@ function lower_expr(ctx = 0, fn_ctx = 0, node = 0, out_stmts = 0) {
         while ((i < arg_count)) {
             let a_stmts = list_new();
             let a_expr = lower_expr(ctx, fn_ctx, list_get(args, i), a_stmts);
-            let $sc59$59 = true;
+            let $sc60$60 = true;
             if (((a_stmts).length > 0)) {
             } else {
-                $sc59$59 = (!lower_is_leaf(a_expr));
+                $sc60$60 = (!lower_is_leaf(a_expr));
             }
-            if ($sc59$59) {
+            if ($sc60$60) {
                 last_impure = i;
             }
-            list_push_back(arg_stmts_list, a_stmts);
-            list_push_back(arg_exprs, a_expr);
+            push_back(arg_stmts_list, a_stmts);
+            push_back(arg_exprs, a_expr);
             i = (i + 1);
         }
         let final_args = list_new();
         i = 0;
         while ((i < arg_count)) {
-            let a_stmts$61 = list_get(arg_stmts_list, i);
+            let a_stmts$62 = list_get(arg_stmts_list, i);
             let s = 0;
-            while ((s < (a_stmts$61).length)) {
-                list_push_back(out_stmts, list_get(a_stmts$61, s));
+            while ((s < (a_stmts$62).length)) {
+                push_back(out_stmts, list_get(a_stmts$62, s));
                 s = (s + 1);
             }
-            let a_expr$63 = list_get(arg_exprs, i);
-            let $sc64$64 = false;
+            let a_expr$64 = list_get(arg_exprs, i);
+            let $sc65$65 = false;
             if ((i < last_impure)) {
-                $sc64$64 = (!lower_is_leaf(a_expr$63));
+                $sc65$65 = (!lower_is_leaf(a_expr$64));
             }
-            if ($sc64$64) {
-                a_expr$63 = lower_hoist_temp(fn_ctx, a_expr$63, out_stmts);
+            if ($sc65$65) {
+                a_expr$64 = lower_hoist_temp(fn_ctx, a_expr$64, out_stmts);
             }
-            list_push_back(final_args, a_expr$63);
+            push_back(final_args, a_expr$64);
             i = (i + 1);
         }
         return mir_call(target_callee, map_get(fn_info, "logical_module"), final_args, is_host);
@@ -4196,13 +4337,13 @@ function lower_block(ctx = 0, fn_ctx = 0, block = 0) {
 }
 function lower_with_line(mir_stmt = 0, ast_stmt = 0) {
     let $sc2$2 = false;
-    if (value_is_map(ast_stmt)) {
+    if (is_map(ast_stmt)) {
         $sc2$2 = $mini_bool(map_has(ast_stmt, "line"));
     }
     if ($sc2$2) {
         let line = map_get(ast_stmt, "line");
         let $sc4$4 = false;
-        if (value_is_number(line)) {
+        if (is_number(line)) {
             $sc4$4 = (line > 0);
         }
         if ($sc4$4) {
@@ -4230,14 +4371,14 @@ function lower_stmt(ctx = 0, fn_ctx = 0, stmt = 0, out_stmts = 0, at_top_level =
         }
         if ($sc9$9) {
             let gid = lower_resolve_global_id(ctx, map_get(fn_ctx, "current_module"), name);
-            list_push_back(out_stmts, lower_with_line(mir_set_global(gid, init_expr), stmt));
+            push_back(out_stmts, lower_with_line(mir_set_global(gid, init_expr), stmt));
             let $t11$11 = map_get(ctx, "initialized_globals");
             map_set($t11$11, number_to_text(gid), true);
             return 0;
         }
         let slot = lower_alloc_local(fn_ctx, name);
         map_set(map_get(fn_ctx, "locals"), name, slot);
-        list_push_back(out_stmts, lower_with_line(mir_decl_local(slot, name, init_expr), stmt));
+        push_back(out_stmts, lower_with_line(mir_decl_local(slot, name, init_expr), stmt));
         return 0;
     }
     if ((kind === $mini_global($init_12, AST_ASSIGNMENT, "AST_ASSIGNMENT"))) {
@@ -4245,10 +4386,10 @@ function lower_stmt(ctx = 0, fn_ctx = 0, stmt = 0, out_stmts = 0, at_top_level =
         let val_expr = lower_expr(ctx, fn_ctx, map_get(stmt, "value"), out_stmts);
         let locals = map_get(fn_ctx, "locals");
         if ($mini_bool(map_has(locals, name$13))) {
-            list_push_back(out_stmts, lower_with_line(mir_set_local(map_get(locals, name$13), val_expr), stmt));
+            push_back(out_stmts, lower_with_line(mir_set_local(map_get(locals, name$13), val_expr), stmt));
         } else {
             let gid$16 = lower_resolve_global_id(ctx, map_get(fn_ctx, "current_module"), name$13);
-            list_push_back(out_stmts, lower_with_line(mir_set_global(gid$16, val_expr), stmt));
+            push_back(out_stmts, lower_with_line(mir_set_global(gid$16, val_expr), stmt));
             if ($mini_bool(at_top_level)) {
                 let $t17$17 = map_get(ctx, "initialized_globals");
                 map_set($t17$17, number_to_text(gid$16), true);
@@ -4258,12 +4399,12 @@ function lower_stmt(ctx = 0, fn_ctx = 0, stmt = 0, out_stmts = 0, at_top_level =
     }
     if ((kind === $mini_global($init_13, AST_CALL_STATEMENT, "AST_CALL_STATEMENT"))) {
         let call_expr = lower_expr(ctx, fn_ctx, map_get(stmt, "expression"), out_stmts);
-        list_push_back(out_stmts, lower_with_line(mir_expr_stmt(call_expr), stmt));
+        push_back(out_stmts, lower_with_line(mir_expr_stmt(call_expr), stmt));
         return 0;
     }
     if ((kind === $mini_global($init_8, AST_RETURN, "AST_RETURN"))) {
         let val_expr$19 = lower_expr(ctx, fn_ctx, map_get(stmt, "value"), out_stmts);
-        list_push_back(out_stmts, lower_with_line(mir_return(val_expr$19), stmt));
+        push_back(out_stmts, lower_with_line(mir_return(val_expr$19), stmt));
         return 0;
     }
     if ((kind === $mini_global($init_9, AST_IF, "AST_IF"))) {
@@ -4274,7 +4415,7 @@ function lower_stmt(ctx = 0, fn_ctx = 0, stmt = 0, out_stmts = 0, at_top_level =
         let else_body = list_new();
         if ($mini_bool(map_has(stmt, "alternate"))) {
             let alt = map_get(stmt, "alternate");
-            if (value_is_map(alt)) {
+            if (is_map(alt)) {
                 let $t26$26 = map_get(alt, "node_kind");
                 if (($t26$26 === $mini_global($init_9, AST_IF, "AST_IF"))) {
                     lower_stmt(ctx, fn_ctx, alt, else_body, false);
@@ -4283,7 +4424,7 @@ function lower_stmt(ctx = 0, fn_ctx = 0, stmt = 0, out_stmts = 0, at_top_level =
                 }
             }
         }
-        list_push_back(out_stmts, lower_with_line(mir_if(cond_expr, cond_hint, then_body, else_body), stmt));
+        push_back(out_stmts, lower_with_line(mir_if(cond_expr, cond_hint, then_body, else_body), stmt));
         return 0;
     }
     if ((kind === $mini_global($init_10, AST_WHILE, "AST_WHILE"))) {
@@ -4292,7 +4433,7 @@ function lower_stmt(ctx = 0, fn_ctx = 0, stmt = 0, out_stmts = 0, at_top_level =
         let cond_expr$29 = lower_expr(ctx, fn_ctx, cond_node$27, cond_prelude);
         let cond_hint$30 = lower_kind_hint(cond_node$27);
         let body = lower_block(ctx, fn_ctx, map_get(stmt, "body"));
-        list_push_back(out_stmts, lower_with_line(mir_while(cond_prelude, cond_expr$29, cond_hint$30, body), stmt));
+        push_back(out_stmts, lower_with_line(mir_while(cond_prelude, cond_expr$29, cond_hint$30, body), stmt));
         return 0;
     }
     return 0;
@@ -4321,7 +4462,7 @@ function lower_function(ctx = 0, fn_info = 0) {
         $sc9$9 = ($t10$10 !== $mini_global($init_29, MIR_RETURN, "MIR_RETURN"));
     }
     if ($sc9$9) {
-        list_push_back(body, mir_return(mir_const("number", "0")));
+        push_back(body, mir_return(mir_const("number", "0")));
     }
     let mir_name = map_get(fn_info, "name");
     let fn_mir_names = map_get(ctx, "fn_mir_names");
@@ -4348,13 +4489,13 @@ function lower_program(checked = 0, options = 0) {
     let host_overrides = map_new();
     let keep_all = false;
     let export_fns = list_new();
-    if (value_is_map(options)) {
+    if (is_map(options)) {
         if ($mini_bool(map_has(options, "reference"))) {
             reference_mode$2 = map_get(options, "reference");
         }
         let $sc6$6 = false;
         if ($mini_bool(map_has(options, "host_overrides"))) {
-            $sc6$6 = value_is_map(map_get(options, "host_overrides"));
+            $sc6$6 = is_map(map_get(options, "host_overrides"));
         }
         if ($sc6$6) {
             host_overrides = map_get(options, "host_overrides");
@@ -4364,7 +4505,7 @@ function lower_program(checked = 0, options = 0) {
         }
         let $sc7$7 = false;
         if ($mini_bool(map_has(options, "export_fns"))) {
-            $sc7$7 = value_is_list(map_get(options, "export_fns"));
+            $sc7$7 = is_list(map_get(options, "export_fns"));
         }
         if ($sc7$7) {
             export_fns = map_get(options, "export_fns");
@@ -4412,7 +4553,7 @@ function lower_program(checked = 0, options = 0) {
                     map_set(g, "file_order", m);
                     map_set(g, "canonical_module", canonical);
                     map_set(g, "needs_init_guard", false);
-                    list_push_back(globals, g);
+                    push_back(globals, g);
                     map_set(global_ids_by_key, qkey, gid);
                 }
             }
@@ -4451,7 +4592,7 @@ function lower_program(checked = 0, options = 0) {
     let entry_rec = map_get(modules_map, entry_module);
     let $sc41$41 = false;
     if ((entry_rec !== 0)) {
-        $sc41$41 = value_is_map(entry_rec);
+        $sc41$41 = is_map(entry_rec);
     }
     if ($sc41$41) {
         let entry_body = map_get(map_get(entry_rec, "ast"), "body");
@@ -4493,7 +4634,7 @@ function lower_program(checked = 0, options = 0) {
         }
         ef_i = (ef_i + 1);
     }
-    let play_hooks = list_of("canvas_on_init", "canvas_on_update", "canvas_on_key_down", "canvas_on_key_up", "canvas_on_pointer_move", "canvas_on_pointer_down", "canvas_on_pointer_up", "canvas_get_width", "canvas_get_height", "canvas_get_title", "canvas_get_pixels", "audio_tone_drain", "app_run");
+    let play_hooks = core_list__of("canvas_on_init", "canvas_on_update", "canvas_on_key_down", "canvas_on_key_up", "canvas_on_pointer_move", "canvas_on_pointer_down", "canvas_on_pointer_up", "canvas_get_width", "canvas_get_height", "canvas_get_title", "canvas_get_pixels", "audio_tone_drain", "app_run");
     let play_hook_set = map_new();
     let h_i = 0;
     while ((h_i < (play_hooks).length)) {
@@ -4504,22 +4645,41 @@ function lower_program(checked = 0, options = 0) {
         }
         h_i = (h_i + 1);
     }
+    let play_mod_hooks = map_new();
+    map_set(play_mod_hooks, "extra/canvas::get_width", "canvas_get_width");
+    map_set(play_mod_hooks, "extra/canvas::get_height", "canvas_get_height");
+    map_set(play_mod_hooks, "extra/canvas::get_title", "canvas_get_title");
+    map_set(play_mod_hooks, "extra/canvas::get_pixels", "canvas_get_pixels");
+    map_set(play_mod_hooks, "extra/audio::tone_drain", "audio_tone_drain");
+    let d_h = 0;
+    let all_decls_pre = map_get(decl_index, "declarations");
+    while ((d_h < (all_decls_pre).length)) {
+        let d = list_get(all_decls_pre, d_h);
+        if ((map_get(d, "kind") === "function")) {
+            let $t61$61 = (map_get(d, "logical_module") + "::");
+            let lkey = ($t61$61 + map_get(d, "name"));
+            if ($mini_bool(map_has(play_mod_hooks, lkey))) {
+                lower_mark_function_key(reach, map_get(d, "qkey"));
+            }
+        }
+        d_h = (d_h + 1);
+    }
     if (keep_all) {
         let all_decls = map_get(decl_index, "declarations");
         let d_i = 0;
         while ((d_i < (all_decls).length)) {
-            let d = list_get(all_decls, d_i);
-            if ((map_get(d, "kind") === "function")) {
-                lower_mark_function_key(reach, map_get(d, "qkey"));
+            let d$65 = list_get(all_decls, d_i);
+            if ((map_get(d$65, "kind") === "function")) {
+                lower_mark_function_key(reach, map_get(d$65, "qkey"));
             }
             d_i = (d_i + 1);
         }
     }
-    let all_decls$60 = map_get(decl_index, "declarations");
+    let all_decls$66 = map_get(decl_index, "declarations");
     let fn_name_counts = map_new();
-    let d_i$62 = 0;
-    while ((d_i$62 < (all_decls$60).length)) {
-        let decl = list_get(all_decls$60, d_i$62);
+    let d_i$68 = 0;
+    while ((d_i$68 < (all_decls$66).length)) {
+        let decl = list_get(all_decls$66, d_i$68);
         if ((map_get(decl, "kind") === "function")) {
             let fname = map_get(decl, "name");
             if ($mini_bool(map_has(fn_name_counts, fname))) {
@@ -4528,39 +4688,44 @@ function lower_program(checked = 0, options = 0) {
                 map_set(fn_name_counts, fname, 1);
             }
         }
-        d_i$62 = (d_i$62 + 1);
+        d_i$68 = (d_i$68 + 1);
     }
     let fn_mir_names = map_new();
-    d_i$62 = 0;
-    while ((d_i$62 < (all_decls$60).length)) {
-        let decl$66 = list_get(all_decls$60, d_i$62);
-        if ((map_get(decl$66, "kind") === "function")) {
-            let fname$67 = map_get(decl$66, "name");
-            let qkey$68 = map_get(decl$66, "qkey");
-            let canon = map_get(decl$66, "canonical_module");
-            let logical$70 = map_get(decl$66, "logical_module");
-            let $sc71$71 = true;
-            if ((map_get(fn_name_counts, fname$67) === 1)) {
+    d_i$68 = 0;
+    while ((d_i$68 < (all_decls$66).length)) {
+        let decl$72 = list_get(all_decls$66, d_i$68);
+        if ((map_get(decl$72, "kind") === "function")) {
+            let fname$73 = map_get(decl$72, "name");
+            let qkey$74 = map_get(decl$72, "qkey");
+            let canon = map_get(decl$72, "canonical_module");
+            let logical$76 = map_get(decl$72, "logical_module");
+            let lkey$77 = ((logical$76 + "::") + fname$73);
+            if ($mini_bool(map_has(play_mod_hooks, lkey$77))) {
+                map_set(fn_mir_names, qkey$74, map_get(play_mod_hooks, lkey$77));
             } else {
-                $sc71$71 = (canon === entry_module);
-            }
-            let $sc72$72 = true;
-            if ($sc71$71) {
-            } else {
-                $sc72$72 = $mini_bool(map_has(export_set, fname$67));
-            }
-            let $sc73$73 = true;
-            if ($sc72$72) {
-            } else {
-                $sc73$73 = $mini_bool(map_has(play_hook_set, fname$67));
-            }
-            if ($sc73$73) {
-                map_set(fn_mir_names, qkey$68, fname$67);
-            } else {
-                map_set(fn_mir_names, qkey$68, lower_mangle_name(logical$70, fname$67));
+                let $sc78$78 = true;
+                if ((map_get(fn_name_counts, fname$73) === 1)) {
+                } else {
+                    $sc78$78 = (canon === entry_module);
+                }
+                let $sc79$79 = true;
+                if ($sc78$78) {
+                } else {
+                    $sc79$79 = $mini_bool(map_has(export_set, fname$73));
+                }
+                let $sc80$80 = true;
+                if ($sc79$79) {
+                } else {
+                    $sc80$80 = $mini_bool(map_has(play_hook_set, fname$73));
+                }
+                if ($sc80$80) {
+                    map_set(fn_mir_names, qkey$74, fname$73);
+                } else {
+                    map_set(fn_mir_names, qkey$74, lower_mangle_name(logical$76, fname$73));
+                }
             }
         }
-        d_i$62 = (d_i$62 + 1);
+        d_i$68 = (d_i$68 + 1);
     }
     let ctx = map_new();
     map_set(ctx, "functions", functions);
@@ -4575,55 +4740,55 @@ function lower_program(checked = 0, options = 0) {
     let mir_functions = list_new();
     let reachable_map = map_get(reach, "reachable");
     let emitted_fns = map_new();
-    d_i$62 = 0;
-    while ((d_i$62 < (all_decls$60).length)) {
-        let decl$78 = list_get(all_decls$60, d_i$62);
-        if ((map_get(decl$78, "kind") === "function")) {
-            let qkey$79 = map_get(decl$78, "qkey");
-            let $sc80$80 = false;
-            if ($mini_bool(map_has(reachable_map, qkey$79))) {
-                $sc80$80 = (!$mini_bool(map_has(emitted_fns, qkey$79)));
+    d_i$68 = 0;
+    while ((d_i$68 < (all_decls$66).length)) {
+        let decl$85 = list_get(all_decls$66, d_i$68);
+        if ((map_get(decl$85, "kind") === "function")) {
+            let qkey$86 = map_get(decl$85, "qkey");
+            let $sc87$87 = false;
+            if ($mini_bool(map_has(reachable_map, qkey$86))) {
+                $sc87$87 = (!$mini_bool(map_has(emitted_fns, qkey$86)));
             }
-            if ($sc80$80) {
-                map_set(emitted_fns, qkey$79, true);
-                list_push_back(mir_functions, lower_function(ctx, map_get(functions_by_key, qkey$79)));
+            if ($sc87$87) {
+                map_set(emitted_fns, qkey$86, true);
+                push_back(mir_functions, lower_function(ctx, map_get(functions_by_key, qkey$86)));
             }
         }
-        d_i$62 = (d_i$62 + 1);
+        d_i$68 = (d_i$68 + 1);
     }
     let init_order = list_new();
     m = 0;
     while ((m < (order).length)) {
-        let canonical$82 = list_get(order, m);
-        let rec$83 = map_get(modules_map, canonical$82);
-        let body$84 = map_get(map_get(rec$83, "ast"), "body");
+        let canonical$89 = list_get(order, m);
+        let rec$90 = map_get(modules_map, canonical$89);
+        let body$91 = map_get(map_get(rec$90, "ast"), "body");
         let fn_ctx = map_new();
         map_set(fn_ctx, "local_count", 0);
         map_set(fn_ctx, "local_names", list_new());
         map_set(fn_ctx, "locals", map_new());
         map_set(fn_ctx, "is_init", true);
-        map_set(fn_ctx, "current_module", canonical$82);
+        map_set(fn_ctx, "current_module", canonical$89);
         let init_stmts = list_new();
-        let s$87 = 0;
-        while ((s$87 < (body$84).length)) {
-            let stmt$88 = list_get(body$84, s$87);
-            let kind$89 = map_get(stmt$88, "node_kind");
-            let $sc90$90 = false;
-            if ((kind$89 !== $mini_global($init_7, AST_FUNCTION, "AST_FUNCTION"))) {
-                $sc90$90 = (kind$89 !== $mini_global($init_5, AST_IMPORT, "AST_IMPORT"));
+        let s$94 = 0;
+        while ((s$94 < (body$91).length)) {
+            let stmt$95 = list_get(body$91, s$94);
+            let kind$96 = map_get(stmt$95, "node_kind");
+            let $sc97$97 = false;
+            if ((kind$96 !== $mini_global($init_7, AST_FUNCTION, "AST_FUNCTION"))) {
+                $sc97$97 = (kind$96 !== $mini_global($init_5, AST_IMPORT, "AST_IMPORT"));
             }
-            if ($sc90$90) {
-                lower_stmt(ctx, fn_ctx, stmt$88, init_stmts, true);
+            if ($sc97$97) {
+                lower_stmt(ctx, fn_ctx, stmt$95, init_stmts, true);
             }
-            s$87 = (s$87 + 1);
+            s$94 = (s$94 + 1);
         }
         if (((init_stmts).length > 0)) {
             let init_name = ("$file_init_" + number_to_text(m));
-            list_push_back(init_stmts, mir_return(mir_const("number", "0")));
+            push_back(init_stmts, mir_return(mir_const("number", "0")));
             let init_fn = map_new();
             map_set(init_fn, "name", init_name);
-            map_set(init_fn, "canonical_module", canonical$82);
-            map_set(init_fn, "logical_module", map_get(rec$83, "logical_path"));
+            map_set(init_fn, "canonical_module", canonical$89);
+            map_set(init_fn, "logical_module", map_get(rec$90, "logical_path"));
             map_set(init_fn, "intrinsic_kind", "none");
             map_set(init_fn, "params", list_new());
             map_set(init_fn, "param_count", 0);
@@ -4632,8 +4797,8 @@ function lower_program(checked = 0, options = 0) {
             map_set(init_fn, "captures_args", false);
             map_set(init_fn, "is_init", true);
             map_set(init_fn, "body", init_stmts);
-            list_push_back(mir_functions, init_fn);
-            list_push_back(init_order, init_name);
+            push_back(mir_functions, init_fn);
+            push_back(init_order, init_name);
         }
         m = (m + 1);
     }
@@ -4996,7 +5161,7 @@ function emit_js_build_slot_names(fn_rec = 0, reserved_names = 0) {
             }
         } else {
             let $sc12$12 = true;
-            if (text_starts_with(raw, "$")) {
+            if (starts_with(raw, "$")) {
             } else {
                 $sc12$12 = $mini_bool(map_has(reserved_names, chosen));
             }
@@ -5011,7 +5176,7 @@ function emit_js_build_slot_names(fn_rec = 0, reserved_names = 0) {
             }
         }
         map_set(used, chosen, true);
-        list_push_back(slot_names, chosen);
+        push_back(slot_names, chosen);
         i = (i + 1);
     }
     return slot_names;
@@ -5020,7 +5185,7 @@ function emit_js_indent(depth = 0) {
     let parts = list_new();
     let i = 0;
     while ((i < depth)) {
-        list_push_back(parts, "    ");
+        push_back(parts, "    ");
         i = (i + 1);
     }
     return list_join("", parts);
@@ -5052,11 +5217,11 @@ function emit_js_replace(source = 0, needle = 0, replacement = 0) {
     while ((pos < slen)) {
         let found = text_find_from(source, needle, pos);
         if ((found < 0)) {
-            list_push_back(parts, text_slice(source, pos, slen));
+            push_back(parts, text_slice(source, pos, slen));
             return list_join("", parts);
         }
-        list_push_back(parts, text_slice(source, pos, found));
-        list_push_back(parts, replacement);
+        push_back(parts, text_slice(source, pos, found));
+        push_back(parts, replacement);
         pos = (found + nlen);
     }
     return list_join("", parts);
@@ -5086,7 +5251,7 @@ function emit_js_expr(ctx = 0, expr = 0, slot_names = 0) {
             return "false";
         }
         if ((k === "number")) {
-            if (text_starts_with(v, "-")) {
+            if (starts_with(v, "-")) {
                 return (("(" + v) + ")");
             }
             return v;
@@ -5130,7 +5295,7 @@ function emit_js_expr(ctx = 0, expr = 0, slot_names = 0) {
         for (;;) {
             let $sc12$12 = false;
             if ((cur !== 0)) {
-                $sc12$12 = value_is_map(cur);
+                $sc12$12 = is_map(cur);
             }
             let $sc13$13 = false;
             if ($sc12$12) {
@@ -5138,7 +5303,7 @@ function emit_js_expr(ctx = 0, expr = 0, slot_names = 0) {
                 $sc13$13 = ($t14$14 === $mini_global($init_35, MIR_BINARY, "MIR_BINARY"));
             }
             if (!($sc13$13)) break;
-            list_push_back(chain, cur);
+            push_back(chain, cur);
             cur = map_get(cur, "left");
         }
         let acc = emit_js_expr(ctx, cur, slot_names);
@@ -5160,7 +5325,7 @@ function emit_js_expr(ctx = 0, expr = 0, slot_names = 0) {
         let arg_strs = list_new();
         let i = 0;
         while ((i < (args).length)) {
-            list_push_back(arg_strs, emit_js_expr(ctx, list_get(args, i), slot_names));
+            push_back(arg_strs, emit_js_expr(ctx, list_get(args, i), slot_names));
             i = (i + 1);
         }
         if ($mini_bool(map_get(expr, "is_host"))) {
@@ -5189,29 +5354,29 @@ function emit_js_stmts(ctx = 0, stmts = 0, slot_names = 0, depth = 0, out = 0) {
         if ((op === $mini_global($init_23, MIR_DECL_LOCAL, "MIR_DECL_LOCAL"))) {
             let sname = list_get(slot_names, map_get(stmt, "slot"));
             let init_js = emit_js_expr(ctx, map_get(stmt, "init"), slot_names);
-            list_push_back(out, (((((pad + "let ") + sname) + " = ") + init_js) + ";"));
+            push_back(out, (((((pad + "let ") + sname) + " = ") + init_js) + ";"));
         } else {
             if ((op === $mini_global($init_24, MIR_SET_LOCAL, "MIR_SET_LOCAL"))) {
                 let sname$13 = list_get(slot_names, map_get(stmt, "slot"));
                 let val_js = emit_js_expr(ctx, map_get(stmt, "value"), slot_names);
-                list_push_back(out, ((((pad + sname$13) + " = ") + val_js) + ";"));
+                push_back(out, ((((pad + sname$13) + " = ") + val_js) + ";"));
             } else {
                 if ((op === $mini_global($init_25, MIR_SET_GLOBAL, "MIR_SET_GLOBAL"))) {
                     let gid = map_get(stmt, "global_id");
                     let gname = list_get(global_names, gid);
                     let val_js$17 = emit_js_expr(ctx, map_get(stmt, "value"), slot_names);
-                    list_push_back(out, ((((pad + gname) + " = ") + val_js$17) + ";"));
+                    push_back(out, ((((pad + gname) + " = ") + val_js$17) + ";"));
                     if ($mini_bool(map_get(list_get(globals, gid), "needs_init_guard"))) {
                         let $t18$18 = (pad + "$init_");
-                        list_push_back(out, (($t18$18 + number_to_text(gid)) + " = true;"));
+                        push_back(out, (($t18$18 + number_to_text(gid)) + " = true;"));
                     }
                 } else {
                     if ((op === $mini_global($init_26, MIR_EXPR, "MIR_EXPR"))) {
-                        list_push_back(out, ((pad + emit_js_expr(ctx, map_get(stmt, "expr"), slot_names)) + ";"));
+                        push_back(out, ((pad + emit_js_expr(ctx, map_get(stmt, "expr"), slot_names)) + ";"));
                     } else {
                         if ((op === $mini_global($init_29, MIR_RETURN, "MIR_RETURN"))) {
                             let $t19$19 = (pad + "return ");
-                            list_push_back(out, (($t19$19 + emit_js_expr(ctx, map_get(stmt, "value"), slot_names)) + ";"));
+                            push_back(out, (($t19$19 + emit_js_expr(ctx, map_get(stmt, "value"), slot_names)) + ";"));
                         } else {
                             if ((op === $mini_global($init_27, MIR_IF, "MIR_IF"))) {
                                 let cond_js = emit_js_expr(ctx, map_get(stmt, "cond"), slot_names);
@@ -5219,15 +5384,15 @@ function emit_js_stmts(ctx = 0, stmts = 0, slot_names = 0, depth = 0, out = 0) {
                                     map_set(ctx, "needs_bool_check", true);
                                     cond_js = (("$mini_bool(" + cond_js) + ")");
                                 }
-                                list_push_back(out, (((pad + "if (") + cond_js) + ") {"));
+                                push_back(out, (((pad + "if (") + cond_js) + ") {"));
                                 let $t21$21 = map_get(stmt, "then_body");
                                 emit_js_stmts(ctx, $t21$21, slot_names, (depth + 1), out);
                                 let else_body = map_get(stmt, "else_body");
                                 if (((else_body).length > 0)) {
-                                    list_push_back(out, (pad + "} else {"));
+                                    push_back(out, (pad + "} else {"));
                                     emit_js_stmts(ctx, else_body, slot_names, (depth + 1), out);
                                 }
-                                list_push_back(out, (pad + "}"));
+                                push_back(out, (pad + "}"));
                             } else {
                                 if ((op === $mini_global($init_28, MIR_WHILE, "MIR_WHILE"))) {
                                     let prelude = map_get(stmt, "cond_prelude");
@@ -5237,17 +5402,17 @@ function emit_js_stmts(ctx = 0, stmts = 0, slot_names = 0, depth = 0, out = 0) {
                                         cond_js$24 = (("$mini_bool(" + cond_js$24) + ")");
                                     }
                                     if (((prelude).length === 0)) {
-                                        list_push_back(out, (((pad + "while (") + cond_js$24) + ") {"));
+                                        push_back(out, (((pad + "while (") + cond_js$24) + ") {"));
                                         let $t25$25 = map_get(stmt, "body");
                                         emit_js_stmts(ctx, $t25$25, slot_names, (depth + 1), out);
-                                        list_push_back(out, (pad + "}"));
+                                        push_back(out, (pad + "}"));
                                     } else {
-                                        list_push_back(out, (pad + "for (;;) {"));
+                                        push_back(out, (pad + "for (;;) {"));
                                         emit_js_stmts(ctx, prelude, slot_names, (depth + 1), out);
-                                        list_push_back(out, (((emit_js_indent((depth + 1)) + "if (!(") + cond_js$24) + ")) break;"));
+                                        push_back(out, (((emit_js_indent((depth + 1)) + "if (!(") + cond_js$24) + ")) break;"));
                                         let $t26$26 = map_get(stmt, "body");
                                         emit_js_stmts(ctx, $t26$26, slot_names, (depth + 1), out);
-                                        list_push_back(out, (pad + "}"));
+                                        push_back(out, (pad + "}"));
                                     }
                                 }
                             }
@@ -5310,39 +5475,39 @@ function emit_js_append_host(emitted = 0, out = 0, logical_module = 0, name = 0,
     }
     if ($sc12$12) {
         map_set(emitted, "$mini_text", true);
-        list_push_back(out, "let $mini_tc_s = \"\", $mini_tc_v = true;");
-        list_push_back(out, "const $mini_tc = new Map();");
-        list_push_back(out, "function $mini_text(s) {");
-        list_push_back(out, "  if (s === $mini_tc_s) return $mini_tc_v;");
-        list_push_back(out, "  const len = s.length;");
-        list_push_back(out, "  if (len < 32) {");
-        list_push_back(out, "    for (let i = 0; i < len; i++) {");
-        list_push_back(out, "      if ((s.charCodeAt(i) & 0xF800) === 0xD800) return Array.from(s);");
-        list_push_back(out, "    }");
-        list_push_back(out, "    return true;");
-        list_push_back(out, "  }");
-        list_push_back(out, "  let v = $mini_tc.get(s);");
-        list_push_back(out, "  if (v === undefined) {");
-        list_push_back(out, "    v = /[\\uD800-\\uDFFF]/.test(s) ? Array.from(s) : true;");
-        list_push_back(out, "    if ($mini_tc.size >= 64) $mini_tc.clear();");
-        list_push_back(out, "    $mini_tc.set(s, v);");
-        list_push_back(out, "  }");
-        list_push_back(out, "  $mini_tc_s = s;");
-        list_push_back(out, "  $mini_tc_v = v;");
-        list_push_back(out, "  return v;");
-        list_push_back(out, "}");
+        push_back(out, "let $mini_tc_s = \"\", $mini_tc_v = true;");
+        push_back(out, "const $mini_tc = new Map();");
+        push_back(out, "function $mini_text(s) {");
+        push_back(out, "  if (s === $mini_tc_s) return $mini_tc_v;");
+        push_back(out, "  const len = s.length;");
+        push_back(out, "  if (len < 32) {");
+        push_back(out, "    for (let i = 0; i < len; i++) {");
+        push_back(out, "      if ((s.charCodeAt(i) & 0xF800) === 0xD800) return Array.from(s);");
+        push_back(out, "    }");
+        push_back(out, "    return true;");
+        push_back(out, "  }");
+        push_back(out, "  let v = $mini_tc.get(s);");
+        push_back(out, "  if (v === undefined) {");
+        push_back(out, "    v = /[\\uD800-\\uDFFF]/.test(s) ? Array.from(s) : true;");
+        push_back(out, "    if ($mini_tc.size >= 64) $mini_tc.clear();");
+        push_back(out, "    $mini_tc.set(s, v);");
+        push_back(out, "  }");
+        push_back(out, "  $mini_tc_s = s;");
+        push_back(out, "  $mini_tc_v = v;");
+        push_back(out, "  return v;");
+        push_back(out, "}");
     }
     map_set(emitted, name, true);
     let lines = emit_js_host_function(logical_module, name, ref_mode);
     if (((lines).length === 0)) {
-        list_push_back(out, (("function " + emit_js_ident(name)) + "() {"));
-        list_push_back(out, (("    throw new Error(" + json_text((name + " requires a host implementation"))) + ");"));
-        list_push_back(out, "}");
+        push_back(out, (("function " + emit_js_ident(name)) + "() {"));
+        push_back(out, (("    throw new Error(" + json_text((name + " requires a host implementation"))) + ");"));
+        push_back(out, "}");
         return 0;
     }
     let i = 0;
     while ((i < (lines).length)) {
-        list_push_back(out, list_get(lines, i));
+        push_back(out, list_get(lines, i));
         i = (i + 1);
     }
     return 0;
@@ -5350,7 +5515,7 @@ function emit_js_append_host(emitted = 0, out = 0, logical_module = 0, name = 0,
 function emit_js_from_mir(mir_program = 0, options = 0) {
     let ref_mode = false;
     let program_only = false;
-    if (value_is_map(options)) {
+    if (is_map(options)) {
         if ($mini_bool(map_has(options, "reference"))) {
             ref_mode = map_get(options, "reference");
         }
@@ -5364,7 +5529,7 @@ function emit_js_from_mir(mir_program = 0, options = 0) {
     let i = 0;
     while ((i < (globals).length)) {
         let gname = emit_js_ident(map_get(list_get(globals, i), "name"));
-        list_push_back(global_names, gname);
+        push_back(global_names, gname);
         map_set(reserved, gname, true);
         i = (i + 1);
     }
@@ -5389,7 +5554,7 @@ function emit_js_from_mir(mir_program = 0, options = 0) {
         let $sc15$15 = true;
         if ((!program_only)) {
         } else {
-            $sc15$15 = text_ends_with(map_get(fn_rec, "canonical_module"), main_source);
+            $sc15$15 = ends_with(map_get(fn_rec, "canonical_module"), main_source);
         }
         let include_fn = $sc15$15;
         if (include_fn) {
@@ -5398,39 +5563,39 @@ function emit_js_from_mir(mir_program = 0, options = 0) {
             let param_defs = list_new();
             let p = 0;
             while ((p < param_count)) {
-                list_push_back(param_defs, (list_get(slot_names, p) + " = 0"));
+                push_back(param_defs, (list_get(slot_names, p) + " = 0"));
                 p = (p + 1);
             }
             let fname$21 = emit_js_ident(map_get(fn_rec, "name"));
             let $t22$22 = (("function " + fname$21) + "(");
-            list_push_back(fn_lines, (($t22$22 + list_join(", ", param_defs)) + ") {"));
+            push_back(fn_lines, (($t22$22 + list_join(", ", param_defs)) + ") {"));
             if ($mini_bool(map_get(fn_rec, "captures_args"))) {
-                list_push_back(fn_lines, "    const $mini_fn_args = Array.prototype.slice.call(arguments);");
+                push_back(fn_lines, "    const $mini_fn_args = Array.prototype.slice.call(arguments);");
             }
             emit_js_stmts(ctx, map_get(fn_rec, "body"), slot_names, 1, fn_lines);
-            list_push_back(fn_lines, "}");
+            push_back(fn_lines, "}");
         }
         i = (i + 1);
     }
     let out = list_new();
     if ((!program_only)) {
         if ($mini_bool(map_get(mir_program, "has_shebang"))) {
-            list_push_back(out, "#!/usr/bin/env node");
+            push_back(out, "#!/usr/bin/env node");
         }
-        list_push_back(out, "\"use strict\";");
+        push_back(out, "\"use strict\";");
         if ($mini_bool(map_get(ctx, "needs_bool_check"))) {
-            list_push_back(out, "function $mini_bool(v) { if (typeof v !== \"boolean\") throw new Error(\"condition must be boolean\"); return v; }");
+            push_back(out, "function $mini_bool(v) { if (typeof v !== \"boolean\") throw new Error(\"condition must be boolean\"); return v; }");
         }
         if ($mini_bool(map_get(ctx, "needs_global_check"))) {
-            list_push_back(out, "function $mini_global(ready, value, name) { if (!ready) throw new Error(\"binding \" + name + \" used before initialization\"); return value; }");
+            push_back(out, "function $mini_global(ready, value, name) { if (!ready) throw new Error(\"binding \" + name + \" used before initialization\"); return value; }");
         }
         i = 0;
         while ((i < (globals).length)) {
             let g = list_get(globals, i);
             let gname$25 = list_get(global_names, i);
-            list_push_back(out, (("let " + gname$25) + ";"));
+            push_back(out, (("let " + gname$25) + ";"));
             if ($mini_bool(map_get(g, "needs_init_guard"))) {
-                list_push_back(out, (("let $init_" + number_to_text(i)) + " = false;"));
+                push_back(out, (("let $init_" + number_to_text(i)) + " = false;"));
             }
             i = (i + 1);
         }
@@ -5451,34 +5616,24 @@ function emit_js_from_mir(mir_program = 0, options = 0) {
     }
     i = 0;
     while ((i < (fn_lines).length)) {
-        list_push_back(out, list_get(fn_lines, i));
+        push_back(out, list_get(fn_lines, i));
         i = (i + 1);
     }
     if ((!program_only)) {
         let init_order = map_get(mir_program, "init_order");
         if (((init_order).length > 0)) {
-            list_push_back(out, "function $mini_main() {");
+            push_back(out, "function $mini_main() {");
             i = 0;
             while ((i < (init_order).length)) {
-                list_push_back(out, (("    " + list_get(init_order, i)) + "();"));
+                push_back(out, (("    " + list_get(init_order, i)) + "();"));
                 i = (i + 1);
             }
-            list_push_back(out, "}");
-            list_push_back(out, "$mini_main();");
+            push_back(out, "}");
+            push_back(out, "$mini_main();");
         }
     }
-    list_push_back(out, "");
+    push_back(out, "");
     return list_join("\n", out);
-}
-function io_write_line() {
-    const $mini_fn_args = Array.prototype.slice.call(arguments);
-    let values = $mini_fn_args;
-    let position = 0;
-    while ((position < (values).length)) {
-        io_write(list_get(values, position));
-        position = (position + 1);
-    }
-    return io_write("\n");
 }
 function bootstrap_fail(message = 0) {
     io_write_error((message + "\n"));
@@ -5489,7 +5644,7 @@ function bootstrap_compile_text(source = 0) {
     let opts = map_new();
     map_set(opts, "read_disk", true);
     map_set(opts, "libs_root", "libs");
-    map_set(opts, "display_name", path_basename(source));
+    map_set(opts, "display_name", basename(source));
     let loaded = modules_load(source, map_new(), opts);
     let all_diags = list_copy(map_get(loaded, "diagnostics"));
     let program = map_get(loaded, "program");
@@ -5502,7 +5657,7 @@ function bootstrap_compile_text(source = 0) {
         let check_diags = map_get(checked, "diagnostics");
         let j = 0;
         while ((j < (check_diags).length)) {
-            list_push_back(all_diags, list_get(check_diags, j));
+            push_back(all_diags, list_get(check_diags, j));
             j = (j + 1);
         }
     }
@@ -5518,16 +5673,16 @@ function bootstrap_compile_text(source = 0) {
     map_set(emit_opts, "program_only", false);
     return emit_js_from_mir(mir_prog, emit_opts);
 }
-function bootstrap_compile_with(root = 0, compiler = 0, source = 0, output = 0) {
+function bootstrap_compile_with(root$0 = 0, compiler = 0, source = 0, output = 0) {
     let command = compiler;
     let args = list_new();
-    if (text_ends_with(compiler, ".js")) {
+    if (ends_with(compiler, ".js")) {
         command = "node";
-        args = list_of(compiler, source, output);
+        args = core_list__of(compiler, source, output);
     } else {
-        args = list_of(source, output);
+        args = core_list__of(source, output);
     }
-    let result = process_capture(command, args, root, list_new());
+    let result = capture(command, args, root$0, list_new());
     if ((map_get(result, "status") !== 0)) {
         let $t7$7 = (("compile failed with " + command) + " (");
         let $t8$8 = (($t7$7 + number_to_text(map_get(result, "status"))) + "): ");
@@ -5537,21 +5692,21 @@ function bootstrap_compile_with(root = 0, compiler = 0, source = 0, output = 0) 
     }
     return 0;
 }
-function bootstrap_run(root = 0, path = 0) {
+function bootstrap_run(root$0 = 0, path = 0) {
     let args = list_new();
     list_set(args, 0, path);
-    let result = process_capture("node", args, root, list_new());
+    let result = capture("node", args, root$0, list_new());
     if ((map_get(result, "status") !== 0)) {
         bootstrap_fail(("run failed: " + text_from_bytes(map_get(result, "stderr"))));
     }
     return 0;
 }
-function bootstrap_executable(root = 0, path = 0) {
-    let args = list_of("755", path);
-    process_capture("chmod", args, root, list_new());
+function bootstrap_executable(root$0 = 0, path = 0) {
+    let args = core_list__of("755", path);
+    capture("chmod", args, root$0, list_new());
     return 0;
 }
-function bootstrap_step(root = 0, label = 0, command = 0, args = 0, directory = 0) {
+function bootstrap_step(root$0 = 0, label = 0, command = 0, args = 0, directory = 0) {
     let options = map_new();
     map_set(options, "command", command);
     map_set(options, "arguments", args);
@@ -5563,91 +5718,91 @@ function bootstrap_step(root = 0, label = 0, command = 0, args = 0, directory = 
     }
     return 0;
 }
-function bootstrap_clean_generated(root = 0) {
-    bootstrap_step(root, "remove untracked and ignored project files", "git", list_of("clean", "-ffdx"), root);
+function bootstrap_clean_generated(root$0 = 0) {
+    bootstrap_step(root$0, "remove untracked and ignored project files", "git", core_list__of("clean", "-ffdx"), root$0);
     return 0;
 }
-function bootstrap_clean_all(root = 0) {
-    io_write_line("Removing all untracked and ignored project files...");
-    bootstrap_clean_generated(root);
-    bootstrap_step(root, "root npm ci", "npm", list_of("ci"), root);
-    let editor = path_join(root, "editors/vscode");
-    bootstrap_step(root, "VS Code npm ci", "npm", list_of("ci"), editor);
-    bootstrap_all(root);
+function bootstrap_clean_all(root$0 = 0) {
+    write_line("Removing all untracked and ignored project files...");
+    bootstrap_clean_generated(root$0);
+    bootstrap_step(root$0, "root npm ci", "npm", core_list__of("ci"), root$0);
+    let editor = core_path__join(root$0, "editors/vscode");
+    bootstrap_step(root$0, "VS Code npm ci", "npm", core_list__of("ci"), editor);
+    bootstrap_all(root$0);
     let node = "node";
-    let mini = path_join(root, "bin/mini");
-    bootstrap_step(root, "repository check", node, list_of(mini, "check"), root);
-    bootstrap_step(root, "case suite", node, list_of(mini, "test"), root);
-    bootstrap_step(root, "Mini unit suite", node, list_of(mini, "test", "--unit"), root);
-    bootstrap_step(root, "LSP tests", node, list_of("--test", "test/lang-server.test.ts"), root);
-    bootstrap_step(root, "release tests", node, list_of("--test", "test/release.test.ts"), root);
-    bootstrap_step(root, "VS Code TypeScript check", "npm", list_of("run", "check"), editor);
-    bootstrap_step(root, "VS Code build", "npm", list_of("run", "build"), editor);
-    bootstrap_step(root, "VS Code grammar tests", node, list_of("--test", "test/grammar.test.ts"), editor);
-    let versions_path = path_join(root, "config/versions.json");
+    let mini = core_path__join(root$0, "bin/mini");
+    bootstrap_step(root$0, "repository check", node, core_list__of(mini, "check"), root$0);
+    bootstrap_step(root$0, "case suite", node, core_list__of(mini, "test"), root$0);
+    bootstrap_step(root$0, "Mini unit suite", node, core_list__of(mini, "test", "--unit"), root$0);
+    bootstrap_step(root$0, "LSP tests", node, core_list__of("--test", "test/lang-server.test.ts"), root$0);
+    bootstrap_step(root$0, "release tests", node, core_list__of("--test", "test/release.test.ts"), root$0);
+    bootstrap_step(root$0, "VS Code TypeScript check", "npm", core_list__of("run", "check"), editor);
+    bootstrap_step(root$0, "VS Code build", "npm", core_list__of("run", "build"), editor);
+    bootstrap_step(root$0, "VS Code grammar tests", node, core_list__of("--test", "test/grammar.test.ts"), editor);
+    let versions_path = core_path__join(root$0, "config/versions.json");
     if ((!$mini_bool(path_is_exists(versions_path)))) {
         bootstrap_fail(("cannot read " + versions_path));
     }
     let versions_result = json_value(file_read(versions_path));
-    if (result_is_fail(versions_result)) {
+    if (is_fail(versions_result)) {
         bootstrap_fail(("invalid JSON: " + versions_path));
     }
-    let versions = result_get_value(versions_result);
+    let versions = get_value(versions_result);
     let $t7$7 = (("mini-" + map_get(versions, "group")) + "-v");
     let package_name = (($t7$7 + map_get(versions, "vscode")) + ".vsix");
-    let output_directory = path_join(root, "dist/rebuild");
+    let output_directory = core_path__join(root$0, "dist/rebuild");
     directory_create(output_directory);
-    let package_path = path_join(output_directory, package_name);
-    let vsce = path_join(editor, "node_modules/@vscode/vsce/vsce");
-    bootstrap_step(root, "VS Code VSIX package", node, list_of(vsce, "package", "--no-dependencies", "--allow-missing-repository", "--skip-license", "--out", package_path), editor);
-    io_write_line(("Clean rebuild and full project checks passed. VSIX: dist/rebuild/" + package_name));
+    let package_path = core_path__join(output_directory, package_name);
+    let vsce = core_path__join(editor, "node_modules/@vscode/vsce/vsce");
+    bootstrap_step(root$0, "VS Code VSIX package", node, core_list__of(vsce, "package", "--no-dependencies", "--allow-missing-repository", "--skip-license", "--out", package_path), editor);
+    write_line(("Clean rebuild and full project checks passed. VSIX: dist/rebuild/" + package_name));
     return 0;
 }
-function bootstrap_all(root = 0) {
+function bootstrap_all(root$0 = 0) {
     let work = path_temp_directory();
-    let source = path_join(root, "tools/compiler.mini");
-    let first = path_join(work, "compiler1.js");
-    let second = path_join(work, "compiler2.js");
+    let source = core_path__join(root$0, "tools/compiler.mini");
+    let first = core_path__join(work, "compiler1.js");
+    let second = core_path__join(work, "compiler2.js");
     file_write(first, bootstrap_compile_text(source));
-    bootstrap_executable(root, first);
-    bootstrap_compile_with(root, first, source, second);
+    bootstrap_executable(root$0, first);
+    bootstrap_compile_with(root$0, first, source, second);
     let $t5$5 = hash_sha256(file_read_bytes(first));
     if (($t5$5 !== hash_sha256(file_read_bytes(second)))) {
         bootstrap_fail("compiler fixed point mismatch");
     }
-    let seed = path_join(root, "dist/compile.js");
+    let seed = core_path__join(root$0, "dist/compile.js");
     path_copy(first, seed);
-    bootstrap_executable(root, seed);
-    let build = path_join(root, "dist/build.js");
-    bootstrap_compile_with(root, seed, path_join(root, "tools/dev/build.mini"), build);
-    bootstrap_executable(root, build);
-    bootstrap_run(root, build);
+    bootstrap_executable(root$0, seed);
+    let build = core_path__join(root$0, "dist/build.js");
+    bootstrap_compile_with(root$0, seed, core_path__join(root$0, "tools/dev/build.mini"), build);
+    bootstrap_executable(root$0, build);
+    bootstrap_run(root$0, build);
     path_remove(work);
-    io_write_line("bootstrap complete");
+    write_line("bootstrap complete");
     return 0;
 }
 function main(args = 0) {
     if (((args).length === 0)) {
-        return bootstrap_all(project_root());
+        return bootstrap_all(root());
     }
     let $sc1$1 = false;
     if (((args).length === 1)) {
         $sc1$1 = (list_get(args, 0) === "--clean");
     }
     if ($sc1$1) {
-        return bootstrap_clean_all(project_root());
+        return bootstrap_clean_all(root());
     }
     io_write_error("usage: ./bin/bootstrap [--clean]\n");
     return 1;
 }
-function $file_init_15() {
+function $file_init_13() {
     DIAG_ERROR = "error";
     $init_0 = true;
     DIAG_WARNING = "warning";
     $init_1 = true;
     return 0;
 }
-function $file_init_17() {
+function $file_init_14() {
     AST_SCHEMA_VERSION = "0.2.0-alpha.1";
     $init_2 = true;
     AST_PROGRAM = "Program";
@@ -5690,7 +5845,7 @@ function $file_init_17() {
     $init_21 = true;
     return 0;
 }
-function $file_init_23() {
+function $file_init_20() {
     MIR_SCHEMA_VERSION = "0.1.0-alpha.1";
     $init_22 = true;
     MIR_DECL_LOCAL = "decl_local";
@@ -5725,7 +5880,7 @@ function $file_init_23() {
     $init_37 = true;
     return 0;
 }
-function $file_init_25() {
+function $file_init_22() {
     js_host_functions = map_new();
     $init_38 = true;
     js_host_modules = map_new();
@@ -5733,125 +5888,128 @@ function $file_init_25() {
     reference_mode = false;
     return 0;
 }
+function $file_init_23() {
+    emit_js_host_function_add("number_add", core_list__of("function number_add(a = 0, b = 0) {", "  if (typeof a !== \"number\" || typeof b !== \"number\") {", "    return 0;", "  }", "  return a + b;", "}", ""), false, "");
+    emit_js_host_function_add("number_sub", core_list__of("function number_sub(a = 0, b = 0) {", "  if (typeof a !== \"number\" || typeof b !== \"number\") {", "    return 0;", "  }", "  return a - b;", "}", ""), false, "");
+    emit_js_host_function_add("number_min", core_list__of("function number_min(a = 0, b = 0) {", "  if (typeof a !== \"number\" || typeof b !== \"number\") {", "    return 0;", "  }", "  return Math.min(a, b);", "}", ""), false, "");
+    emit_js_host_function_add("number_max", core_list__of("function number_max(a = 0, b = 0) {", "  if (typeof a !== \"number\" || typeof b !== \"number\") {", "    return 0;", "  }", "  return Math.max(a, b);", "}", ""), false, "");
+    emit_js_host_function_add("number_div", core_list__of("function number_div(a = 0, b = 0) {", "  if (typeof a !== \"number\" || typeof b !== \"number\" || b === 0) {", "    return 0;", "  }", "  return Math.trunc(a / b);", "}", ""), false, "");
+    emit_js_host_function_add("number_floor", core_list__of("function number_floor(value = 0) {", "  if (typeof value !== \"number\") {", "    return 0;", "  }", "  return Math.floor(value);", "}", ""), false, "");
+    emit_js_host_function_add("number_from_text", core_list__of("function number_from_text(text = 0) {", "  if (typeof text !== \"string\" || !/^-?[0-9]+$/.test(text)) {", "    return 0;", "  }", "  const value = Number(text);", "  return Number.isSafeInteger(value) ? value : 0;", "}", ""), false, "");
+    emit_js_host_function_add("number_mod", core_list__of("function number_mod(a = 0, b = 0) {", "  if (typeof a !== \"number\" || typeof b !== \"number\" || b === 0) {", "    return 0;", "  }", "  return a % b;", "}", ""), false, "");
+    emit_js_host_function_add("number_mul", core_list__of("function number_mul(a = 0, b = 0) {", "  if (typeof a !== \"number\" || typeof b !== \"number\") {", "    return 0;", "  }", "  return a * b;", "}", ""), false, "");
+    emit_js_host_function_add("number_pow", core_list__of("function number_pow(a = 0, b = 0) {", "  if (typeof a !== \"number\" || typeof b !== \"number\" || !Number.isInteger(b) || b < 0) {", "    return 0;", "  }", "  return Math.pow(a, b);", "}", ""), false, "");
+    emit_js_host_function_add("number_to_text", core_list__of("function number_to_text(value = 0) {", "  if (typeof value !== \"number\" || !Number.isSafeInteger(value)) {", "    return \"\";", "  }", "  return String(value);", "}", ""), false, "");
+    return 0;
+}
+function $file_init_24() {
+    emit_js_host_function_add("hash_sha256", core_list__of("function hash_sha256(value = 0) {", "  const crypto = process.getBuiltinModule(\"node:crypto\");", "  const bytes = Array.isArray(value) ?", "      Buffer.from(", "          value.map(item => typeof item === \"number\" && Number.isInteger(item) ? item & 255 : 0)) :", "      Buffer.from(typeof value === \"string\" ? value : String(value), \"utf8\");", "  return crypto.createHash(\"sha256\").update(bytes).digest(\"hex\");", "}", ""), true, "");
+    return 0;
+}
+function $file_init_25() {
+    emit_js_host_function_add("time_millis", core_list__of("function time_millis() {", "  return Date.now();", "}", ""), true, "");
+    return 0;
+}
 function $file_init_26() {
-    emit_js_host_function_add("number_add", list_of("function number_add(a = 0, b = 0) {", "  if (typeof a !== \"number\" || typeof b !== \"number\") {", "    return 0;", "  }", "  return a + b;", "}", ""), false, "");
-    emit_js_host_function_add("number_sub", list_of("function number_sub(a = 0, b = 0) {", "  if (typeof a !== \"number\" || typeof b !== \"number\") {", "    return 0;", "  }", "  return a - b;", "}", ""), false, "");
-    emit_js_host_function_add("number_min", list_of("function number_min(a = 0, b = 0) {", "  if (typeof a !== \"number\" || typeof b !== \"number\") {", "    return 0;", "  }", "  return Math.min(a, b);", "}", ""), false, "");
-    emit_js_host_function_add("number_max", list_of("function number_max(a = 0, b = 0) {", "  if (typeof a !== \"number\" || typeof b !== \"number\") {", "    return 0;", "  }", "  return Math.max(a, b);", "}", ""), false, "");
-    emit_js_host_function_add("number_div", list_of("function number_div(a = 0, b = 0) {", "  if (typeof a !== \"number\" || typeof b !== \"number\" || b === 0) {", "    return 0;", "  }", "  return Math.trunc(a / b);", "}", ""), false, "");
-    emit_js_host_function_add("number_floor", list_of("function number_floor(value = 0) {", "  if (typeof value !== \"number\") {", "    return 0;", "  }", "  return Math.floor(value);", "}", ""), false, "");
-    emit_js_host_function_add("number_from_text", list_of("function number_from_text(text = 0) {", "  if (typeof text !== \"string\" || !/^-?[0-9]+$/.test(text)) {", "    return 0;", "  }", "  const value = Number(text);", "  return Number.isSafeInteger(value) ? value : 0;", "}", ""), false, "");
-    emit_js_host_function_add("number_mod", list_of("function number_mod(a = 0, b = 0) {", "  if (typeof a !== \"number\" || typeof b !== \"number\" || b === 0) {", "    return 0;", "  }", "  return a % b;", "}", ""), false, "");
-    emit_js_host_function_add("number_mul", list_of("function number_mul(a = 0, b = 0) {", "  if (typeof a !== \"number\" || typeof b !== \"number\") {", "    return 0;", "  }", "  return a * b;", "}", ""), false, "");
-    emit_js_host_function_add("number_pow", list_of("function number_pow(a = 0, b = 0) {", "  if (typeof a !== \"number\" || typeof b !== \"number\" || !Number.isInteger(b) || b < 0) {", "    return 0;", "  }", "  return Math.pow(a, b);", "}", ""), false, "");
-    emit_js_host_function_add("number_to_text", list_of("function number_to_text(value = 0) {", "  if (typeof value !== \"number\" || !Number.isSafeInteger(value)) {", "    return \"\";", "  }", "  return String(value);", "}", ""), false, "");
+    emit_js_host_function_add("list_new", core_list__of("function list_new() {", "  return [];", "}", ""), true, "");
+    emit_js_host_function_add("list_get", core_list__of("function list_get(items = 0, index = 0) {", "  if (!Array.isArray(items) || !Number.isInteger(index)) {", "    return 0;", "  }", "  if (index < 0) {", "    index = items.length + index;", "  }", "  return index >= 0 && index < items.length && index in items ? items[index] : 0;", "}", ""), true, "");
+    emit_js_host_function_add("list_length", core_list__of("function list_length(items = 0) {", "  return Array.isArray(items) ? items.length : 0;", "}", ""), true, "({0}).length");
+    emit_js_host_function_add("list_set", core_list__of("function list_set(items = 0, index = 0, value = 0) {", "  if (!Array.isArray(items) || !Number.isInteger(index)) {", "    return 0;", "  }", "  if (index < 0) {", "    index = items.length + index;", "  }", "  if (index >= 0) {", "    items[index] = value;", "  }", "  return 0;", "}", ""), true, "");
+    emit_js_host_function_add("list_truncate", core_list__of("function list_truncate(items = 0, length = 0) {", "  if (Array.isArray(items) && Number.isInteger(length) && length >= 0 && length < items.length) {", "    items.length = length;", "  }", "  return 0;", "}", ""), true, "");
+    emit_js_host_function_add("list_copy", core_list__of("function list_copy(items = 0) {", "  return Array.isArray(items) ? items.slice() : [];", "}", ""), false, "");
+    emit_js_host_function_add("list_join", core_list__of("function list_join(separator = 0, ...sources) {", "  if (typeof separator !== \"string\") {", "    return \"\";", "  }", "  let output = \"\";", "  let hasItem = false;", "  for (const items of sources) {", "    if (!Array.isArray(items)) {", "      continue;", "    }", "    for (const value of items) {", "      if (hasItem) {", "        output += separator;", "      }", "      if (typeof value === \"string\") {", "        output += value;", "      }", "      hasItem = true;", "    }", "  }", "  return output;", "}", ""), false, "");
     return 0;
 }
 function $file_init_27() {
-    emit_js_host_function_add("hash_sha256", list_of("function hash_sha256(value = 0) {", "  const crypto = process.getBuiltinModule(\"node:crypto\");", "  const bytes = Array.isArray(value) ?", "      Buffer.from(", "          value.map(item => typeof item === \"number\" && Number.isInteger(item) ? item & 255 : 0)) :", "      Buffer.from(typeof value === \"string\" ? value : String(value), \"utf8\");", "  return crypto.createHash(\"sha256\").update(bytes).digest(\"hex\");", "}", ""), true, "");
+    emit_js_host_function_add("map_new", core_list__of("function map_new() {", "  return Object.create(null);", "}", ""), true, "");
+    emit_js_host_function_add("map_get", core_list__of("function map_get(items = 0, key = 0) {", "  if (items === null || typeof items !== \"object\" || Array.isArray(items)) {", "    return 0;", "  }", "  return Object.prototype.hasOwnProperty.call(items, key) ? items[key] : 0;", "}", ""), true, "");
+    emit_js_host_function_add("map_set", core_list__of("function map_set(items = 0, key = 0, value = 0) {", "  if (items !== null && typeof items === \"object\" && !Array.isArray(items) &&", "      typeof key === \"string\") {", "    items[key] = value;", "  }", "  return 0;", "}", ""), true, "");
+    emit_js_host_function_add("map_has", core_list__of("function map_has(items = 0, key = 0) {", "  return items !== null && typeof items === \"object\" && !Array.isArray(items) &&", "      typeof key === \"string\" && Object.prototype.hasOwnProperty.call(items, key);", "}", ""), true, "");
+    emit_js_host_function_add("map_keys", core_list__of("function map_keys(items = 0) {", "  if (items === null || typeof items !== \"object\" || Array.isArray(items)) {", "    return [];", "  }", "  return Object.keys(items);", "}", ""), true, "");
+    emit_js_host_function_add("map_delete", core_list__of("function map_delete(items = 0, key = 0) {", "  if (items !== null && typeof items === \"object\" && !Array.isArray(items) &&", "      typeof key === \"string\") {", "    delete items[key];", "  }", "  return 0;", "}", ""), true, "");
+    emit_js_host_function_add("map_copy", core_list__of("function map_copy(items = 0) {", "  if (items === null || typeof items !== \"object\" || Array.isArray(items)) {", "    return Object.create(null);", "  }", "  return Object.assign(Object.create(null), items);", "}", ""), false, "");
     return 0;
 }
 function $file_init_28() {
-    emit_js_host_function_add("time_millis", list_of("function time_millis() {", "  return Date.now();", "}", ""), true, "");
+    emit_js_host_function_add("text_find", core_list__of("function text_find(source = 0, needle = 0) {", "  if (typeof source !== \"string\" || typeof needle !== \"string\") {", "    return -1;", "  }", "  const found = source.indexOf(needle);", "  if (found <= 0) {", "    return found;", "  }", "  return $mini_text(source) === true ? found : Array.from(source.slice(0, found)).length;", "}", ""), false, "");
+    emit_js_host_function_add("text_find_from", core_list__of("function text_find_from(source = 0, needle = 0, start = 0) {", "  if (typeof source !== \"string\" || typeof needle !== \"string\" || typeof start !== \"number\" || !Number.isInteger(start)) {", "    return -1;", "  }", "  if (start < 0) {", "    start = 0;", "  }", "  const info = $mini_text(source);", "  if (info === true) {", "    return start > source.length ? -1 : source.indexOf(needle, start);", "  }", "  if (start > info.length) {", "    return -1;", "  }", "  const rest = info.slice(start).join(\"\");", "  const found = rest.indexOf(needle);", "  if (found < 0) {", "    return -1;", "  }", "  return start + Array.from(rest.slice(0, found)).length;", "}", ""), false, "");
+    emit_js_host_function_add("text_from_bytes", core_list__of("function text_from_bytes(bytes = 0) {", "  if (!Array.isArray(bytes)) {", "    return \"\";", "  }", "  return Buffer", "      .from(bytes.map(", "          value => typeof value === \"number\" && Number.isInteger(value) ? value & 255 : 0))", "      .toString(\"utf8\");", "}", ""), false, "");
+    emit_js_host_function_add("text_from_code", core_list__of("function text_from_code(code = 0) {", "  if (typeof code !== \"number\" || !Number.isInteger(code) || code < 0 || code > 0x10FFFF ||", "      (code >= 0xD800 && code <= 0xDFFF)) {", "    return \"\";", "  }", "  return String.fromCodePoint(code);", "}", ""), true, "");
+    emit_js_host_function_add("text_to_code", core_list__of("function text_to_code(source = 0, index = 0) {", "  if (typeof source !== \"string\" || !Number.isInteger(index) || index < 0) {", "    return 0;", "  }", "  if (source.length === 1) {", "    return index === 0 ? source.charCodeAt(0) : 0;", "  }", "  const info = $mini_text(source);", "  if (info === true) {", "    return index < source.length ? source.charCodeAt(index) : 0;", "  }", "  const character = info[index];", "  return character === undefined ? 0 : character.codePointAt(0);", "}", ""), true, "");
+    emit_js_host_function_add("text_get", core_list__of("function text_get(source = 0, index = 0) {", "  if (typeof source !== \"string\" || !Number.isInteger(index) || index < 0) {", "    return \"\";", "  }", "  if (source.length === 1) {", "    return index === 0 ? source : \"\";", "  }", "  const info = $mini_text(source);", "  if (info === true) {", "    return index < source.length ? source[index] : \"\";", "  }", "  return info[index] ?? \"\";", "}", ""), true, "");
+    emit_js_host_function_add("text_length", core_list__of("function text_length(source = 0) {", "  if (typeof source !== \"string\") {", "    return 0;", "  }", "  if (source.length <= 1) {", "    return source.length;", "  }", "  const info = $mini_text(source);", "  return info === true ? source.length : info.length;", "}", ""), true, "");
+    emit_js_host_function_add("text_slice", core_list__of("function text_slice(source = 0, start = 0, end = 0) {", "  if (typeof source !== \"string\" || !Number.isInteger(start) || !Number.isInteger(end)) {", "    return \"\";", "  }", "  const info = $mini_text(source);", "  if (info === true) {", "    const len = source.length;", "    if (start < 0) start = len + start;", "    if (end < 0) end = len + end;", "    if (start < 0) start = 0;", "    if (end < 0) end = 0;", "    if (start > len) start = len;", "    if (end > len) end = len;", "    return end <= start ? \"\" : source.slice(start, end);", "  }", "  const len = info.length;", "  if (start < 0) start = len + start;", "  if (end < 0) end = len + end;", "  if (start < 0) start = 0;", "  if (end < 0) end = 0;", "  if (start > len) start = len;", "  if (end > len) end = len;", "  return end <= start ? \"\" : info.slice(start, end).join(\"\");", "}", ""), false, "");
+    emit_js_host_function_add("text_split", core_list__of("function text_split(source = 0, divider = 0) {", "  if (typeof source !== \"string\" || typeof divider !== \"string\") {", "    return [];", "  }", "  if (divider === \"\") {", "    return [source];", "  }", "  return source.split(divider);", "}", ""), false, "");
+    emit_js_host_function_add("text_to_bytes", core_list__of("function text_to_bytes(source = 0) {", "  return typeof source === \"string\" ? Array.from(Buffer.from(source, \"utf8\")) : [];", "}", ""), false, "");
     return 0;
 }
 function $file_init_29() {
-    emit_js_host_function_add("list_new", list_of("function list_new() {", "  return [];", "}", ""), true, "");
-    emit_js_host_function_add("list_get", list_of("function list_get(items = 0, index = 0) {", "  if (!Array.isArray(items) || !Number.isInteger(index)) {", "    return 0;", "  }", "  if (index < 0) {", "    index = items.length + index;", "  }", "  return index >= 0 && index < items.length && index in items ? items[index] : 0;", "}", ""), true, "");
-    emit_js_host_function_add("list_length", list_of("function list_length(items = 0) {", "  return Array.isArray(items) ? items.length : 0;", "}", ""), true, "({0}).length");
-    emit_js_host_function_add("list_set", list_of("function list_set(items = 0, index = 0, value = 0) {", "  if (!Array.isArray(items) || !Number.isInteger(index)) {", "    return 0;", "  }", "  if (index < 0) {", "    index = items.length + index;", "  }", "  if (index >= 0) {", "    items[index] = value;", "  }", "  return 0;", "}", ""), true, "");
-    emit_js_host_function_add("list_truncate", list_of("function list_truncate(items = 0, length = 0) {", "  if (Array.isArray(items) && Number.isInteger(length) && length >= 0 && length < items.length) {", "    items.length = length;", "  }", "  return 0;", "}", ""), true, "");
-    emit_js_host_function_add("list_copy", list_of("function list_copy(items = 0) {", "  return Array.isArray(items) ? items.slice() : [];", "}", ""), false, "");
-    emit_js_host_function_add("list_join", list_of("function list_join(separator = 0, ...sources) {", "  if (typeof separator !== \"string\") {", "    return \"\";", "  }", "  let output = \"\";", "  let hasItem = false;", "  for (const items of sources) {", "    if (!Array.isArray(items)) {", "      continue;", "    }", "    for (const value of items) {", "      if (hasItem) {", "        output += separator;", "      }", "      if (typeof value === \"string\") {", "        output += value;", "      }", "      hasItem = true;", "    }", "  }", "  return output;", "}", ""), false, "");
+    emit_js_host_function_add("json_value", core_list__of("function json_value(text = 0) {", "  const result = Object.create(null);", "  result.ok = false;", "  result.value = 0;", "  if (typeof text !== \"string\") {", "    return result;", "  }", "  let parsed;", "  try {", "    parsed = JSON.parse(text);", "  } catch {", "    return result;", "  }", "  const clean = (item) => {", "    if (item === null) {", "      return 0;", "    }", "    if (typeof item === \"number\") {", "      if (!Number.isSafeInteger(item)) {", "        throw 0;", "      }", "      return item;", "    }", "    if (Array.isArray(item)) {", "      return item.map(clean);", "    }", "    if (typeof item === \"object\") {", "      const out = Object.create(null);", "      for (const key of Object.keys(item)) {", "        out[key] = clean(item[key]);", "      }", "      return out;", "    }", "    return item;", "  };", "  try {", "    result.value = clean(parsed);", "  } catch {", "    return result;", "  }", "  result.ok = true;", "  return result;", "}", ""), false, "");
+    emit_js_host_function_add("json_text", core_list__of("function json_text(value = 0) {", "  const seen = new Set();", "  function compareText(left, right) {", "    let a = 0, b = 0;", "    while (a < left.length && b < right.length) {", "      const x = left.codePointAt(a), y = right.codePointAt(b);", "      if (x !== y) return x < y ? -1 : 1;", "      a += x > 65535 ? 2 : 1; b += y > 65535 ? 2 : 1;", "    }", "    return a < left.length ? 1 : b < right.length ? -1 : 0;", "  }", "  function encode(item) {", "    if (typeof item === \"string\") {", "      return JSON.stringify(item);", "    }", "    if (typeof item === \"number\") {", "      const text = number_to_text(item);", "      return text === \"\" ? \"null\" : text;", "    }", "    if (typeof item === \"boolean\") {", "      return item ? \"true\" : \"false\";", "    }", "    if (item === null || item === undefined) {", "      return \"null\";", "    }", "    if (typeof item !== \"object\") {", "      return \"null\";", "    }", "    if (seen.has(item)) {", "      throw 0;", "    }", "    seen.add(item);", "    let output;", "    if (Array.isArray(item)) {", "      const parts = [];", "      for (let index = 0; index < item.length; index++) {", "        parts.push(index in item ? encode(item[index]) : \"null\");", "      }", "      output = \"[\" + parts.join(\",\") + \"]\";", "    } else {", "      const parts = [];", "      for (const key of Object.keys(item).sort(compareText)) {", "        parts.push(JSON.stringify(key) + \":\" + encode(item[key]));", "      }", "      output = \"{\" + parts.join(\",\") + \"}\";", "    }", "    seen.delete(item);", "    return output;", "  }", "  try {", "    return encode(value);", "  } catch {", "    return \"\";", "  }", "}", ""), false, "");
     return 0;
 }
 function $file_init_30() {
-    emit_js_host_function_add("map_new", list_of("function map_new() {", "  return Object.create(null);", "}", ""), true, "");
-    emit_js_host_function_add("map_get", list_of("function map_get(items = 0, key = 0) {", "  if (items === null || typeof items !== \"object\" || Array.isArray(items)) {", "    return 0;", "  }", "  return Object.prototype.hasOwnProperty.call(items, key) ? items[key] : 0;", "}", ""), true, "");
-    emit_js_host_function_add("map_set", list_of("function map_set(items = 0, key = 0, value = 0) {", "  if (items !== null && typeof items === \"object\" && !Array.isArray(items) &&", "      typeof key === \"string\") {", "    items[key] = value;", "  }", "  return 0;", "}", ""), true, "");
-    emit_js_host_function_add("map_has", list_of("function map_has(items = 0, key = 0) {", "  return items !== null && typeof items === \"object\" && !Array.isArray(items) &&", "      typeof key === \"string\" && Object.prototype.hasOwnProperty.call(items, key);", "}", ""), true, "");
-    emit_js_host_function_add("map_keys", list_of("function map_keys(items = 0) {", "  if (items === null || typeof items !== \"object\" || Array.isArray(items)) {", "    return [];", "  }", "  return Object.keys(items);", "}", ""), true, "");
-    emit_js_host_function_add("map_delete", list_of("function map_delete(items = 0, key = 0) {", "  if (items !== null && typeof items === \"object\" && !Array.isArray(items) &&", "      typeof key === \"string\") {", "    delete items[key];", "  }", "  return 0;", "}", ""), true, "");
-    emit_js_host_function_add("map_copy", list_of("function map_copy(items = 0) {", "  if (items === null || typeof items !== \"object\" || Array.isArray(items)) {", "    return Object.create(null);", "  }", "  return Object.assign(Object.create(null), items);", "}", ""), false, "");
+    emit_js_host_function_add("value_kind", core_list__of("function value_kind(value = 0) {", "  if (typeof value === \"string\") {", "    return \"text\";", "  }", "  if (typeof value === \"number\") {", "    return \"number\";", "  }", "  if (typeof value === \"boolean\") {", "    return \"boolean\";", "  }", "  if (Array.isArray(value)) {", "    return \"list\";", "  }", "  if (value !== null && typeof value === \"object\") {", "    return \"map\";", "  }", "  return \"other\";", "}", ""), true, "");
     return 0;
 }
 function $file_init_31() {
-    emit_js_host_function_add("text_find", list_of("function text_find(source = 0, needle = 0) {", "  if (typeof source !== \"string\" || typeof needle !== \"string\") {", "    return -1;", "  }", "  const found = source.indexOf(needle);", "  if (found <= 0) {", "    return found;", "  }", "  return $mini_text(source) === true ? found : Array.from(source.slice(0, found)).length;", "}", ""), false, "");
-    emit_js_host_function_add("text_find_from", list_of("function text_find_from(source = 0, needle = 0, start = 0) {", "  if (typeof source !== \"string\" || typeof needle !== \"string\" || typeof start !== \"number\" || !Number.isInteger(start)) {", "    return -1;", "  }", "  if (start < 0) {", "    start = 0;", "  }", "  const info = $mini_text(source);", "  if (info === true) {", "    return start > source.length ? -1 : source.indexOf(needle, start);", "  }", "  if (start > info.length) {", "    return -1;", "  }", "  const rest = info.slice(start).join(\"\");", "  const found = rest.indexOf(needle);", "  if (found < 0) {", "    return -1;", "  }", "  return start + Array.from(rest.slice(0, found)).length;", "}", ""), false, "");
-    emit_js_host_function_add("text_from_bytes", list_of("function text_from_bytes(bytes = 0) {", "  if (!Array.isArray(bytes)) {", "    return \"\";", "  }", "  return Buffer", "      .from(bytes.map(", "          value => typeof value === \"number\" && Number.isInteger(value) ? value & 255 : 0))", "      .toString(\"utf8\");", "}", ""), false, "");
-    emit_js_host_function_add("text_from_code", list_of("function text_from_code(code = 0) {", "  if (typeof code !== \"number\" || !Number.isInteger(code) || code < 0 || code > 0x10FFFF ||", "      (code >= 0xD800 && code <= 0xDFFF)) {", "    return \"\";", "  }", "  return String.fromCodePoint(code);", "}", ""), true, "");
-    emit_js_host_function_add("text_to_code", list_of("function text_to_code(source = 0, index = 0) {", "  if (typeof source !== \"string\" || !Number.isInteger(index) || index < 0) {", "    return 0;", "  }", "  if (source.length === 1) {", "    return index === 0 ? source.charCodeAt(0) : 0;", "  }", "  const info = $mini_text(source);", "  if (info === true) {", "    return index < source.length ? source.charCodeAt(index) : 0;", "  }", "  const character = info[index];", "  return character === undefined ? 0 : character.codePointAt(0);", "}", ""), true, "");
-    emit_js_host_function_add("text_get", list_of("function text_get(source = 0, index = 0) {", "  if (typeof source !== \"string\" || !Number.isInteger(index) || index < 0) {", "    return \"\";", "  }", "  if (source.length === 1) {", "    return index === 0 ? source : \"\";", "  }", "  const info = $mini_text(source);", "  if (info === true) {", "    return index < source.length ? source[index] : \"\";", "  }", "  return info[index] ?? \"\";", "}", ""), true, "");
-    emit_js_host_function_add("text_length", list_of("function text_length(source = 0) {", "  if (typeof source !== \"string\") {", "    return 0;", "  }", "  if (source.length <= 1) {", "    return source.length;", "  }", "  const info = $mini_text(source);", "  return info === true ? source.length : info.length;", "}", ""), true, "");
-    emit_js_host_function_add("text_slice", list_of("function text_slice(source = 0, start = 0, end = 0) {", "  if (typeof source !== \"string\" || !Number.isInteger(start) || !Number.isInteger(end)) {", "    return \"\";", "  }", "  const info = $mini_text(source);", "  if (info === true) {", "    const len = source.length;", "    if (start < 0) start = len + start;", "    if (end < 0) end = len + end;", "    if (start < 0) start = 0;", "    if (end < 0) end = 0;", "    if (start > len) start = len;", "    if (end > len) end = len;", "    return end <= start ? \"\" : source.slice(start, end);", "  }", "  const len = info.length;", "  if (start < 0) start = len + start;", "  if (end < 0) end = len + end;", "  if (start < 0) start = 0;", "  if (end < 0) end = 0;", "  if (start > len) start = len;", "  if (end > len) end = len;", "  return end <= start ? \"\" : info.slice(start, end).join(\"\");", "}", ""), false, "");
-    emit_js_host_function_add("text_split", list_of("function text_split(source = 0, divider = 0) {", "  if (typeof source !== \"string\" || typeof divider !== \"string\") {", "    return [];", "  }", "  if (divider === \"\") {", "    return [source];", "  }", "  return source.split(divider);", "}", ""), false, "");
-    emit_js_host_function_add("text_to_bytes", list_of("function text_to_bytes(source = 0) {", "  return typeof source === \"string\" ? Array.from(Buffer.from(source, \"utf8\")) : [];", "}", ""), false, "");
+    emit_js_host_function_add("value_to_text", core_list__of("function value_to_text(value = 0) {", "  if (typeof value === \"string\") {", "    return value;", "  }", "  if (typeof value === \"number\") {", "    return number_to_text(value);", "  }", "  if (typeof value === \"boolean\") {", "    return value ? \"true\" : \"false\";", "  }", "  if (value !== null && typeof value === \"object\") {", "    return json_text(value);", "  }", "  return \"0\";", "}", ""), false, "");
     return 0;
 }
 function $file_init_32() {
-    emit_js_host_function_add("json_value", list_of("function json_value(text = 0) {", "  const result = Object.create(null);", "  result.ok = false;", "  result.value = 0;", "  if (typeof text !== \"string\") {", "    return result;", "  }", "  let parsed;", "  try {", "    parsed = JSON.parse(text);", "  } catch {", "    return result;", "  }", "  const clean = (item) => {", "    if (item === null) {", "      return 0;", "    }", "    if (typeof item === \"number\") {", "      if (!Number.isSafeInteger(item)) {", "        throw 0;", "      }", "      return item;", "    }", "    if (Array.isArray(item)) {", "      return item.map(clean);", "    }", "    if (typeof item === \"object\") {", "      const out = Object.create(null);", "      for (const key of Object.keys(item)) {", "        out[key] = clean(item[key]);", "      }", "      return out;", "    }", "    return item;", "  };", "  try {", "    result.value = clean(parsed);", "  } catch {", "    return result;", "  }", "  result.ok = true;", "  return result;", "}", ""), false, "");
-    emit_js_host_function_add("json_text", list_of("function json_text(value = 0) {", "  const seen = new Set();", "  function compareText(left, right) {", "    let a = 0, b = 0;", "    while (a < left.length && b < right.length) {", "      const x = left.codePointAt(a), y = right.codePointAt(b);", "      if (x !== y) return x < y ? -1 : 1;", "      a += x > 65535 ? 2 : 1; b += y > 65535 ? 2 : 1;", "    }", "    return a < left.length ? 1 : b < right.length ? -1 : 0;", "  }", "  function encode(item) {", "    if (typeof item === \"string\") {", "      return JSON.stringify(item);", "    }", "    if (typeof item === \"number\") {", "      const text = number_to_text(item);", "      return text === \"\" ? \"null\" : text;", "    }", "    if (typeof item === \"boolean\") {", "      return item ? \"true\" : \"false\";", "    }", "    if (item === null || item === undefined) {", "      return \"null\";", "    }", "    if (typeof item !== \"object\") {", "      return \"null\";", "    }", "    if (seen.has(item)) {", "      throw 0;", "    }", "    seen.add(item);", "    let output;", "    if (Array.isArray(item)) {", "      const parts = [];", "      for (let index = 0; index < item.length; index++) {", "        parts.push(index in item ? encode(item[index]) : \"null\");", "      }", "      output = \"[\" + parts.join(\",\") + \"]\";", "    } else {", "      const parts = [];", "      for (const key of Object.keys(item).sort(compareText)) {", "        parts.push(JSON.stringify(key) + \":\" + encode(item[key]));", "      }", "      output = \"{\" + parts.join(\",\") + \"}\";", "    }", "    seen.delete(item);", "    return output;", "  }", "  try {", "    return encode(value);", "  } catch {", "    return \"\";", "  }", "}", ""), false, "");
+    emit_js_host_function_add("io_read_all", core_list__of("function io_read_all() {", "  return process.getBuiltinModule(\"node:fs\").readFileSync(0, \"utf8\");", "}", ""), true, "");
+    emit_js_host_function_add("io_read_bytes", core_list__of("function io_read_bytes(count = 0) {", "  if (typeof count !== \"number\" || !Number.isInteger(count) || count <= 0) {", "    return [];", "  }", "  const fs = process.getBuiltinModule(\"node:fs\");", "  const buffer = Buffer.alloc(count);", "  const read = fs.readSync(0, buffer, 0, count, null);", "  return Array.from(buffer.subarray(0, read));", "}", ""), true, "");
+    emit_js_host_function_add("io_read_line", core_list__of("function io_read_line() {", "  const fs = process.getBuiltinModule(\"node:fs\");", "  const buffer = Buffer.alloc(1);", "  const bytes = [];", "  while (true) {", "    const count = fs.readSync(0, buffer, 0, 1, null);", "    if (count === 0 || buffer[0] === 10) {", "      break;", "    }", "    bytes.push(buffer[0]);", "  }", "  if (bytes.length > 0 && bytes[bytes.length - 1] === 13) {", "    bytes.pop();", "  }", "  return Buffer.from(bytes).toString(\"utf8\");", "}", ""), true, "");
+    emit_js_host_function_add("io_write", core_list__of("function io_write(...values) {", "  function compareText(left, right) {", "    let a = 0, b = 0;", "    while (a < left.length && b < right.length) {", "      const x = left.codePointAt(a), y = right.codePointAt(b);", "      if (x !== y) {", "        return x < y ? -1 : 1;", "      }", "      a += x > 65535 ? 2 : 1;", "      b += y > 65535 ? 2 : 1;", "    }", "    return a < left.length ? 1 : b < right.length ? -1 : 0;", "  }", "  function encode(value, depth, seen) {", "    if (depth > 128) throw 0;", "    if (typeof value === \"string\") return JSON.stringify(value);", "    if (typeof value === \"number\") return Number.isSafeInteger(value) ? String(value) : \"null\";", "    if (typeof value === \"boolean\") return value ? \"true\" : \"false\";", "    if (value === null || value === undefined) return \"null\";", "    if (typeof value !== \"object\" || seen.has(value)) throw 0;", "    seen.add(value);", "    let output;", "    if (Array.isArray(value)) {", "      const parts = [];", "      for (let i = 0; i < value.length; i++) {", "        parts.push(i in value ? encode(value[i], depth + 1, seen) : \"null\");", "      }", "      output = \"[\" + parts.join(\",\") + \"]\";", "    } else {", "      const parts = [];", "      const keys = Object.keys(value).sort(compareText);", "      for (const key of keys) {", "        parts.push(JSON.stringify(key) + \":\" + encode(value[key], depth + 1, seen));", "      }", "      output = \"{\" + parts.join(\",\") + \"}\";", "    }", "    seen.delete(value);", "    return output;", "  }", "  function display(value) {", "    if (typeof value === \"string\") {", "      return value;", "    }", "    if (typeof value === \"number\") {", "      return Number.isSafeInteger(value) ? String(value) : \"\";", "    }", "    if (typeof value === \"boolean\") {", "      return value ? \"true\" : \"false\";", "    }", "    if (Array.isArray(value) || (value !== null && typeof value === \"object\")) {", "      try {", "        return encode(value, 0, new Set());", "      } catch {", "        return \"\";", "      }", "    }", "    return \"0\";", "  }", "  let text = \"\";", "  for (const value of values) {", "    text += display(value);", "  }", "  process.getBuiltinModule(\"node:fs\").writeSync(1, Buffer.from(text, \"utf8\"));", "  return 0;", "}", ""), true, "");
+    emit_js_host_function_add("io_write_error", core_list__of("function io_write_error(...values) {", "  function compareText(left, right) {", "    let a = 0, b = 0;", "    while (a < left.length && b < right.length) {", "      const x = left.codePointAt(a), y = right.codePointAt(b);", "      if (x !== y) {", "        return x < y ? -1 : 1;", "      }", "      a += x > 65535 ? 2 : 1;", "      b += y > 65535 ? 2 : 1;", "    }", "    return a < left.length ? 1 : b < right.length ? -1 : 0;", "  }", "  function encode(value, depth, seen) {", "    if (depth > 128) throw 0;", "    if (typeof value === \"string\") return JSON.stringify(value);", "    if (typeof value === \"number\") return Number.isSafeInteger(value) ? String(value) : \"null\";", "    if (typeof value === \"boolean\") return value ? \"true\" : \"false\";", "    if (value === null || value === undefined) return \"null\";", "    if (typeof value !== \"object\" || seen.has(value)) throw 0;", "    seen.add(value);", "    let output;", "    if (Array.isArray(value)) {", "      const parts = [];", "      for (let i = 0; i < value.length; i++) {", "        parts.push(i in value ? encode(value[i], depth + 1, seen) : \"null\");", "      }", "      output = \"[\" + parts.join(\",\") + \"]\";", "    } else {", "      const parts = [];", "      const keys = Object.keys(value).sort(compareText);", "      for (const key of keys) {", "        parts.push(JSON.stringify(key) + \":\" + encode(value[key], depth + 1, seen));", "      }", "      output = \"{\" + parts.join(\",\") + \"}\";", "    }", "    seen.delete(value);", "    return output;", "  }", "  function display(value) {", "    if (typeof value === \"string\") {", "      return value;", "    }", "    if (typeof value === \"number\") {", "      return Number.isSafeInteger(value) ? String(value) : \"\";", "    }", "    if (typeof value === \"boolean\") {", "      return value ? \"true\" : \"false\";", "    }", "    if (Array.isArray(value) || (value !== null && typeof value === \"object\")) {", "      try {", "        return encode(value, 0, new Set());", "      } catch {", "        return \"\";", "      }", "    }", "    return \"0\";", "  }", "  let text = \"\";", "  for (const value of values) {", "    text += display(value);", "  }", "  process.getBuiltinModule(\"node:fs\").writeSync(2, Buffer.from(text, \"utf8\"));", "  return 0;", "}", ""), true, "");
     return 0;
 }
 function $file_init_33() {
-    emit_js_host_function_add("value_kind", list_of("function value_kind(value = 0) {", "  if (typeof value === \"string\") {", "    return \"text\";", "  }", "  if (typeof value === \"number\") {", "    return \"number\";", "  }", "  if (typeof value === \"boolean\") {", "    return \"boolean\";", "  }", "  if (Array.isArray(value)) {", "    return \"list\";", "  }", "  if (value !== null && typeof value === \"object\") {", "    return \"map\";", "  }", "  return \"other\";", "}", ""), true, "");
+    emit_js_host_function_add("file_read", core_list__of("function file_read(path = 0) {", "  return process.getBuiltinModule(\"node:fs\").readFileSync(path, \"utf8\");", "}", ""), true, "");
+    emit_js_host_function_add("file_read_bytes", core_list__of("function file_read_bytes(path = 0) {", "  return Array.from(process.getBuiltinModule(\"node:fs\").readFileSync(path));", "}", ""), true, "");
+    emit_js_host_function_add("file_write", core_list__of("function file_write(path = 0, text = 0) {", "  process.getBuiltinModule(\"node:fs\").writeFileSync(path, text, \"utf8\");", "  return 0;", "}", ""), true, "");
+    emit_js_host_function_add("file_write_bytes", core_list__of("function file_write_bytes(path = 0, bytes = 0) {", "  const values = Array.isArray(bytes) ?", "      bytes.map(value => typeof value === \"number\" && Number.isInteger(value) ? value & 255 : 0) :", "      [];", "  process.getBuiltinModule(\"node:fs\").writeFileSync(path, Buffer.from(values));", "  return 0;", "}", ""), true, "");
     return 0;
 }
 function $file_init_34() {
-    emit_js_host_function_add("value_to_text", list_of("function value_to_text(value = 0) {", "  if (typeof value === \"string\") {", "    return value;", "  }", "  if (typeof value === \"number\") {", "    return number_to_text(value);", "  }", "  if (typeof value === \"boolean\") {", "    return value ? \"true\" : \"false\";", "  }", "  if (value !== null && typeof value === \"object\") {", "    return json_text(value);", "  }", "  return \"0\";", "}", ""), false, "");
+    emit_js_host_function_add("directory_create", core_list__of("function directory_create(path = 0) {", "  process.getBuiltinModule(\"node:fs\").mkdirSync(path, {recursive: true});", "  return 0;", "}", ""), true, "");
+    emit_js_host_function_add("directory_list", core_list__of("function directory_list(path = 0) {", "  const fs = process.getBuiltinModule(\"node:fs\");", "  try {", "    return fs.readdirSync(path).sort((a, b) => { const x = Array.from(a, c => c.codePointAt(0)), y = Array.from(b, c => c.codePointAt(0)); for (let i = 0; i < Math.min(x.length, y.length); i++) { if (x[i] !== y[i]) return x[i] - y[i]; } return x.length - y.length; });", "  } catch {", "    return [];", "  }", "}", ""), true, "");
+    emit_js_host_function_add("path_copy", core_list__of("function path_copy(from = 0, to = 0) {", "  process.getBuiltinModule(\"node:fs\").cpSync(", "      from, to, {recursive: true, force: true, dereference: true});", "  return 0;", "}", ""), true, "");
+    emit_js_host_function_add("path_is_directory", core_list__of("function path_is_directory(path = 0) {", "  const fs = process.getBuiltinModule(\"node:fs\");", "  try {", "    return fs.statSync(path).isDirectory();", "  } catch {", "    return false;", "  }", "}", ""), true, "");
+    emit_js_host_function_add("path_is_exists", core_list__of("function path_is_exists(path = 0) {", "  const fs = process.getBuiltinModule(\"node:fs\");", "  try {", "    return fs.existsSync(path);", "  } catch {", "    return false;", "  }", "}", ""), true, "");
+    emit_js_host_function_add("path_is_file", core_list__of("function path_is_file(path = 0) {", "  try {", "    return process.getBuiltinModule(\"node:fs\").statSync(path).isFile();", "  } catch {", "    return false;", "  }", "}", ""), true, "");
+    emit_js_host_function_add("path_remove", core_list__of("function path_remove(path = 0) {", "  process.getBuiltinModule(\"node:fs\").rmSync(path, {recursive: true, force: true});", "  return 0;", "}", ""), true, "");
+    emit_js_host_function_add("path_temp_directory", core_list__of("function path_temp_directory() {", "  const fs = process.getBuiltinModule(\"node:fs\");", "  const os = process.getBuiltinModule(\"node:os\");", "  return fs.mkdtempSync(os.tmpdir() + \"/mini-\");", "}", ""), true, "");
     return 0;
 }
 function $file_init_35() {
-    emit_js_host_function_add("io_read_all", list_of("function io_read_all() {", "  return process.getBuiltinModule(\"node:fs\").readFileSync(0, \"utf8\");", "}", ""), true, "");
-    emit_js_host_function_add("io_read_bytes", list_of("function io_read_bytes(count = 0) {", "  if (typeof count !== \"number\" || !Number.isInteger(count) || count <= 0) {", "    return [];", "  }", "  const fs = process.getBuiltinModule(\"node:fs\");", "  const buffer = Buffer.alloc(count);", "  const read = fs.readSync(0, buffer, 0, count, null);", "  return Array.from(buffer.subarray(0, read));", "}", ""), true, "");
-    emit_js_host_function_add("io_read_line", list_of("function io_read_line() {", "  const fs = process.getBuiltinModule(\"node:fs\");", "  const buffer = Buffer.alloc(1);", "  const bytes = [];", "  while (true) {", "    const count = fs.readSync(0, buffer, 0, 1, null);", "    if (count === 0 || buffer[0] === 10) {", "      break;", "    }", "    bytes.push(buffer[0]);", "  }", "  if (bytes.length > 0 && bytes[bytes.length - 1] === 13) {", "    bytes.pop();", "  }", "  return Buffer.from(bytes).toString(\"utf8\");", "}", ""), true, "");
-    emit_js_host_function_add("io_write", list_of("function io_write(...values) {", "  function compareText(left, right) {", "    let a = 0, b = 0;", "    while (a < left.length && b < right.length) {", "      const x = left.codePointAt(a), y = right.codePointAt(b);", "      if (x !== y) {", "        return x < y ? -1 : 1;", "      }", "      a += x > 65535 ? 2 : 1;", "      b += y > 65535 ? 2 : 1;", "    }", "    return a < left.length ? 1 : b < right.length ? -1 : 0;", "  }", "  function encode(value, depth, seen) {", "    if (depth > 128) throw 0;", "    if (typeof value === \"string\") return JSON.stringify(value);", "    if (typeof value === \"number\") return Number.isSafeInteger(value) ? String(value) : \"null\";", "    if (typeof value === \"boolean\") return value ? \"true\" : \"false\";", "    if (value === null || value === undefined) return \"null\";", "    if (typeof value !== \"object\" || seen.has(value)) throw 0;", "    seen.add(value);", "    let output;", "    if (Array.isArray(value)) {", "      const parts = [];", "      for (let i = 0; i < value.length; i++) {", "        parts.push(i in value ? encode(value[i], depth + 1, seen) : \"null\");", "      }", "      output = \"[\" + parts.join(\",\") + \"]\";", "    } else {", "      const parts = [];", "      const keys = Object.keys(value).sort(compareText);", "      for (const key of keys) {", "        parts.push(JSON.stringify(key) + \":\" + encode(value[key], depth + 1, seen));", "      }", "      output = \"{\" + parts.join(\",\") + \"}\";", "    }", "    seen.delete(value);", "    return output;", "  }", "  function display(value) {", "    if (typeof value === \"string\") {", "      return value;", "    }", "    if (typeof value === \"number\") {", "      return Number.isSafeInteger(value) ? String(value) : \"\";", "    }", "    if (typeof value === \"boolean\") {", "      return value ? \"true\" : \"false\";", "    }", "    if (Array.isArray(value) || (value !== null && typeof value === \"object\")) {", "      try {", "        return encode(value, 0, new Set());", "      } catch {", "        return \"\";", "      }", "    }", "    return \"0\";", "  }", "  let text = \"\";", "  for (const value of values) {", "    text += display(value);", "  }", "  process.getBuiltinModule(\"node:fs\").writeSync(1, Buffer.from(text, \"utf8\"));", "  return 0;", "}", ""), true, "");
-    emit_js_host_function_add("io_write_error", list_of("function io_write_error(...values) {", "  function compareText(left, right) {", "    let a = 0, b = 0;", "    while (a < left.length && b < right.length) {", "      const x = left.codePointAt(a), y = right.codePointAt(b);", "      if (x !== y) {", "        return x < y ? -1 : 1;", "      }", "      a += x > 65535 ? 2 : 1;", "      b += y > 65535 ? 2 : 1;", "    }", "    return a < left.length ? 1 : b < right.length ? -1 : 0;", "  }", "  function encode(value, depth, seen) {", "    if (depth > 128) throw 0;", "    if (typeof value === \"string\") return JSON.stringify(value);", "    if (typeof value === \"number\") return Number.isSafeInteger(value) ? String(value) : \"null\";", "    if (typeof value === \"boolean\") return value ? \"true\" : \"false\";", "    if (value === null || value === undefined) return \"null\";", "    if (typeof value !== \"object\" || seen.has(value)) throw 0;", "    seen.add(value);", "    let output;", "    if (Array.isArray(value)) {", "      const parts = [];", "      for (let i = 0; i < value.length; i++) {", "        parts.push(i in value ? encode(value[i], depth + 1, seen) : \"null\");", "      }", "      output = \"[\" + parts.join(\",\") + \"]\";", "    } else {", "      const parts = [];", "      const keys = Object.keys(value).sort(compareText);", "      for (const key of keys) {", "        parts.push(JSON.stringify(key) + \":\" + encode(value[key], depth + 1, seen));", "      }", "      output = \"{\" + parts.join(\",\") + \"}\";", "    }", "    seen.delete(value);", "    return output;", "  }", "  function display(value) {", "    if (typeof value === \"string\") {", "      return value;", "    }", "    if (typeof value === \"number\") {", "      return Number.isSafeInteger(value) ? String(value) : \"\";", "    }", "    if (typeof value === \"boolean\") {", "      return value ? \"true\" : \"false\";", "    }", "    if (Array.isArray(value) || (value !== null && typeof value === \"object\")) {", "      try {", "        return encode(value, 0, new Set());", "      } catch {", "        return \"\";", "      }", "    }", "    return \"0\";", "  }", "  let text = \"\";", "  for (const value of values) {", "    text += display(value);", "  }", "  process.getBuiltinModule(\"node:fs\").writeSync(2, Buffer.from(text, \"utf8\"));", "  return 0;", "}", ""), true, "");
+    emit_js_host_function_add("process_env", core_list__of("function process_env(name = 0) {", "  return process.env[name] ?? \"\";", "}", ""), true, "");
+    emit_js_host_function_add("process_exec_path", core_list__of("function process_exec_path() {", "  return process.execPath;", "}", ""), true, "");
+    emit_js_host_function_add("process_exit", core_list__of("function process_exit(status = 0) {", "  process.exit(status);", "  return 0;", "}", ""), true, "");
+    emit_js_host_function_add("process_panic", core_list__of("function process_panic(message = 0) {", "  process.getBuiltinModule(\"node:fs\").writeSync(", "      2, Buffer.from((typeof message === \"string\" ? message : \"\") + \"\\n\", \"utf8\"));", "  process.exit(1);", "  return 0;", "}", ""), true, "");
+    emit_js_host_function_add("process_script_path", core_list__of("function process_script_path() {", "  return process.argv[1] ?? \"\";", "}", ""), true, "");
+    emit_js_host_function_add("process_spawn", core_list__of("function process_spawn(options = 0) {", "  const output = {__proto__: null, status: 1, signal: \"\", stdout: [], stderr: [], error: \"\"};", "  const child = process.getBuiltinModule(\"node:child_process\");", "  const settings = options !== null && typeof options === \"object\" ? options : {};", "  const command = typeof settings.command === \"string\" ? settings.command : \"\";", "  const args = Array.isArray(settings.arguments) ? settings.arguments.map(String) : [];", "  const mode = settings.mode === \"inherit\" ? \"inherit\" : \"capture\";", "  const directory = typeof settings.directory === \"string\" && settings.directory !== \"\" ?", "      settings.directory :", "      undefined;", "  const timeout =", "      typeof settings.timeout === \"number\" && settings.timeout > 0 ? settings.timeout : undefined;", "  const input = Array.isArray(settings.input) ?", "      Buffer.from(settings.input.map(", "          value => typeof value === \"number\" && Number.isInteger(value) ? value & 255 : 0)) :", "      undefined;", "  const result = child.spawnSync(command, args, {", "    cwd: directory,", "    stdio: mode === \"inherit\" ? \"inherit\" : \"pipe\",", "    input: mode === \"inherit\" ? undefined : input,", "    timeout,", "    maxBuffer: 64 * 1024 * 1024,", "  });", "  if (result.error) {", "    output.error = String(result.error.message);", "  }", "  if (result.status !== null) {", "    output.status = result.status;", "  }", "  if (typeof result.signal === \"string\") {", "    output.signal = result.signal;", "  }", "  if (mode !== \"inherit\") {", "    output.stdout = result.stdout ? Array.from(result.stdout) : [];", "    output.stderr = result.stderr ? Array.from(result.stderr) : [];", "  }", "  return output;", "}", ""), true, "");
     return 0;
 }
 function $file_init_36() {
-    emit_js_host_function_add("file_read", list_of("function file_read(path = 0) {", "  return process.getBuiltinModule(\"node:fs\").readFileSync(path, \"utf8\");", "}", ""), true, "");
-    emit_js_host_function_add("file_read_bytes", list_of("function file_read_bytes(path = 0) {", "  return Array.from(process.getBuiltinModule(\"node:fs\").readFileSync(path));", "}", ""), true, "");
-    emit_js_host_function_add("file_write", list_of("function file_write(path = 0, text = 0) {", "  process.getBuiltinModule(\"node:fs\").writeFileSync(path, text, \"utf8\");", "  return 0;", "}", ""), true, "");
-    emit_js_host_function_add("file_write_bytes", list_of("function file_write_bytes(path = 0, bytes = 0) {", "  const values = Array.isArray(bytes) ?", "      bytes.map(value => typeof value === \"number\" && Number.isInteger(value) ? value & 255 : 0) :", "      [];", "  process.getBuiltinModule(\"node:fs\").writeFileSync(path, Buffer.from(values));", "  return 0;", "}", ""), true, "");
+    emit_js_host_function_add("host_ext_call", core_list__of("function host_ext_call(name = 0, args = 0) {", "  const fn = typeof globalThis.__mini_ext_call === \"function\" ? globalThis.__mini_ext_call : null;", "  if (!fn) {", "    return { ok: false, error: \"unknown host function: \" + String(name) };", "  }", "  try {", "    const value = fn(name, Array.isArray(args) ? args : []);", "    return { ok: true, value: value === undefined ? 0 : value };", "  } catch (err) {", "    return { ok: false, error: err && err.message ? String(err.message) : String(err) };", "  }", "}", ""), true, "");
     return 0;
 }
 function $file_init_37() {
-    emit_js_host_function_add("directory_create", list_of("function directory_create(path = 0) {", "  process.getBuiltinModule(\"node:fs\").mkdirSync(path, {recursive: true});", "  return 0;", "}", ""), true, "");
-    emit_js_host_function_add("directory_list", list_of("function directory_list(path = 0) {", "  const fs = process.getBuiltinModule(\"node:fs\");", "  try {", "    return fs.readdirSync(path).sort((a, b) => { const x = Array.from(a, c => c.codePointAt(0)), y = Array.from(b, c => c.codePointAt(0)); for (let i = 0; i < Math.min(x.length, y.length); i++) { if (x[i] !== y[i]) return x[i] - y[i]; } return x.length - y.length; });", "  } catch {", "    return [];", "  }", "}", ""), true, "");
-    emit_js_host_function_add("path_copy", list_of("function path_copy(from = 0, to = 0) {", "  process.getBuiltinModule(\"node:fs\").cpSync(", "      from, to, {recursive: true, force: true, dereference: true});", "  return 0;", "}", ""), true, "");
-    emit_js_host_function_add("path_is_directory", list_of("function path_is_directory(path = 0) {", "  const fs = process.getBuiltinModule(\"node:fs\");", "  try {", "    return fs.statSync(path).isDirectory();", "  } catch {", "    return false;", "  }", "}", ""), true, "");
-    emit_js_host_function_add("path_is_exists", list_of("function path_is_exists(path = 0) {", "  const fs = process.getBuiltinModule(\"node:fs\");", "  try {", "    return fs.existsSync(path);", "  } catch {", "    return false;", "  }", "}", ""), true, "");
-    emit_js_host_function_add("path_is_file", list_of("function path_is_file(path = 0) {", "  try {", "    return process.getBuiltinModule(\"node:fs\").statSync(path).isFile();", "  } catch {", "    return false;", "  }", "}", ""), true, "");
-    emit_js_host_function_add("path_remove", list_of("function path_remove(path = 0) {", "  process.getBuiltinModule(\"node:fs\").rmSync(path, {recursive: true, force: true});", "  return 0;", "}", ""), true, "");
-    emit_js_host_function_add("path_temp_directory", list_of("function path_temp_directory() {", "  const fs = process.getBuiltinModule(\"node:fs\");", "  const os = process.getBuiltinModule(\"node:os\");", "  return fs.mkdtempSync(os.tmpdir() + \"/mini-\");", "}", ""), true, "");
-    return 0;
-}
-function $file_init_38() {
-    emit_js_host_function_add("process_env", list_of("function process_env(name = 0) {", "  return process.env[name] ?? \"\";", "}", ""), true, "");
-    emit_js_host_function_add("process_exec_path", list_of("function process_exec_path() {", "  return process.execPath;", "}", ""), true, "");
-    emit_js_host_function_add("process_exit", list_of("function process_exit(status = 0) {", "  process.exit(status);", "  return 0;", "}", ""), true, "");
-    emit_js_host_function_add("process_panic", list_of("function process_panic(message = 0) {", "  process.getBuiltinModule(\"node:fs\").writeSync(", "      2, Buffer.from((typeof message === \"string\" ? message : \"\") + \"\\n\", \"utf8\"));", "  process.exit(1);", "  return 0;", "}", ""), true, "");
-    emit_js_host_function_add("process_script_path", list_of("function process_script_path() {", "  return process.argv[1] ?? \"\";", "}", ""), true, "");
-    emit_js_host_function_add("process_spawn", list_of("function process_spawn(options = 0) {", "  const output = {__proto__: null, status: 1, signal: \"\", stdout: [], stderr: [], error: \"\"};", "  const child = process.getBuiltinModule(\"node:child_process\");", "  const settings = options !== null && typeof options === \"object\" ? options : {};", "  const command = typeof settings.command === \"string\" ? settings.command : \"\";", "  const args = Array.isArray(settings.arguments) ? settings.arguments.map(String) : [];", "  const mode = settings.mode === \"inherit\" ? \"inherit\" : \"capture\";", "  const directory = typeof settings.directory === \"string\" && settings.directory !== \"\" ?", "      settings.directory :", "      undefined;", "  const timeout =", "      typeof settings.timeout === \"number\" && settings.timeout > 0 ? settings.timeout : undefined;", "  const input = Array.isArray(settings.input) ?", "      Buffer.from(settings.input.map(", "          value => typeof value === \"number\" && Number.isInteger(value) ? value & 255 : 0)) :", "      undefined;", "  const result = child.spawnSync(command, args, {", "    cwd: directory,", "    stdio: mode === \"inherit\" ? \"inherit\" : \"pipe\",", "    input: mode === \"inherit\" ? undefined : input,", "    timeout,", "    maxBuffer: 64 * 1024 * 1024,", "  });", "  if (result.error) {", "    output.error = String(result.error.message);", "  }", "  if (result.status !== null) {", "    output.status = result.status;", "  }", "  if (typeof result.signal === \"string\") {", "    output.signal = result.signal;", "  }", "  if (mode !== \"inherit\") {", "    output.stdout = result.stdout ? Array.from(result.stdout) : [];", "    output.stderr = result.stderr ? Array.from(result.stderr) : [];", "  }", "  return output;", "}", ""), true, "");
-    return 0;
-}
-function $file_init_39() {
-    emit_js_host_function_add("host_ext_call", list_of("function host_ext_call(name = 0, args = 0) {", "  const fn = typeof globalThis.__mini_ext_call === \"function\" ? globalThis.__mini_ext_call : null;", "  if (!fn) {", "    return { ok: false, error: \"unknown host function: \" + String(name) };", "  }", "  try {", "    const value = fn(name, Array.isArray(args) ? args : []);", "    return { ok: true, value: value === undefined ? 0 : value };", "  } catch (err) {", "    return { ok: false, error: err && err.message ? String(err.message) : String(err) };", "  }", "}", ""), true, "");
-    return 0;
-}
-function $file_init_40() {
     emit_js_bind_all_modules();
     return 0;
 }
-function $file_init_44() {
+function $file_init_40() {
     main(process.argv.slice(2));
     return 0;
 }
 function $mini_main() {
-    $file_init_15();
-    $file_init_17();
+    $file_init_13();
+    $file_init_14();
+    $file_init_20();
+    $file_init_22();
     $file_init_23();
+    $file_init_24();
     $file_init_25();
     $file_init_26();
     $file_init_27();
@@ -5865,9 +6023,6 @@ function $mini_main() {
     $file_init_35();
     $file_init_36();
     $file_init_37();
-    $file_init_38();
-    $file_init_39();
     $file_init_40();
-    $file_init_44();
 }
 $mini_main();

@@ -1,5 +1,8 @@
-/// Hosted filesystem, directory, and temporary path primitives.
-//
+/// Hosted filesystem, directory, and temporary path primitives and helpers.
+
+file := import "core/file";
+list := import "core/list";
+text := import "core/text";
 
 /// Create a directory and its missing parents using the target host.
 #intrinsic fn directory_create(path);
@@ -8,19 +11,132 @@
 #intrinsic fn directory_list(path);
 
 /// Copy a file or directory tree using the target host.
-#intrinsic fn path_copy(from, to);
+#intrinsic fn copy(from, to);
 
 /// Return whether a path names a directory.
-#intrinsic fn path_is_directory(path);
+#intrinsic fn is_directory(path);
 
 /// Return whether a path exists.
-#intrinsic fn path_is_exists(path);
+#intrinsic fn is_exists(path);
 
 /// Return whether a path names a regular file.
-#intrinsic fn path_is_file(path);
+#intrinsic fn is_file(path);
 
 /// Remove a file or directory tree using the target host.
-#intrinsic fn path_remove(path);
+#intrinsic fn remove(path);
 
 /// Create and return a fresh temporary directory.
-#intrinsic fn path_temp_directory();
+#intrinsic fn temp_directory();
+
+/// Create an empty file in a fresh temporary directory and return its path.
+fn temp_file() {
+    path := join(temp_directory(), "file");
+    file.write(path, "");
+    return path;
+}
+
+/// Join two path components.
+fn join(left, right) {
+    if left == "" {
+        return right;
+    }
+    if right == "" {
+        return left;
+    }
+    if text.ends_with(left, "/") || text.ends_with(left, "\\") {
+        return left + right;
+    }
+    return left + "/" + right;
+}
+
+/// Remove an empty directory when present; leave non-empty paths unchanged.
+fn directory_remove(path) {
+    if path != "" && is_directory(path) && list.length(directory_list(path)) == 0 {
+        return remove(path);
+    }
+    return 0;
+}
+
+/// Return the parent directory of a path.
+fn parent(path) {
+    position := text.length(path) - 1;
+    while position >= 0 {
+        character := text.get(path, position);
+        if character == "/" || character == "\\" {
+            return text.slice(path, 0, position);
+        }
+        position = position - 1;
+    }
+    return "";
+}
+
+/// Return the final path component.
+fn basename(path) {
+    position := text.length(path) - 1;
+    while position >= 0 {
+        character := text.get(path, position);
+        if character == "/" || character == "\\" {
+            return text.slice(path, position + 1, text.length(path));
+        }
+        position = position - 1;
+    }
+    return path;
+}
+
+/// Return whether a path is absolute.
+fn is_absolute(path) {
+    if text.starts_with(path, "/") {
+        return true;
+    }
+    return text.length(path) > 2 && text.get(path, 1) == ":"
+        && (text.get(path, 2) == "/" || text.get(path, 2) == "\\");
+}
+
+/// Collapse dot segments in a slash-separated path.
+fn normalize(path) {
+    absolute := text.starts_with(path, "/");
+    parts := text.split(path, "/");
+    stack := list.new();
+    position := 0;
+    while position < list.length(parts) {
+        part := list.get(parts, position);
+        if part == "" || part == "." {
+        } else {
+            if part == ".." {
+                if list.length(stack) > 0 && list.get(stack, list.length(stack) - 1) != ".." {
+                    list.set(stack, list.length(stack) - 1, "");
+                    list.set(stack, list.length(stack), "");
+                    kept := list.new();
+                    index := 0;
+                    while index < list.length(stack) {
+                        if list.get(stack, index) != "" {
+                            list.set(kept, list.length(kept), list.get(stack, index));
+                        }
+                        index = index + 1;
+                    }
+                    stack = kept;
+                } else {
+                    if !absolute {
+                        list.set(stack, list.length(stack), part);
+                    }
+                }
+            } else {
+                list.set(stack, list.length(stack), part);
+            }
+        }
+        position = position + 1;
+    }
+    output := list.join("/", stack);
+    if absolute {
+        return "/" + output;
+    }
+    return output;
+}
+
+/// Resolve a path against a base directory.
+fn resolve(base, path) {
+    if is_absolute(path) {
+        return normalize(path);
+    }
+    return normalize(join(base, path));
+}

@@ -50,7 +50,7 @@ test("Stage S8: zero-Node native CLI bundle builds and runs full project workflo
 
         execFileSync(nativeMini, ["fmt", "--check", "src/main.mini"], { cwd: appDir, env: noNodeEnv, stdio: "pipe" });
 
-        const docOut = execFileSync(nativeMini, ["doc", "list_join"], { cwd: appDir, env: noNodeEnv, encoding: "utf8" });
+        const docOut = execFileSync(nativeMini, ["doc", "list.join"], { cwd: appDir, env: noNodeEnv, encoding: "utf8" });
         assert.match(docOut, /module: core\/list/);
 
         const helpOut = execFileSync(nativeMini, ["help", "parameter-passing"], { cwd: appDir, env: noNodeEnv, encoding: "utf8" });

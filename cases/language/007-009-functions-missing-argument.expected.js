@@ -82,7 +82,7 @@ function number_to_text(value = 0) {
   }
   return String(value);
 }
-function io_write_line() {
+function write_line() {
     const $mini_fn_args = Array.prototype.slice.call(arguments);
     let values = $mini_fn_args;
     let position = 0;
@@ -95,11 +95,11 @@ function io_write_line() {
 function join(left = 0, right = 0) {
     return (left + right);
 }
-function $file_init_6() {
-    io_write_line(number_to_text((join("a")).length));
+function $file_init_5() {
+    write_line(number_to_text((join("a")).length));
     return 0;
 }
 function $mini_main() {
-    $file_init_6();
+    $file_init_5();
 }
 $mini_main();

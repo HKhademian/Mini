@@ -1,20 +1,46 @@
-/// Host process APIs and panic fallback.
-//
+/// Host process APIs, capture/run helpers, and panic fallback.
+
+map := import "core/map";
+text := import "core/text";
 
 /// Stop execution with panic message
-#intrinsic fn process_panic(message);
+#intrinsic fn panic(message);
 
 /// Return an environment variable or panic when the target has no process host.
-#intrinsic fn process_env(name);
+#intrinsic fn env(name);
 
 /// Return the current executable path or panic when the target has no host.
-#intrinsic fn process_exec_path();
+#intrinsic fn exec_path();
 
 /// Exit with the supplied status or panic when the target has no host.
-#intrinsic fn process_exit(status);
+#intrinsic fn exit(status);
 
 /// Return the running script path or panic when the target has no process host.
-#intrinsic fn process_script_path();
+#intrinsic fn script_path();
 
 /// Spawn a process from an options map or panic when the target has no host.
-#intrinsic fn process_spawn(options);
+#intrinsic fn spawn(options);
+
+/// Run one process and capture its result with a fixed timeout.
+fn capture(command, args, directory, input) {
+    options := map.new();
+    map.set(options, "command", command);
+    map.set(options, "arguments", args);
+    map.set(options, "directory", directory);
+    map.set(options, "input", input);
+    map.set(options, "timeout", 120000);
+    return spawn(options);
+}
+
+/// Run command with arguments and return a result map with text output streams.
+/// The child inherits the parent environment; mode selects capture or inherit.
+fn run(command, args, mode) {
+    options := map.new();
+    map.set(options, "command", command);
+    map.set(options, "arguments", args);
+    map.set(options, "mode", mode);
+    result := spawn(options);
+    map.set(result, "stdout", text.from_bytes(map.get(result, "stdout")));
+    map.set(result, "stderr", text.from_bytes(map.get(result, "stderr")));
+    return result;
+}

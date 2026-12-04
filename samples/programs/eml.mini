@@ -7,7 +7,7 @@ map := import "core/map";
 number := import "core/number";
 process := import "core/process";
 text := import "core/text";
-uio := import "util/io";
+uio := import "core/io";
 
 fn eml_scale() {
     return 1000000;
@@ -277,18 +277,18 @@ fn eml_real_atan2(y, x) {
 
 /// Construct a complex number [re, im] in fixed-point units.
 fn eml_c_make(re, im) {
-    z := list.list_new();
-    list.list_push_back(z, re);
-    list.list_push_back(z, im);
+    z := list.new();
+    list.push_back(z, re);
+    list.push_back(z, im);
     return z;
 }
 
 fn eml_c_re(z) {
-    return list.list_get(z, 0);
+    return list.get(z, 0);
 }
 
 fn eml_c_im(z) {
-    return list.list_get(z, 1);
+    return list.get(z, 1);
 }
 
 fn eml_c_one() {
@@ -332,16 +332,16 @@ fn eml_fp_text(v) {
     whole := eml_idiv(av, s);
     frac := av - eml_imul(whole, s);
     if frac <= 5 {
-        return sign + number.number_to_text(whole);
+        return sign + number.to_text(whole);
     }
     if s - frac <= 5 {
-        return sign + number.number_to_text(whole + 1);
+        return sign + number.to_text(whole + 1);
     }
-    frac_str := number.number_to_text(frac);
-    while text.text_length(frac_str) < 6 {
+    frac_str := number.to_text(frac);
+    while text.length(frac_str) < 6 {
         frac_str = "0" + frac_str;
     }
-    return sign + number.number_to_text(whole) + "." + frac_str;
+    return sign + number.to_text(whole) + "." + frac_str;
 }
 
 /// Format a complex number cleanly.
@@ -356,63 +356,63 @@ fn eml_c_text(z) {
 
 /// Run a '-'/1 (push 1) and '.'/0 (push eml(pop, pop)) stream program.
 fn eml_run_stream(program) {
-    stack := list.list_new();
+    stack := list.new();
     loose := false;
     underflows := 0;
     ops := 0;
-    size := text.text_length(program);
+    size := text.length(program);
     i := 0;
     while i < size {
-        ch := text.text_get(program, i);
+        ch := text.get(program, i);
         if ch == "-" || ch == "1" {
-            list.list_push_back(stack, eml_c_one());
+            list.push_back(stack, eml_c_one());
             ops = ops + 1;
         } else {
             if ch == "." || ch == "0" {
                 y := eml_c_one();
-                if list.list_length(stack) > 0 {
-                    y = list.list_pop_back(stack);
+                if list.length(stack) > 0 {
+                    y = list.pop_back(stack);
                 } else {
                     loose = true;
                     underflows = underflows + 1;
                 }
                 x := eml_c_one();
-                if list.list_length(stack) > 0 {
-                    x = list.list_pop_back(stack);
+                if list.length(stack) > 0 {
+                    x = list.pop_back(stack);
                 } else {
                     loose = true;
                     underflows = underflows + 1;
                 }
-                list.list_push_back(stack, eml(x, y));
+                list.push_back(stack, eml(x, y));
                 ops = ops + 1;
             }
         }
         i = i + 1;
     }
-    depth := list.list_length(stack);
+    depth := list.length(stack);
     if depth != 1 {
         loose = true;
     }
     tos := eml_c_one();
     if depth > 0 {
-        tos = list.list_get(stack, depth - 1);
+        tos = list.get(stack, depth - 1);
     }
-    result := map.map_new();
-    map.map_set(result, "tos", tos);
-    map.map_set(result, "depth", depth);
-    map.map_set(result, "loose", loose);
-    map.map_set(result, "underflows", underflows);
-    map.map_set(result, "ops", ops);
+    result := map.new();
+    map.set(result, "tos", tos);
+    map.set(result, "depth", depth);
+    map.set(result, "loose", loose);
+    map.set(result, "underflows", underflows);
+    map.set(result, "ops", ops);
     return result;
 }
 
 // --- EML Converter: builds both eml(...) tree and '-'/'.' stream ---
 
 fn eml_node(tree, stream, bits) {
-    node := map.map_new();
-    map.map_set(node, "tree", tree);
-    map.map_set(node, "stream", stream);
-    map.map_set(node, "bits", bits);
+    node := map.new();
+    map.set(node, "tree", tree);
+    map.set(node, "stream", stream);
+    map.set(node, "bits", bits);
     return node;
 }
 
@@ -422,9 +422,9 @@ fn eml_node_one() {
 
 fn eml_node_eml(x, y) {
     return eml_node(
-        "eml(" + map.map_get(x, "tree") + ", " + map.map_get(y, "tree") + ")",
-        map.map_get(x, "stream") + map.map_get(y, "stream") + ".",
-        map.map_get(x, "bits") + map.map_get(y, "bits") + "0"
+        "eml(" + map.get(x, "tree") + ", " + map.get(y, "tree") + ")",
+        map.get(x, "stream") + map.get(y, "stream") + ".",
+        map.get(x, "bits") + map.get(y, "bits") + "0"
     );
 }
 
@@ -454,7 +454,7 @@ fn eml_node_minus_one() {
 }
 
 fn eml_node_neg(x) {
-    if map.map_get(x, "tree") == "1" {
+    if map.get(x, "tree") == "1" {
         return eml_node_minus_one();
     }
     return eml_node_sub(eml_node_eml(eml_node_zero(), eml_node_exp(x)), eml_node_one());
@@ -489,54 +489,54 @@ fn eml_node_nat(n) {
 }
 
 fn eml_is_digit(ch) {
-    code := text.text_to_code(ch, 0);
+    code := text.to_code(ch, 0);
     return code >= 48 && code <= 57;
 }
 
 fn eml_is_alpha(ch) {
-    code := text.text_to_code(ch, 0);
+    code := text.to_code(ch, 0);
     return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
 }
 
 fn eml_tokenize(src) {
-    tokens := list.list_new();
-    size := text.text_length(src);
+    tokens := list.new();
+    size := text.length(src);
     i := 0;
     while i < size {
-        ch := text.text_get(src, i);
+        ch := text.get(src, i);
         if ch == " " || ch == "\t" || ch == "\n" || ch == "\r" {
             i = i + 1;
         } else {
             if eml_is_digit(ch) {
                 start := i;
                 i = i + 1;
-                while i < size && eml_is_digit(text.text_get(src, i)) {
+                while i < size && eml_is_digit(text.get(src, i)) {
                     i = i + 1;
                 }
-                tok := map.map_new();
-                map.map_set(tok, "kind", "num");
-                map.map_set(tok, "text", text.text_slice(src, start, i));
-                list.list_push_back(tokens, tok);
+                tok := map.new();
+                map.set(tok, "kind", "num");
+                map.set(tok, "text", text.slice(src, start, i));
+                list.push_back(tokens, tok);
             } else {
                 if eml_is_alpha(ch) {
                     start := i;
                     i = i + 1;
-                    while i < size && eml_is_alpha(text.text_get(src, i)) {
+                    while i < size && eml_is_alpha(text.get(src, i)) {
                         i = i + 1;
                     }
-                    tok := map.map_new();
-                    map.map_set(tok, "kind", "id");
-                    map.map_set(tok, "text", text.text_slice(src, start, i));
-                    list.list_push_back(tokens, tok);
+                    tok := map.new();
+                    map.set(tok, "kind", "id");
+                    map.set(tok, "text", text.slice(src, start, i));
+                    list.push_back(tokens, tok);
                 } else {
                     if ch == "+" || ch == "-" || ch == "*" || ch == "/" || ch == "(" || ch == ")" || ch == "," {
-                        tok := map.map_new();
-                        map.map_set(tok, "kind", "sym");
-                        map.map_set(tok, "text", ch);
-                        list.list_push_back(tokens, tok);
+                        tok := map.new();
+                        map.set(tok, "kind", "sym");
+                        map.set(tok, "text", ch);
+                        list.push_back(tokens, tok);
                         i = i + 1;
                     } else {
-                        process.process_panic("unsupported character in expression: " + ch);
+                        process.panic("unsupported character in expression: " + ch);
                     }
                 }
             }
@@ -546,11 +546,11 @@ fn eml_tokenize(src) {
 }
 
 fn eml_parse_int(s) {
-    size := text.text_length(s);
+    size := text.length(s);
     i := 0;
     val := 0;
     while i < size {
-        d := text.text_to_code(text.text_get(s, i), 0) - 48;
+        d := text.to_code(text.get(s, i), 0) - 48;
         val = eml_imul(val, 10) + d;
         i = i + 1;
     }
@@ -568,13 +568,13 @@ fn eml_prec(op) {
 }
 
 fn eml_parse_expr(tokens, start, min_prec) {
-    count := list.list_length(tokens);
+    count := list.length(tokens);
     if start >= count {
-        process.process_panic("unexpected end of expression");
+        process.panic("unexpected end of expression");
     }
-    tok := list.list_get(tokens, start);
-    kind := map.map_get(tok, "kind");
-    txt := map.map_get(tok, "text");
+    tok := list.get(tokens, start);
+    kind := map.get(tok, "kind");
+    txt := map.get(tok, "text");
     pos := start + 1;
     node := eml_node_one();
 
@@ -585,11 +585,11 @@ fn eml_parse_expr(tokens, start, min_prec) {
             if txt == "e" {
                 node = eml_node_e();
             } else {
-                if pos < count && map.map_get(list.list_get(tokens, pos), "text") == "(" {
+                if pos < count && map.get(list.get(tokens, pos), "text") == "(" {
                     pos = pos + 1;
                     first := eml_parse_expr(tokens, pos, 0);
-                    first_node := map.map_get(first, "node");
-                    pos = map.map_get(first, "next");
+                    first_node := map.get(first, "node");
+                    pos = map.get(first, "next");
                     if txt == "exp" {
                         node = eml_node_exp(first_node);
                     } else {
@@ -597,41 +597,41 @@ fn eml_parse_expr(tokens, start, min_prec) {
                             node = eml_node_ln(first_node);
                         } else {
                             if txt == "eml" {
-                                if pos >= count || map.map_get(list.list_get(tokens, pos), "text") != "," {
-                                    process.process_panic("expected ',' in eml(x, y)");
+                                if pos >= count || map.get(list.get(tokens, pos), "text") != "," {
+                                    process.panic("expected ',' in eml(x, y)");
                                 }
                                 second := eml_parse_expr(tokens, pos + 1, 0);
-                                node = eml_node_eml(first_node, map.map_get(second, "node"));
-                                pos = map.map_get(second, "next");
+                                node = eml_node_eml(first_node, map.get(second, "node"));
+                                pos = map.get(second, "next");
                             } else {
-                                process.process_panic("unknown function: " + txt);
+                                process.panic("unknown function: " + txt);
                             }
                         }
                     }
-                    if pos >= count || map.map_get(list.list_get(tokens, pos), "text") != ")" {
-                        process.process_panic("expected ')'");
+                    if pos >= count || map.get(list.get(tokens, pos), "text") != ")" {
+                        process.panic("expected ')'");
                     }
                     pos = pos + 1;
                 } else {
-                    process.process_panic("unknown identifier: " + txt);
+                    process.panic("unknown identifier: " + txt);
                 }
             }
         } else {
             if txt == "-" {
                 inner := eml_parse_expr(tokens, pos, 30);
-                node = eml_node_neg(map.map_get(inner, "node"));
-                pos = map.map_get(inner, "next");
+                node = eml_node_neg(map.get(inner, "node"));
+                pos = map.get(inner, "next");
             } else {
                 if txt == "(" {
                     inner := eml_parse_expr(tokens, pos, 0);
-                    node = map.map_get(inner, "node");
-                    pos = map.map_get(inner, "next");
-                    if pos >= count || map.map_get(list.list_get(tokens, pos), "text") != ")" {
-                        process.process_panic("expected ')'");
+                    node = map.get(inner, "node");
+                    pos = map.get(inner, "next");
+                    if pos >= count || map.get(list.get(tokens, pos), "text") != ")" {
+                        process.panic("expected ')'");
                     }
                     pos = pos + 1;
                 } else {
-                    process.process_panic("unexpected token: " + txt);
+                    process.panic("unexpected token: " + txt);
                 }
             }
         }
@@ -639,13 +639,13 @@ fn eml_parse_expr(tokens, start, min_prec) {
 
     done := false;
     while pos < count && !done {
-        op := map.map_get(list.list_get(tokens, pos), "text");
+        op := map.get(list.get(tokens, pos), "text");
         p := eml_prec(op);
         if p == 0 || p < min_prec {
             done = true;
         } else {
             rhs := eml_parse_expr(tokens, pos + 1, p + 1);
-            rhs_node := map.map_get(rhs, "node");
+            rhs_node := map.get(rhs, "node");
             if op == "+" {
                 node = eml_node_add(node, rhs_node);
             } else {
@@ -659,13 +659,13 @@ fn eml_parse_expr(tokens, start, min_prec) {
                     }
                 }
             }
-            pos = map.map_get(rhs, "next");
+            pos = map.get(rhs, "next");
         }
     }
 
-    out := map.map_new();
-    map.map_set(out, "node", node);
-    map.map_set(out, "next", pos);
+    out := map.new();
+    map.set(out, "node", node);
+    map.set(out, "next", pos);
     return out;
 }
 
@@ -673,8 +673,8 @@ fn eml_parse_expr(tokens, start, min_prec) {
 fn eml_convert(expr) {
     tokens := eml_tokenize(expr);
     parsed := eml_parse_expr(tokens, 0, 0);
-    if map.map_get(parsed, "next") != list.list_length(tokens) {
-        process.process_panic("unexpected trailing token");
+    if map.get(parsed, "next") != list.length(tokens) {
+        process.panic("unexpected trailing token");
     }
-    return map.map_get(parsed, "node");
+    return map.get(parsed, "node");
 }
