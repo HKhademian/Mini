@@ -1,76 +1,76 @@
 #!/usr/bin/env node
-import "core/io";
-import "core/text";
-import "core/list";
-import "util/path";
-import "core/file";
-import "tools/cases";
-import "core/process";
-import "util/process";
+io := import "core/io";
+text := import "core/text";
+list := import "core/list";
+upath := import "util/path";
+file := import "core/file";
+cases := import "tools/cases";
+process := import "core/process";
+uprocess := import "util/process";
 
 /// Compile and run one source in host and reference modes, then compare results.
 fn reference_compare(root, name, source_text) {
-    work := path_temp_directory();
-    file_write(path_join(work, "package.json"), "{\"type\":\"module\"}\n");
-    source := path_join(work, name + ".mini");
-    file_write(source, source_text);
-    compiler := path_join(root, "dist/compile.js");
-    host := path_join(work, name + "-host.js");
-    reference := path_join(work, name + "-reference.js");
-    host_args := list_of(compiler, source, host);
-    host_compile := process_capture(process_exec_path(), host_args, root, list_new());
-    if map_get(host_compile, "status") != 0 {
-        path_remove(work);
-        io_write_error(name + " host compile failed: " + text_from_bytes(map_get(host_compile, "stderr")));
-        process_exit(1);
+    work := path.path_temp_directory();
+    file.file_write(upath.path_join(work, "package.json"), "{\"type\":\"module\"}\n");
+    source := upath.path_join(work, name + ".mini");
+    file.file_write(source, source_text);
+    compiler := upath.path_join(root, "dist/compile.js");
+    host := upath.path_join(work, name + "-host.js");
+    reference := upath.path_join(work, name + "-reference.js");
+    host_args := list.list_of(compiler, source, host);
+    host_compile := uprocess.process_capture(process.process_exec_path(), host_args, root, list.list_new());
+    if map.map_get(host_compile, "status") != 0 {
+        path.path_remove(work);
+        io.io_write_error(name + " host compile failed: " + text.text_from_bytes(map.map_get(host_compile, "stderr")));
+        process.process_exit(1);
     }
-    reference_args := list_of(compiler, "--reference", source, reference);
-    reference_compile := process_capture(process_exec_path(), reference_args, root, list_new());
-    if map_get(reference_compile, "status") != 0 {
-        path_remove(work);
-        io_write_error(name + " reference compile failed: " + text_from_bytes(map_get(reference_compile, "stderr")));
-        process_exit(1);
+    reference_args := list.list_of(compiler, "--reference", source, reference);
+    reference_compile := uprocess.process_capture(process.process_exec_path(), reference_args, root, list.list_new());
+    if map.map_get(reference_compile, "status") != 0 {
+        path.path_remove(work);
+        io.io_write_error(name + " reference compile failed: " + text.text_from_bytes(map.map_get(reference_compile, "stderr")));
+        process.process_exit(1);
     }
-    if name == "number-add" && text_find(file_read(host), "return a + b;") < 0 {
-        path_remove(work);
-        io_write_error(name + " JavaScript host override was not emitted\n");
-        process_exit(1);
+    if name == "number-add" && text.text_find(file.file_read(host), "return a + b;") < 0 {
+        path.path_remove(work);
+        io.io_write_error(name + " JavaScript host override was not emitted\n");
+        process.process_exit(1);
     }
-    if name == "number-add" && text_find(file_read(reference), "return (a - (0 - b));") < 0 {
-        path_remove(work);
-        io_write_error(name + " Mini implementation was not emitted in reference mode\n");
-        process_exit(1);
+    if name == "number-add" && text.text_find(file.file_read(reference), "return (a - (0 - b));") < 0 {
+        path.path_remove(work);
+        io.io_write_error(name + " Mini implementation was not emitted in reference mode\n");
+        process.process_exit(1);
     }
-    if name == "text" && text_find(file_read(host), "const info = $mini_text(source);") < 0 {
-        path_remove(work);
-        io_write_error(name + " JavaScript host override was not emitted\n");
-        process_exit(1);
+    if name == "text" && text.text_find(file.file_read(host), "const info = $mini_text(source);") < 0 {
+        path.path_remove(work);
+        io.io_write_error(name + " JavaScript host override was not emitted\n");
+        process.process_exit(1);
     }
-    if name == "text" && text_find(file_read(reference), "return source.slice(start, end);") >= 0 {
-        path_remove(work);
-        io_write_error(name + " Mini implementation was not emitted in reference mode\n");
-        process_exit(1);
+    if name == "text" && text.text_find(file.file_read(reference), "return source.slice(start, end);") >= 0 {
+        path.path_remove(work);
+        io.io_write_error(name + " Mini implementation was not emitted in reference mode\n");
+        process.process_exit(1);
     }
-    host_run_args := list_new();
-    list_set(host_run_args, 0, host);
-    host_run := process_capture(process_exec_path(), host_run_args, work, list_new());
-    reference_run_args := list_new();
-    list_set(reference_run_args, 0, reference);
-    reference_run := process_capture(process_exec_path(), reference_run_args, work, list_new());
-    if map_get(host_run, "status") != map_get(reference_run, "status") || text_from_bytes(map_get(host_run, "stdout"))
-        != text_from_bytes(map_get(reference_run, "stdout")) || text_from_bytes(map_get(host_run, "stderr")) != text_from_bytes(map_get(reference_run,
+    host_run_args := list.list_new();
+    list.list_set(host_run_args, 0, host);
+    host_run := uprocess.process_capture(process.process_exec_path(), host_run_args, work, list.list_new());
+    reference_run_args := list.list_new();
+    list.list_set(reference_run_args, 0, reference);
+    reference_run := uprocess.process_capture(process.process_exec_path(), reference_run_args, work, list.list_new());
+    if map.map_get(host_run, "status") != map.map_get(reference_run, "status") || text.text_from_bytes(map.map_get(host_run, "stdout"))
+        != text.text_from_bytes(map.map_get(reference_run, "stdout")) || text.text_from_bytes(map.map_get(host_run, "stderr")) != text.text_from_bytes(map.map_get(reference_run,
         "stderr")) {
-        path_remove(work);
-        io_write_error(name + " differs between host and reference modes\n");
-        process_exit(1);
+        path.path_remove(work);
+        io.io_write_error(name + " differs between host and reference modes\n");
+        process.process_exit(1);
     }
-    path_remove(work);
+    path.path_remove(work);
     return 0;
 }
 
 /// Run the reference equivalence programs.
 fn main(args) {
-    root := list_get(args, 0);
+    root := list.list_get(args, 0);
     reference_compare(
         root,
         "text",
@@ -111,10 +111,11 @@ fn main(args) {
         "to-text",
         "import \"core/io\";\nimport \"core/number\";\nimport \"core/display\";\nimport \"core/list\";\nimport \"core/json\";\nio_write(number_to_text(0) + \"\\n\");\nio_write(number_to_text(-12345) + \"\\n\");\nio_write(number_to_text(9007199254740991) + \"\\n\");\nitems := list_new();\nlist_set(items, 0, \"a\");\nlist_set(items, 1, 2);\nlist_set(items, 2, \"b\");\nio_write(list_join(\"-\", items) + \"\\n\");\n"
     );
-    io_write("reference modes agree\n");
+    io.io_write("reference modes agree\n");
     return 0;
 }
 
 main(fn_args());
 
-import "core/map";
+map := import "core/map";
+path := import "core/path";

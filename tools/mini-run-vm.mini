@@ -2,24 +2,24 @@
 /// Tier 3 portable MiniVM runner (`mini run --vm` / `mini-run-vm`): precompiled MiniCode (.mico bytes from stdin) -> MiniVM.
 /// Smallest portable runtime tier; strictly MiniRT-only (compiles with -ffreestanding).
 
-import "core/io";
-import "core/list";
-import "core/map";
-import "core/number";
-import "core/process";
-import "core/text";
-import "compiler/bytecode";
-import "compiler/vm";
+io := import "core/io";
+list := import "core/list";
+map := import "core/map";
+number := import "core/number";
+process := import "core/process";
+text := import "core/text";
+bytecode := import "compiler/bytecode";
+vm := import "compiler/vm";
 
 /// Return true if raw is a non-empty unsigned decimal integer string.
 fn minivm_is_uint(raw) {
-    n := text_length(raw);
+    n := text.text_length(raw);
     if n == 0 {
         return false;
     }
     i := 0;
     while i < n {
-        if text_find("0123456789", text_get(raw, i)) < 0 {
+        if text.text_find("0123456789", text.text_get(raw, i)) < 0 {
             return false;
         }
         i = i + 1;
@@ -30,59 +30,59 @@ fn minivm_is_uint(raw) {
 /// Read all MiniCode binary bytes from stdin, decode, and execute on MiniVM.
 fn main(args) {
     gas := -1;
-    prog_args := list_new();
+    prog_args := list.list_new();
     i := 0;
     parsing_flags := true;
-    while i < list_length(args) {
-        arg := list_get(args, i);
+    while i < list.list_length(args) {
+        arg := list.list_get(args, i);
         if parsing_flags && arg == "--" {
             parsing_flags = false;
         } else if parsing_flags && arg == "--gas" {
-            if i + 1 >= list_length(args) || !minivm_is_uint(list_get(args, i + 1)) {
-                io_write_error("mini-run-vm: --gas requires a non-negative integer\n");
-                process_exit(2);
+            if i + 1 >= list.list_length(args) || !minivm_is_uint(list.list_get(args, i + 1)) {
+                io.io_write_error("mini-run-vm: --gas requires a non-negative integer\n");
+                process.process_exit(2);
             }
-            gas = number_from_text(list_get(args, i + 1));
+            gas = number.number_from_text(list.list_get(args, i + 1));
             i = i + 1;
-        } else if parsing_flags && text_starts_with(arg, "--gas=") {
-            raw := text_slice(arg, 6, text_length(arg));
+        } else if parsing_flags && text.text_starts_with(arg, "--gas=") {
+            raw := text.text_slice(arg, 6, text.text_length(arg));
             if !minivm_is_uint(raw) {
-                io_write_error("mini-run-vm: --gas requires a non-negative integer\n");
-                process_exit(2);
+                io.io_write_error("mini-run-vm: --gas requires a non-negative integer\n");
+                process.process_exit(2);
             }
-            gas = number_from_text(raw);
+            gas = number.number_from_text(raw);
         } else {
             parsing_flags = false;
-            list_push_back(prog_args, arg);
+            list.list_push_back(prog_args, arg);
         }
         i = i + 1;
     }
 
-    all := list_new();
-    chunk := io_read_bytes(4096);
-    while list_length(chunk) > 0 {
+    all := list.list_new();
+    chunk := io.io_read_bytes(4096);
+    while list.list_length(chunk) > 0 {
         j := 0;
-        while j < list_length(chunk) {
-            list_push_back(all, list_get(chunk, j));
+        while j < list.list_length(chunk) {
+            list.list_push_back(all, list.list_get(chunk, j));
             j = j + 1;
         }
-        chunk = io_read_bytes(4096);
+        chunk = io.io_read_bytes(4096);
     }
-    decoded := minicode_decode(all);
-    if map_get(decoded, "ok") != true {
-        io_write_error("mini-run-vm: " + map_get(decoded, "error") + "\n");
-        process_exit(1);
+    decoded := bytecode.minicode_decode(all);
+    if map.map_get(decoded, "ok") != true {
+        io.io_write_error("mini-run-vm: " + map.map_get(decoded, "error") + "\n");
+        process.process_exit(1);
     }
-    vm_opts := map_new();
-    map_set(vm_opts, "gas", gas);
-    res := minivm_run_with_options(decoded, prog_args, vm_opts);
-    if map_get(res, "status") == "out_of_gas" {
-        io_write_error("mini-run-vm: " + map_get(res, "error") + "\n");
-        process_exit(124);
+    vm_opts := map.map_new();
+    map.map_set(vm_opts, "gas", gas);
+    res := vm.minivm_run_with_options(decoded, prog_args, vm_opts);
+    if map.map_get(res, "status") == "out_of_gas" {
+        io.io_write_error("mini-run-vm: " + map.map_get(res, "error") + "\n");
+        process.process_exit(124);
     }
-    if map_get(res, "ok") != true {
-        io_write_error("mini-run-vm: " + map_get(res, "error") + "\n");
-        process_exit(1);
+    if map.map_get(res, "ok") != true {
+        io.io_write_error("mini-run-vm: " + map.map_get(res, "error") + "\n");
+        process.process_exit(1);
     }
     return 0;
 }

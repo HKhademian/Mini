@@ -1,87 +1,87 @@
 /// Pure in-process single-file or source-map semantic checker backed by the compiler frontend.
 
-import "core/list";
-import "core/map";
-import "core/value";
-import "util/path";
-import "compiler/diagnostic";
-import "compiler/modules";
-import "compiler/project-config";
-import "compiler/check";
+list := import "core/list";
+map := import "core/map";
+value := import "core/value";
+upath := import "util/path";
+diag := import "compiler/diagnostic";
+modules := import "compiler/modules";
+project_config := import "compiler/project-config";
+check := import "compiler/check";
 
 /// Validate Mini source text in-process with explicit project/root options.
 fn check_source_text_opts(source, name, base, sources_map, extra_opts) {
-    sources := map_new();
-    if value_is_map(sources_map) {
-        sources = map_copy(sources_map);
+    sources := map.map_new();
+    if value.value_is_map(sources_map) {
+        sources = map.map_copy(sources_map);
     }
     entry_path := base;
     if entry_path == "" {
         entry_path = name;
     }
-    canonical_entry := path_normalize(entry_path);
-    map_set(sources, canonical_entry, source);
-    map_set(sources, entry_path, source);
+    canonical_entry := upath.path_normalize(entry_path);
+    map.map_set(sources, canonical_entry, source);
+    map.map_set(sources, entry_path, source);
 
     explicit_stdlib := "";
     project_dir := "";
-    cli_pkg_roots := map_new();
-    if value_is_map(extra_opts) {
-        if map_has(extra_opts, "stdlib") {
-            explicit_stdlib = map_get(extra_opts, "stdlib");
+    cli_pkg_roots := map.map_new();
+    if value.value_is_map(extra_opts) {
+        if map.map_has(extra_opts, "stdlib") {
+            explicit_stdlib = map.map_get(extra_opts, "stdlib");
         }
-        if map_has(extra_opts, "project") {
-            project_dir = map_get(extra_opts, "project");
+        if map.map_has(extra_opts, "project") {
+            project_dir = map.map_get(extra_opts, "project");
         }
-        if map_has(extra_opts, "pkg_roots") {
-            cli_pkg_roots = map_get(extra_opts, "pkg_roots");
+        if map.map_has(extra_opts, "pkg_roots") {
+            cli_pkg_roots = map.map_get(extra_opts, "pkg_roots");
         }
     }
-    discovered := project_discover_dir(project_dir, base);
-    manifest := project_load_manifest(discovered);
-    extra_libs := map_get(manifest, "libs");
-    pkg_roots := map_copy(map_get(manifest, "packages"));
-    if value_is_map(cli_pkg_roots) {
-        keys := map_keys(cli_pkg_roots);
+    discovered := project_config.project_discover_dir(project_dir, base);
+    manifest := project_config.project_load_manifest(discovered);
+    extra_libs := map.map_get(manifest, "libs");
+    pkg_roots := map.map_copy(map.map_get(manifest, "packages"));
+    if value.value_is_map(cli_pkg_roots) {
+        keys := map.map_keys(cli_pkg_roots);
         k := 0;
-        while k < list_length(keys) {
-            key := list_get(keys, k);
-            map_set(pkg_roots, key, map_get(cli_pkg_roots, key));
+        while k < list.list_length(keys) {
+            key := list.list_get(keys, k);
+            map.map_set(pkg_roots, key, map.map_get(cli_pkg_roots, key));
             k = k + 1;
         }
     }
 
-    opts := map_new();
-    map_set(opts, "read_disk", true);
-    map_set(opts, "libs_root", project_resolve_stdlib(explicit_stdlib));
-    map_set(opts, "extra_libs", extra_libs);
-    map_set(opts, "pkg_roots", pkg_roots);
-    map_set(opts, "display_name", name);
-    loaded := modules_load(entry_path, sources, opts);
-    all_diags := list_copy(map_get(loaded, "diagnostics"));
-    program := map_get(loaded, "program");
+    opts := map.map_new();
+    map.map_set(opts, "read_disk", true);
+    map.map_set(opts, "libs_root", project_config.project_resolve_stdlib(explicit_stdlib));
+    map.map_set(opts, "extra_libs", extra_libs);
+    map.map_set(opts, "pkg_roots", pkg_roots);
+    map.map_set(opts, "display_name", name);
+    loaded := modules.modules_load(entry_path, sources, opts);
+    all_diags := list.list_copy(map.map_get(loaded, "diagnostics"));
+    program := map.map_get(loaded, "program");
     checked := 0;
-    if map_get(loaded, "ok") {
-        check_opts := map_new();
-        map_set(check_opts, "warn", true);
-        checked_res := check_program(program, check_opts);
-        checked = map_get(checked_res, "checked");
-        c_diags := map_get(checked_res, "diagnostics");
+    if map.map_get(loaded, "ok") {
+        check_opts := map.map_new();
+        map.map_set(check_opts, "warn", true);
+        checked_res := check.check_program(program, check_opts);
+        checked = map.map_get(checked_res, "checked");
+        c_diags := map.map_get(checked_res, "diagnostics");
         i := 0;
-        while i < list_length(c_diags) {
-            list_push_back(all_diags, list_get(c_diags, i));
+        while i < list.list_length(c_diags) {
+            list.list_push_back(all_diags, list.list_get(c_diags, i));
             i = i + 1;
         }
     }
-    out := map_new();
-    map_set(out, "ok", !diag_has_errors(all_diags));
-    map_set(out, "program", program);
-    map_set(out, "checked", checked);
-    map_set(out, "diagnostics", all_diags);
+    out := map.map_new();
+    map.map_set(out, "ok", !diag.diag_has_errors(all_diags));
+    map.map_set(out, "program", program);
+    map.map_set(out, "checked", checked);
+    map.map_set(out, "diagnostics", all_diags);
     return out;
 }
 
 /// Validate Mini source text in-process and return {ok, program, checked, diagnostics}.
 fn check_source_text(source, name, base, sources_map) {
-    return check_source_text_opts(source, name, base, sources_map, map_new());
+    return check_source_text_opts(source, name, base, sources_map, map.map_new());
 }

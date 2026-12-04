@@ -1,197 +1,197 @@
 #!/usr/bin/env node
 /// Unit tests for MiniCode bytecode compilation, varint codec round-trip, and MiniVM execution.
 
-import "core/io";
-import "core/list";
-import "core/map";
-import "core/process";
-import "core/text";
-import "compiler/modules";
-import "compiler/check";
-import "compiler/lower";
-import "compiler/bytecode";
-import "compiler/vm";
+io := import "core/io";
+list := import "core/list";
+map := import "core/map";
+process := import "core/process";
+str := import "core/text";
+modules := import "compiler/modules";
+check := import "compiler/check";
+lower := import "compiler/lower";
+bytecode := import "compiler/bytecode";
+minivm := import "compiler/vm";
 
 /// Fail with message and exit 1.
 fn vm_test_fail(msg) {
-    io_write_error("minivm test failed: " + msg + "\n");
-    process_exit(1);
+    io.io_write_error("minivm test failed: " + msg + "\n");
+    process.process_exit(1);
     return 0;
 }
 
 /// Compile in-memory Mini source to MiniCode with explicit compile options.
 fn vm_test_compile_opts(src, code_opts) {
-    vfs := map_new();
-    map_set(vfs, "test.mini", src);
-    opts := map_new();
-    map_set(opts, "read_disk", true);
-    map_set(opts, "libs_root", "libs");
-    map_set(opts, "display_name", "test.mini");
-    loaded := modules_load("test.mini", vfs, opts);
-    if !map_get(loaded, "ok") {
+    vfs := map.map_new();
+    map.map_set(vfs, "test.mini", src);
+    opts := map.map_new();
+    map.map_set(opts, "read_disk", true);
+    map.map_set(opts, "libs_root", "libs");
+    map.map_set(opts, "display_name", "test.mini");
+    loaded := modules.modules_load("test.mini", vfs, opts);
+    if !map.map_get(loaded, "ok") {
         vm_test_fail("load failed");
     }
-    checked := check_program(map_get(loaded, "program"), map_new());
-    lower_opts := map_new();
-    map_set(lower_opts, "reference", false);
-    mir := lower_program(map_get(checked, "checked"), lower_opts);
-    return minicode_compile_opts(mir, code_opts);
+    checked := check.check_program(map.map_get(loaded, "program"), map.map_new());
+    lower_opts := map.map_new();
+    map.map_set(lower_opts, "reference", false);
+    mir := lower.lower_program(map.map_get(checked, "checked"), lower_opts);
+    return bytecode.minicode_compile_opts(mir, code_opts);
 }
 
 /// Compile in-memory Mini source to MiniCode.
 fn vm_test_compile(src) {
-    return vm_test_compile_opts(src, map_new());
+    return vm_test_compile_opts(src, map.map_new());
 }
 
 fn main() {
     src := "fn fib(n) { if n <= 1 { return n; } return fib(n - 1) + fib(n - 2); }\nx := fib(10);\n";
     mod := vm_test_compile(src);
-    text := minicode_format(mod);
-    if text_find(text, "fn #") < 0 || text_find(text, "CALL") < 0 {
+    text := bytecode.minicode_format(mod);
+    if str.text_find(text, "fn #") < 0 || str.text_find(text, "CALL") < 0 {
         vm_test_fail("disassembly missing expected opcodes");
     }
-    bytes := minicode_encode(mod);
-    if list_length(bytes) < 16 {
+    bytes := bytecode.minicode_encode(mod);
+    if list.list_length(bytes) < 16 {
         vm_test_fail("encoded bytecode too short");
     }
-    decoded := minicode_decode(bytes);
-    if map_get(decoded, "ok") != true {
+    decoded := bytecode.minicode_decode(bytes);
+    if map.map_get(decoded, "ok") != true {
         vm_test_fail("decode failed");
     }
-    if minicode_format(decoded) != text {
+    if bytecode.minicode_format(decoded) != text {
         vm_test_fail("encode/decode disassembly mismatch");
     }
-    res := minivm_run(decoded, list_new());
-    if map_get(res, "ok") != true {
+    res := minivm.minivm_run(decoded, list.list_new());
+    if map.map_get(res, "ok") != true {
         vm_test_fail("minivm_run failed");
     }
-    full_steps := map_get(res, "steps");
+    full_steps := map.map_get(res, "steps");
     if full_steps <= 10 {
         vm_test_fail("expected fib(10) to execute > 10 steps");
     }
 
     // Step-by-step execution must halt at the exact same step count and final global value (fib(10) == 55).
-    vm := minivm_init(decoded, list_new(), map_new());
+    vm := minivm.minivm_init(decoded, list.list_new(), map.map_new());
     step_count := 0;
-    snap := minivm_snapshot(vm);
-    while map_get(snap, "status") == "running" {
-        snap = minivm_step(vm);
+    snap := minivm.minivm_snapshot(vm);
+    while map.map_get(snap, "status") == "running" {
+        snap = minivm.minivm_step(vm);
         step_count = step_count + 1;
         if step_count > full_steps + 5 {
             vm_test_fail("minivm_step exceeded expected step count");
         }
     }
-    if map_get(snap, "status") != "halted" || map_get(snap, "steps") != full_steps {
+    if map.map_get(snap, "status") != "halted" || map.map_get(snap, "steps") != full_steps {
         vm_test_fail("step trace mismatch with minivm_run");
     }
-    if list_get(map_get(vm, "globals"), 0) != 55 {
+    if list.list_get(map.map_get(vm, "globals"), 0) != 55 {
         vm_test_fail("fib(10) stepped global expected 55");
     }
 
     // Breakpoint pause and resume via minivm_run_budgeted.
-    bps := map_new();
-    map_set(bps, "0:0", true);
-    bp_opts := map_new();
-    map_set(bp_opts, "breakpoints", bps);
-    vm_bp := minivm_init(decoded, list_new(), bp_opts);
-    paused := minivm_run_budgeted(vm_bp, -1, bps);
-    if map_get(paused, "status") != "paused" {
+    bps := map.map_new();
+    map.map_set(bps, "0:0", true);
+    bp_opts := map.map_new();
+    map.map_set(bp_opts, "breakpoints", bps);
+    vm_bp := minivm.minivm_init(decoded, list.list_new(), bp_opts);
+    paused := minivm.minivm_run_budgeted(vm_bp, -1, bps);
+    if map.map_get(paused, "status") != "paused" {
         vm_test_fail("expected breakpoint pause");
     }
-    resumed := minivm_run_budgeted(vm_bp, -1, map_new());
-    if map_get(resumed, "status") != "halted" || list_get(map_get(vm_bp, "globals"), 0) != 55 {
+    resumed := minivm.minivm_run_budgeted(vm_bp, -1, map.map_new());
+    if map.map_get(resumed, "status") != "halted" || list.list_get(map.map_get(vm_bp, "globals"), 0) != 55 {
         vm_test_fail("breakpoint resume failed");
     }
 
     // Gas limit preemption on an infinite loop.
     inf_mod := vm_test_compile("x := 0;\nwhile true { x = x + 1; }\n");
-    gas_opts := map_new();
-    map_set(gas_opts, "gas", 40);
-    gas_res := minivm_run_with_options(inf_mod, list_new(), gas_opts);
-    if map_get(gas_res, "ok") != false || map_get(gas_res, "reason") != "out_of_gas" || map_get(gas_res, "steps") != 40 {
+    gas_opts := map.map_new();
+    map.map_set(gas_opts, "gas", 40);
+    gas_res := minivm.minivm_run_with_options(inf_mod, list.list_new(), gas_opts);
+    if map.map_get(gas_res, "ok") != false || map.map_get(gas_res, "reason") != "out_of_gas" || map.map_get(gas_res, "steps") != 40 {
         vm_test_fail("infinite loop gas limit failed");
     }
 
     // Trapped runtime error (non-boolean condition) returns structured error with source line info.
     bad_mod := vm_test_compile("a := 1;\nif 1 { x := 2; }\n");
-    trap_opts := map_new();
-    map_set(trap_opts, "trap_errors", true);
-    trap_res := minivm_run_with_options(bad_mod, list_new(), trap_opts);
-    if map_get(trap_res, "ok") != false || map_get(trap_res, "reason") != "error" {
+    trap_opts := map.map_new();
+    map.map_set(trap_opts, "trap_errors", true);
+    trap_res := minivm.minivm_run_with_options(bad_mod, list.list_new(), trap_opts);
+    if map.map_get(trap_res, "ok") != false || map.map_get(trap_res, "reason") != "error" {
         vm_test_fail("trap_errors failed to capture runtime error");
     }
-    if text_find(map_get(trap_res, "error"), ":2)") < 0 {
-        vm_test_fail("expected source line :2 in runtime error: " + map_get(trap_res, "error"));
+    if str.text_find(map.map_get(trap_res, "error"), ":2)") < 0 {
+        vm_test_fail("expected source line :2 in runtime error: " + map.map_get(trap_res, "error"));
     }
 
     // .mico v2 debug line table round-trip + --strip-debug size reduction.
-    stripped_bytes := minicode_encode_opts(mod, false);
-    if list_length(stripped_bytes) >= list_length(bytes) {
+    stripped_bytes := bytecode.minicode_encode_opts(mod, false);
+    if list.list_length(stripped_bytes) >= list.list_length(bytes) {
         vm_test_fail("expected stripped .mico to be smaller than debug .mico");
     }
-    stripped_dec := minicode_decode(stripped_bytes);
-    if map_get(stripped_dec, "ok") != true || list_length(map_get(stripped_dec, "file_names")) != 0 {
+    stripped_dec := bytecode.minicode_decode(stripped_bytes);
+    if map.map_get(stripped_dec, "ok") != true || list.list_length(map.map_get(stripped_dec, "file_names")) != 0 {
         vm_test_fail("stripped .mico decode failed");
     }
-    loc0 := minicode_lookup_line(decoded, 0, 0);
-    if map_get(loc0, "line") <= 0 {
+    loc0 := bytecode.minicode_lookup_line(decoded, 0, 0);
+    if map.map_get(loc0, "line") <= 0 {
         vm_test_fail("expected decoded v2 debug line > 0");
     }
 
     // Fused vs. unfused superinstructions differential parity (numeric loops + polymorphic string append + host pop).
     loop_src := "import \"core/list\";\nfn work(n) {\n    i := 0;\n    acc := 0;\n    s := \"\";\n    xs := list_new();\n    while i < n {\n        acc = acc + i;\n        if i < 5 {\n            s = s + \"a\";\n            list_push_back(xs, i);\n        }\n        i = i + 1;\n    }\n    return acc + list_length(xs) + text_length(s);\n}\nres := work(40);\n";
-    fuse_opts := map_new();
-    map_set(fuse_opts, "fuse", true);
-    unfuse_opts := map_new();
-    map_set(unfuse_opts, "fuse", false);
+    fuse_opts := map.map_new();
+    map.map_set(fuse_opts, "fuse", true);
+    unfuse_opts := map.map_new();
+    map.map_set(unfuse_opts, "fuse", false);
     fused_mod := vm_test_compile_opts(loop_src, fuse_opts);
     unfused_mod := vm_test_compile_opts(loop_src, unfuse_opts);
-    fused_dis := minicode_format(fused_mod);
-    if text_find(fused_dis, "ADD_ASSIGN_LOCAL") < 0 || text_find(fused_dis, "LT_LOCAL_CONST_JF") < 0
-        || text_find(fused_dis, "LT_LOCAL_LOCAL_JF") < 0 || text_find(fused_dis, "CALL_HOST_POP") < 0 {
+    fused_dis := bytecode.minicode_format(fused_mod);
+    if str.text_find(fused_dis, "ADD_ASSIGN_LOCAL") < 0 || str.text_find(fused_dis, "LT_LOCAL_CONST_JF") < 0
+        || str.text_find(fused_dis, "LT_LOCAL_LOCAL_JF") < 0 || str.text_find(fused_dis, "CALL_HOST_POP") < 0 {
         vm_test_fail("expected superinstructions in fused disassembly:\n" + fused_dis);
     }
     // Round-trip fused bytecode through binary v2 codec before running
-    fused_dec := minicode_decode(minicode_encode(fused_mod));
-    vm_fused := minivm_init(fused_dec, list_new(), map_new());
-    while minivm_step_once(vm_fused) {
+    fused_dec := bytecode.minicode_decode(bytecode.minicode_encode(fused_mod));
+    vm_fused := minivm.minivm_init(fused_dec, list.list_new(), map.map_new());
+    while minivm.minivm_step_once(vm_fused) {
     }
-    vm_unfused := minivm_init(unfused_mod, list_new(), map_new());
-    while minivm_step_once(vm_unfused) {
+    vm_unfused := minivm.minivm_init(unfused_mod, list.list_new(), map.map_new());
+    while minivm.minivm_step_once(vm_unfused) {
     }
-    if list_get(map_get(vm_fused, "globals"), 0) != list_get(map_get(vm_unfused, "globals"), 0) {
+    if list.list_get(map.map_get(vm_fused, "globals"), 0) != list.list_get(map.map_get(vm_unfused, "globals"), 0) {
         vm_test_fail("fused vs unfused global result mismatch");
     }
-    if list_get(map_get(vm_fused, "globals"), 0) != 790 {
+    if list.list_get(map.map_get(vm_fused, "globals"), 0) != 790 {
         vm_test_fail("expected work(40) == 790");
     }
-    if map_get(vm_fused, "steps") >= map_get(vm_unfused, "steps") {
+    if map.map_get(vm_fused, "steps") >= map.map_get(vm_unfused, "steps") {
         vm_test_fail("expected fused bytecode to execute fewer steps than unfused");
     }
 
     // Cooperative yield_host_calls + minivm_resume_host (used by Tier 1 hosted mini-run).
     yield_src := "#intrinsic fn custom_fetch(k);\n#intrinsic fn custom_ping(v);\ncustom_ping(1);\nout := custom_fetch(\"hello\") + 2;\n";
     yield_mod := vm_test_compile(yield_src);
-    yield_opts := map_new();
-    map_set(yield_opts, "yield_host_calls", true);
-    vm_y := minivm_init(yield_mod, list_new(), yield_opts);
-    st1 := minivm_run_until_yield(vm_y);
-    if st1 != "host_call" || map_get(vm_y, "host_name") != "custom_ping" || map_get(vm_y, "host_discard") != true {
+    yield_opts := map.map_new();
+    map.map_set(yield_opts, "yield_host_calls", true);
+    vm_y := minivm.minivm_init(yield_mod, list.list_new(), yield_opts);
+    st1 := minivm.minivm_run_until_yield(vm_y);
+    if st1 != "host_call" || map.map_get(vm_y, "host_name") != "custom_ping" || map.map_get(vm_y, "host_discard") != true {
         vm_test_fail("expected discarded host_call yield for custom_ping");
     }
-    minivm_resume_host(vm_y, 0);
-    st2 := minivm_run_until_yield(vm_y);
-    if st2 != "host_call" || map_get(vm_y, "host_name") != "custom_fetch"
-        || list_get(map_get(vm_y, "host_args"), 0) != "hello" {
+    minivm.minivm_resume_host(vm_y, 0);
+    st2 := minivm.minivm_run_until_yield(vm_y);
+    if st2 != "host_call" || map.map_get(vm_y, "host_name") != "custom_fetch"
+        || list.list_get(map.map_get(vm_y, "host_args"), 0) != "hello" {
         vm_test_fail("expected value host_call yield for custom_fetch");
     }
-    minivm_resume_host(vm_y, 40);
-    st3 := minivm_run_until_yield(vm_y);
-    if st3 != "halted" || list_get(map_get(vm_y, "globals"), 0) != 42 {
+    minivm.minivm_resume_host(vm_y, 40);
+    st3 := minivm.minivm_run_until_yield(vm_y);
+    if st3 != "halted" || list.list_get(map.map_get(vm_y, "globals"), 0) != 42 {
         vm_test_fail("expected resumed yield VM to halt with global 42");
     }
 
-    io_write("minivm ok\n");
+    io.io_write("minivm ok\n");
     return 0;
 }
 

@@ -1,13 +1,13 @@
 /// Compact portable stack-bytecode compiler, binary codec, and disassembler (MiniCode).
 /// Zero bitwise operators required: uses arithmetic LEB128 varints (number_div / number_mod).
 
-import "core/json";
-import "core/list";
-import "core/map";
-import "core/number";
-import "core/text";
-import "core/value";
-import "./mir";
+json := import "core/json";
+list := import "core/list";
+map := import "core/map";
+number := import "core/number";
+text := import "core/text";
+value := import "core/value";
+mir := import "./mir";
 
 MINICODE_VERSION := 2;
 
@@ -128,7 +128,7 @@ fn minicode_op_name(op) {
     if op == OP_CALL_HOST_POP {
         return "CALL_HOST_POP";
     }
-    return "OP_" + number_to_text(op);
+    return "OP_" + number.number_to_text(op);
 }
 
 /// Return total word width (opcode + operands) of one MiniCode instruction.
@@ -152,10 +152,10 @@ fn minicode_op_width(op) {
 fn minicode_intern_const(ctx, kind, val) {
     key := kind + ":";
     if kind == "number" {
-        if value_is_text(val) {
+        if value.value_is_text(val) {
             key = key + val;
         } else {
-            key = key + number_to_text(val);
+            key = key + number.number_to_text(val);
         }
     } else {
         if kind == "boolean" {
@@ -168,100 +168,100 @@ fn minicode_intern_const(ctx, kind, val) {
             key = key + val;
         }
     }
-    const_map := map_get(ctx, "const_map");
-    if map_has(const_map, key) {
-        return map_get(const_map, key);
+    const_map := map.map_get(ctx, "const_map");
+    if map.map_has(const_map, key) {
+        return map.map_get(const_map, key);
     }
-    consts := map_get(ctx, "constants");
-    idx := list_length(consts);
-    entry := map_new();
-    map_set(entry, "kind", kind);
-    if kind == "number" && value_is_text(val) {
-        map_set(entry, "value", number_from_text(val));
+    consts := map.map_get(ctx, "constants");
+    idx := list.list_length(consts);
+    entry := map.map_new();
+    map.map_set(entry, "kind", kind);
+    if kind == "number" && value.value_is_text(val) {
+        map.map_set(entry, "value", number.number_from_text(val));
     } else {
-        map_set(entry, "value", val);
+        map.map_set(entry, "value", val);
     }
-    list_push_back(consts, entry);
-    map_set(const_map, key, idx);
+    list.list_push_back(consts, entry);
+    map.map_set(const_map, key, idx);
     return idx;
 }
 
 /// Intern a host function name and return its index.
 fn minicode_intern_host(ctx, name) {
-    host_map := map_get(ctx, "host_map");
-    if map_has(host_map, name) {
-        return map_get(host_map, name);
+    host_map := map.map_get(ctx, "host_map");
+    if map.map_has(host_map, name) {
+        return map.map_get(host_map, name);
     }
-    hosts := map_get(ctx, "host_names");
-    idx := list_length(hosts);
-    list_push_back(hosts, name);
-    map_set(host_map, name, idx);
+    hosts := map.map_get(ctx, "host_names");
+    idx := list.list_length(hosts);
+    list.list_push_back(hosts, name);
+    map.map_set(host_map, name, idx);
     return idx;
 }
 
 /// Emit one MiniIR expression onto the MiniVM operand stack.
 fn minicode_emit_expr(ctx, expr, code) {
-    op := map_get(expr, "op");
-    if op == MIR_CONST {
-        idx := minicode_intern_const(ctx, map_get(expr, "kind"), map_get(expr, "value"));
-        list_push_back(code, OP_PUSH_CONST);
-        list_push_back(code, idx);
+    op := map.map_get(expr, "op");
+    if op == mir.MIR_CONST {
+        idx := minicode_intern_const(ctx, map.map_get(expr, "kind"), map.map_get(expr, "value"));
+        list.list_push_back(code, OP_PUSH_CONST);
+        list.list_push_back(code, idx);
         return 0;
     }
-    if op == MIR_LOCAL {
-        list_push_back(code, OP_LOAD_LOCAL);
-        list_push_back(code, map_get(expr, "slot"));
+    if op == mir.MIR_LOCAL {
+        list.list_push_back(code, OP_LOAD_LOCAL);
+        list.list_push_back(code, map.map_get(expr, "slot"));
         return 0;
     }
-    if op == MIR_GLOBAL {
-        if map_get(expr, "check_init") == true {
-            list_push_back(code, OP_LOAD_GLOBAL_CHECKED);
+    if op == mir.MIR_GLOBAL {
+        if map.map_get(expr, "check_init") == true {
+            list.list_push_back(code, OP_LOAD_GLOBAL_CHECKED);
         } else {
-            list_push_back(code, OP_LOAD_GLOBAL);
+            list.list_push_back(code, OP_LOAD_GLOBAL);
         }
-        list_push_back(code, map_get(expr, "global_id"));
+        list.list_push_back(code, map.map_get(expr, "global_id"));
         return 0;
     }
-    if op == MIR_FN_ARGS {
-        list_push_back(code, OP_FN_ARGS);
+    if op == mir.MIR_FN_ARGS {
+        list.list_push_back(code, OP_FN_ARGS);
         return 0;
     }
-    if op == MIR_CHECK_BOOL {
-        minicode_emit_expr(ctx, map_get(expr, "expr"), code);
-        list_push_back(code, OP_CHECK_BOOL);
+    if op == mir.MIR_CHECK_BOOL {
+        minicode_emit_expr(ctx, map.map_get(expr, "expr"), code);
+        list.list_push_back(code, OP_CHECK_BOOL);
         return 0;
     }
-    if op == MIR_UNARY {
-        minicode_emit_expr(ctx, map_get(expr, "operand"), code);
-        list_push_back(code, OP_NOT);
+    if op == mir.MIR_UNARY {
+        minicode_emit_expr(ctx, map.map_get(expr, "operand"), code);
+        list.list_push_back(code, OP_NOT);
         return 0;
     }
-    if op == MIR_BINARY {
-        minicode_emit_expr(ctx, map_get(expr, "left"), code);
-        minicode_emit_expr(ctx, map_get(expr, "right"), code);
-        bin_op := map_get(expr, "operator");
+    if op == mir.MIR_BINARY {
+        minicode_emit_expr(ctx, map.map_get(expr, "left"), code);
+        minicode_emit_expr(ctx, map.map_get(expr, "right"), code);
+        bin_op := map.map_get(expr, "operator");
         if bin_op == "+" {
-            list_push_back(code, OP_ADD);
+            list.list_push_back(code, OP_ADD);
         } else {
             if bin_op == "-" {
-                list_push_back(code, OP_SUB);
+                list.list_push_back(code, OP_SUB);
             } else {
                 if bin_op == "==" {
-                    list_push_back(code, OP_EQ);
+                    list.list_push_back(code, OP_EQ);
                 } else {
                     if bin_op == "!=" {
-                        list_push_back(code, OP_NEQ);
+                        list.list_push_back(code, OP_NEQ);
                     } else {
                         if bin_op == "<" {
-                            list_push_back(code, OP_LT);
+                            list.list_push_back(code, OP_LT);
                         } else {
                             if bin_op == "<=" {
-                                list_push_back(code, OP_LTE);
+                                list.list_push_back(code, OP_LTE);
                             } else {
                                 if bin_op == ">" {
-                                    list_push_back(code, OP_GT);
+                                    list.list_push_back(code, OP_GT);
                                 } else {
-                                    list_push_back(code, OP_GTE);
+                                    list.list_push_back(code, OP_GTE);
                                 }
                             }
                         }
@@ -271,134 +271,134 @@ fn minicode_emit_expr(ctx, expr, code) {
         }
         return 0;
     }
-    if op == MIR_CALL {
-        args := map_get(expr, "args");
+    if op == mir.MIR_CALL {
+        args := map.map_get(expr, "args");
         i := 0;
-        while i < list_length(args) {
-            minicode_emit_expr(ctx, list_get(args, i), code);
+        while i < list.list_length(args) {
+            minicode_emit_expr(ctx, list.list_get(args, i), code);
             i = i + 1;
         }
-        callee := map_get(expr, "callee");
-        fn_indices := map_get(ctx, "fn_indices");
-        if map_get(expr, "is_host") == true || !map_has(fn_indices, callee) {
+        callee := map.map_get(expr, "callee");
+        fn_indices := map.map_get(ctx, "fn_indices");
+        if map.map_get(expr, "is_host") == true || !map.map_has(fn_indices, callee) {
             hidx := minicode_intern_host(ctx, callee);
-            list_push_back(code, OP_CALL_HOST);
-            list_push_back(code, hidx);
-            list_push_back(code, list_length(args));
+            list.list_push_back(code, OP_CALL_HOST);
+            list.list_push_back(code, hidx);
+            list.list_push_back(code, list.list_length(args));
         } else {
-            fidx := map_get(fn_indices, callee);
-            list_push_back(code, OP_CALL);
-            list_push_back(code, fidx);
-            list_push_back(code, list_length(args));
+            fidx := map.map_get(fn_indices, callee);
+            list.list_push_back(code, OP_CALL);
+            list.list_push_back(code, fidx);
+            list.list_push_back(code, list.list_length(args));
         }
         return 0;
     }
     idx := minicode_intern_const(ctx, "number", 0);
-    list_push_back(code, OP_PUSH_CONST);
-    list_push_back(code, idx);
+    list.list_push_back(code, OP_PUSH_CONST);
+    list.list_push_back(code, idx);
     return 0;
 }
 
 /// Intern a source file name in the debug file table and return its index.
 fn minicode_intern_file(ctx, file_name) {
     fname := file_name;
-    if !value_is_text(fname) {
+    if !value.value_is_text(fname) {
         fname = "";
     }
-    file_map := map_get(ctx, "file_map");
-    if map_has(file_map, fname) {
-        return map_get(file_map, fname);
+    file_map := map.map_get(ctx, "file_map");
+    if map.map_has(file_map, fname) {
+        return map.map_get(file_map, fname);
     }
-    files := map_get(ctx, "file_names");
-    idx := list_length(files);
-    list_push_back(files, fname);
-    map_set(file_map, fname, idx);
+    files := map.map_get(ctx, "file_names");
+    idx := list.list_length(files);
+    list.list_push_back(files, fname);
+    map.map_set(file_map, fname, idx);
     return idx;
 }
 
 /// Record a (pc, line) debug mapping entry when line > 0 and changed from previous entry.
 fn minicode_record_line(line_table, pc, stmt) {
-    if !value_is_map(stmt) || !map_has(stmt, "line") {
+    if !value.value_is_map(stmt) || !map.map_has(stmt, "line") {
         return 0;
     }
-    line := map_get(stmt, "line");
-    if !value_is_number(line) || line <= 0 {
+    line := map.map_get(stmt, "line");
+    if !value.value_is_number(line) || line <= 0 {
         return 0;
     }
-    n := list_length(line_table);
+    n := list.list_length(line_table);
     if n > 0 {
-        prev := list_get(line_table, n - 1);
-        if list_get(prev, 0) == pc {
-            list_set(prev, 1, line);
+        prev := list.list_get(line_table, n - 1);
+        if list.list_get(prev, 0) == pc {
+            list.list_set(prev, 1, line);
             return 0;
         }
-        if list_get(prev, 1) == line {
+        if list.list_get(prev, 1) == line {
             return 0;
         }
     }
-    list_push_back(line_table, list_of(pc, line));
+    list.list_push_back(line_table, list.list_of(pc, line));
     return 0;
 }
 
 /// Emit a list of MiniIR statements into bytecode and record line-table entries.
 fn minicode_emit_stmts(ctx, stmts, code, line_table) {
     i := 0;
-    while i < list_length(stmts) {
-        stmt := list_get(stmts, i);
-        minicode_record_line(line_table, list_length(code), stmt);
-        op := map_get(stmt, "op");
-        if op == MIR_DECL_LOCAL {
-            minicode_emit_expr(ctx, map_get(stmt, "init"), code);
-            list_push_back(code, OP_STORE_LOCAL);
-            list_push_back(code, map_get(stmt, "slot"));
+    while i < list.list_length(stmts) {
+        stmt := list.list_get(stmts, i);
+        minicode_record_line(line_table, list.list_length(code), stmt);
+        op := map.map_get(stmt, "op");
+        if op == mir.MIR_DECL_LOCAL {
+            minicode_emit_expr(ctx, map.map_get(stmt, "init"), code);
+            list.list_push_back(code, OP_STORE_LOCAL);
+            list.list_push_back(code, map.map_get(stmt, "slot"));
         } else {
-            if op == MIR_SET_LOCAL {
-                minicode_emit_expr(ctx, map_get(stmt, "value"), code);
-                list_push_back(code, OP_STORE_LOCAL);
-                list_push_back(code, map_get(stmt, "slot"));
+            if op == mir.MIR_SET_LOCAL {
+                minicode_emit_expr(ctx, map.map_get(stmt, "value"), code);
+                list.list_push_back(code, OP_STORE_LOCAL);
+                list.list_push_back(code, map.map_get(stmt, "slot"));
             } else {
-                if op == MIR_SET_GLOBAL {
-                    minicode_emit_expr(ctx, map_get(stmt, "value"), code);
-                    list_push_back(code, OP_STORE_GLOBAL);
-                    list_push_back(code, map_get(stmt, "global_id"));
+                if op == mir.MIR_SET_GLOBAL {
+                    minicode_emit_expr(ctx, map.map_get(stmt, "value"), code);
+                    list.list_push_back(code, OP_STORE_GLOBAL);
+                    list.list_push_back(code, map.map_get(stmt, "global_id"));
                 } else {
-                    if op == MIR_EXPR {
-                        minicode_emit_expr(ctx, map_get(stmt, "expr"), code);
-                        list_push_back(code, OP_POP);
+                    if op == mir.MIR_EXPR {
+                        minicode_emit_expr(ctx, map.map_get(stmt, "expr"), code);
+                        list.list_push_back(code, OP_POP);
                     } else {
-                        if op == MIR_RETURN {
-                            minicode_emit_expr(ctx, map_get(stmt, "value"), code);
-                            list_push_back(code, OP_RETURN);
+                        if op == mir.MIR_RETURN {
+                            minicode_emit_expr(ctx, map.map_get(stmt, "value"), code);
+                            list.list_push_back(code, OP_RETURN);
                         } else {
-                            if op == MIR_IF {
-                                minicode_emit_expr(ctx, map_get(stmt, "cond"), code);
-                                list_push_back(code, OP_JUMP_IF_FALSE);
-                                jfalse_pos := list_length(code);
-                                list_push_back(code, 0);
-                                minicode_emit_stmts(ctx, map_get(stmt, "then_body"), code, line_table);
-                                else_body := map_get(stmt, "else_body");
-                                if list_length(else_body) > 0 {
-                                    list_push_back(code, OP_JUMP);
-                                    jend_pos := list_length(code);
-                                    list_push_back(code, 0);
-                                    list_set(code, jfalse_pos, list_length(code));
+                            if op == mir.MIR_IF {
+                                minicode_emit_expr(ctx, map.map_get(stmt, "cond"), code);
+                                list.list_push_back(code, OP_JUMP_IF_FALSE);
+                                jfalse_pos := list.list_length(code);
+                                list.list_push_back(code, 0);
+                                minicode_emit_stmts(ctx, map.map_get(stmt, "then_body"), code, line_table);
+                                else_body := map.map_get(stmt, "else_body");
+                                if list.list_length(else_body) > 0 {
+                                    list.list_push_back(code, OP_JUMP);
+                                    jend_pos := list.list_length(code);
+                                    list.list_push_back(code, 0);
+                                    list.list_set(code, jfalse_pos, list.list_length(code));
                                     minicode_emit_stmts(ctx, else_body, code, line_table);
-                                    list_set(code, jend_pos, list_length(code));
+                                    list.list_set(code, jend_pos, list.list_length(code));
                                 } else {
-                                    list_set(code, jfalse_pos, list_length(code));
+                                    list.list_set(code, jfalse_pos, list.list_length(code));
                                 }
                             } else {
-                                if op == MIR_WHILE {
-                                    loop_start := list_length(code);
-                                    minicode_emit_stmts(ctx, map_get(stmt, "cond_prelude"), code, line_table);
-                                    minicode_emit_expr(ctx, map_get(stmt, "cond"), code);
-                                    list_push_back(code, OP_JUMP_IF_FALSE);
-                                    jexit_pos := list_length(code);
-                                    list_push_back(code, 0);
-                                    minicode_emit_stmts(ctx, map_get(stmt, "body"), code, line_table);
-                                    list_push_back(code, OP_JUMP);
-                                    list_push_back(code, loop_start);
-                                    list_set(code, jexit_pos, list_length(code));
+                                if op == mir.MIR_WHILE {
+                                    loop_start := list.list_length(code);
+                                    minicode_emit_stmts(ctx, map.map_get(stmt, "cond_prelude"), code, line_table);
+                                    minicode_emit_expr(ctx, map.map_get(stmt, "cond"), code);
+                                    list.list_push_back(code, OP_JUMP_IF_FALSE);
+                                    jexit_pos := list.list_length(code);
+                                    list.list_push_back(code, 0);
+                                    minicode_emit_stmts(ctx, map.map_get(stmt, "body"), code, line_table);
+                                    list.list_push_back(code, OP_JUMP);
+                                    list.list_push_back(code, loop_start);
+                                    list.list_set(code, jexit_pos, list.list_length(code));
                                 }
                             }
                         }
@@ -413,271 +413,271 @@ fn minicode_emit_stmts(ctx, stmts, code, line_table) {
 
 /// Apply jump-safe peephole superinstruction fusion and remap jump offsets and line_table PCs.
 fn minicode_peephole(code, line_table) {
-    n := list_length(code);
-    jump_targets := map_new();
+    n := list.list_length(code);
+    jump_targets := map.map_new();
     pc := 0;
     while pc < n {
-        op := list_get(code, pc);
+        op := list.list_get(code, pc);
         if op == OP_JUMP || op == OP_JUMP_IF_FALSE {
-            map_set(jump_targets, number_to_text(list_get(code, pc + 1)), true);
+            map.map_set(jump_targets, number.number_to_text(list.list_get(code, pc + 1)), true);
         } else if op == OP_LT_LOCAL_CONST_JF || op == OP_LT_LOCAL_LOCAL_JF {
-            map_set(jump_targets, number_to_text(list_get(code, pc + 3)), true);
+            map.map_set(jump_targets, number.number_to_text(list.list_get(code, pc + 3)), true);
         }
         pc = pc + minicode_op_width(op);
     }
 
-    new_code := list_new();
-    old_to_new := map_new();
-    jump_patch_slots := list_new();
+    new_code := list.list_new();
+    old_to_new := map.map_new();
+    jump_patch_slots := list.list_new();
     pc = 0;
     while pc < n {
-        new_pc := list_length(new_code);
-        map_set(old_to_new, number_to_text(pc), new_pc);
-        op := list_get(code, pc);
+        new_pc := list.list_length(new_code);
+        map.map_set(old_to_new, number.number_to_text(pc), new_pc);
+        op := list.list_get(code, pc);
 
         fused := false;
         // Pattern 1: LOAD_LOCAL s; PUSH_CONST k; ADD; STORE_LOCAL s -> ADD_ASSIGN_LOCAL s, k
-        if !fused && op == OP_LOAD_LOCAL && pc + 7 <= n && list_get(code, pc + 2) == OP_PUSH_CONST
-            && list_get(code, pc + 4) == OP_ADD && list_get(code, pc + 5) == OP_STORE_LOCAL
-            && list_get(code, pc + 1) == list_get(code, pc + 6)
-            && !map_has(jump_targets, number_to_text(pc + 2))
-            && !map_has(jump_targets, number_to_text(pc + 4))
-            && !map_has(jump_targets, number_to_text(pc + 5)) {
-            list_push_back(new_code, OP_ADD_ASSIGN_LOCAL);
-            list_push_back(new_code, list_get(code, pc + 1));
-            list_push_back(new_code, list_get(code, pc + 3));
+        if !fused && op == OP_LOAD_LOCAL && pc + 7 <= n && list.list_get(code, pc + 2) == OP_PUSH_CONST
+            && list.list_get(code, pc + 4) == OP_ADD && list.list_get(code, pc + 5) == OP_STORE_LOCAL
+            && list.list_get(code, pc + 1) == list.list_get(code, pc + 6)
+            && !map.map_has(jump_targets, number.number_to_text(pc + 2))
+            && !map.map_has(jump_targets, number.number_to_text(pc + 4))
+            && !map.map_has(jump_targets, number.number_to_text(pc + 5)) {
+            list.list_push_back(new_code, OP_ADD_ASSIGN_LOCAL);
+            list.list_push_back(new_code, list.list_get(code, pc + 1));
+            list.list_push_back(new_code, list.list_get(code, pc + 3));
             pc = pc + 7;
             fused = true;
         }
         // Pattern 2: LOAD_LOCAL s; PUSH_CONST k; LT; JUMP_IF_FALSE target -> LT_LOCAL_CONST_JF s, k, target
-        if !fused && op == OP_LOAD_LOCAL && pc + 7 <= n && list_get(code, pc + 2) == OP_PUSH_CONST
-            && list_get(code, pc + 4) == OP_LT && list_get(code, pc + 5) == OP_JUMP_IF_FALSE
-            && !map_has(jump_targets, number_to_text(pc + 2))
-            && !map_has(jump_targets, number_to_text(pc + 4))
-            && !map_has(jump_targets, number_to_text(pc + 5)) {
-            list_push_back(new_code, OP_LT_LOCAL_CONST_JF);
-            list_push_back(new_code, list_get(code, pc + 1));
-            list_push_back(new_code, list_get(code, pc + 3));
-            list_push_back(jump_patch_slots, list_length(new_code));
-            list_push_back(new_code, list_get(code, pc + 6));
+        if !fused && op == OP_LOAD_LOCAL && pc + 7 <= n && list.list_get(code, pc + 2) == OP_PUSH_CONST
+            && list.list_get(code, pc + 4) == OP_LT && list.list_get(code, pc + 5) == OP_JUMP_IF_FALSE
+            && !map.map_has(jump_targets, number.number_to_text(pc + 2))
+            && !map.map_has(jump_targets, number.number_to_text(pc + 4))
+            && !map.map_has(jump_targets, number.number_to_text(pc + 5)) {
+            list.list_push_back(new_code, OP_LT_LOCAL_CONST_JF);
+            list.list_push_back(new_code, list.list_get(code, pc + 1));
+            list.list_push_back(new_code, list.list_get(code, pc + 3));
+            list.list_push_back(jump_patch_slots, list.list_length(new_code));
+            list.list_push_back(new_code, list.list_get(code, pc + 6));
             pc = pc + 7;
             fused = true;
         }
         // Pattern 3: LOAD_LOCAL a; LOAD_LOCAL b; LT; JUMP_IF_FALSE target -> LT_LOCAL_LOCAL_JF a, b, target
-        if !fused && op == OP_LOAD_LOCAL && pc + 7 <= n && list_get(code, pc + 2) == OP_LOAD_LOCAL
-            && list_get(code, pc + 4) == OP_LT && list_get(code, pc + 5) == OP_JUMP_IF_FALSE
-            && !map_has(jump_targets, number_to_text(pc + 2))
-            && !map_has(jump_targets, number_to_text(pc + 4))
-            && !map_has(jump_targets, number_to_text(pc + 5)) {
-            list_push_back(new_code, OP_LT_LOCAL_LOCAL_JF);
-            list_push_back(new_code, list_get(code, pc + 1));
-            list_push_back(new_code, list_get(code, pc + 3));
-            list_push_back(jump_patch_slots, list_length(new_code));
-            list_push_back(new_code, list_get(code, pc + 6));
+        if !fused && op == OP_LOAD_LOCAL && pc + 7 <= n && list.list_get(code, pc + 2) == OP_LOAD_LOCAL
+            && list.list_get(code, pc + 4) == OP_LT && list.list_get(code, pc + 5) == OP_JUMP_IF_FALSE
+            && !map.map_has(jump_targets, number.number_to_text(pc + 2))
+            && !map.map_has(jump_targets, number.number_to_text(pc + 4))
+            && !map.map_has(jump_targets, number.number_to_text(pc + 5)) {
+            list.list_push_back(new_code, OP_LT_LOCAL_LOCAL_JF);
+            list.list_push_back(new_code, list.list_get(code, pc + 1));
+            list.list_push_back(new_code, list.list_get(code, pc + 3));
+            list.list_push_back(jump_patch_slots, list.list_length(new_code));
+            list.list_push_back(new_code, list.list_get(code, pc + 6));
             pc = pc + 7;
             fused = true;
         }
         // Pattern 4: LOAD_LOCAL s; PUSH_CONST k; ADD -> ADD_LOCAL_CONST s, k
-        if !fused && op == OP_LOAD_LOCAL && pc + 5 <= n && list_get(code, pc + 2) == OP_PUSH_CONST
-            && list_get(code, pc + 4) == OP_ADD
-            && !map_has(jump_targets, number_to_text(pc + 2))
-            && !map_has(jump_targets, number_to_text(pc + 4)) {
-            list_push_back(new_code, OP_ADD_LOCAL_CONST);
-            list_push_back(new_code, list_get(code, pc + 1));
-            list_push_back(new_code, list_get(code, pc + 3));
+        if !fused && op == OP_LOAD_LOCAL && pc + 5 <= n && list.list_get(code, pc + 2) == OP_PUSH_CONST
+            && list.list_get(code, pc + 4) == OP_ADD
+            && !map.map_has(jump_targets, number.number_to_text(pc + 2))
+            && !map.map_has(jump_targets, number.number_to_text(pc + 4)) {
+            list.list_push_back(new_code, OP_ADD_LOCAL_CONST);
+            list.list_push_back(new_code, list.list_get(code, pc + 1));
+            list.list_push_back(new_code, list.list_get(code, pc + 3));
             pc = pc + 5;
             fused = true;
         }
         // Pattern 5: CALL_HOST h, argc; POP -> CALL_HOST_POP h, argc
-        if !fused && op == OP_CALL_HOST && pc + 4 <= n && list_get(code, pc + 3) == OP_POP
-            && !map_has(jump_targets, number_to_text(pc + 3)) {
-            list_push_back(new_code, OP_CALL_HOST_POP);
-            list_push_back(new_code, list_get(code, pc + 1));
-            list_push_back(new_code, list_get(code, pc + 2));
+        if !fused && op == OP_CALL_HOST && pc + 4 <= n && list.list_get(code, pc + 3) == OP_POP
+            && !map.map_has(jump_targets, number.number_to_text(pc + 3)) {
+            list.list_push_back(new_code, OP_CALL_HOST_POP);
+            list.list_push_back(new_code, list.list_get(code, pc + 1));
+            list.list_push_back(new_code, list.list_get(code, pc + 2));
             pc = pc + 4;
             fused = true;
         }
         if !fused {
             w := minicode_op_width(op);
-            list_push_back(new_code, op);
+            list.list_push_back(new_code, op);
             if op == OP_JUMP || op == OP_JUMP_IF_FALSE {
-                list_push_back(jump_patch_slots, list_length(new_code));
-                list_push_back(new_code, list_get(code, pc + 1));
+                list.list_push_back(jump_patch_slots, list.list_length(new_code));
+                list.list_push_back(new_code, list.list_get(code, pc + 1));
             } else {
                 k := 1;
                 while k < w {
-                    list_push_back(new_code, list_get(code, pc + k));
+                    list.list_push_back(new_code, list.list_get(code, pc + k));
                     k = k + 1;
                 }
             }
             pc = pc + w;
         }
     }
-    map_set(old_to_new, number_to_text(n), list_length(new_code));
+    map.map_set(old_to_new, number.number_to_text(n), list.list_length(new_code));
 
     // Patch all jump target operands
     pi := 0;
-    while pi < list_length(jump_patch_slots) {
-        slot := list_get(jump_patch_slots, pi);
-        old_target := list_get(new_code, slot);
-        key := number_to_text(old_target);
-        if map_has(old_to_new, key) {
-            list_set(new_code, slot, map_get(old_to_new, key));
+    while pi < list.list_length(jump_patch_slots) {
+        slot := list.list_get(jump_patch_slots, pi);
+        old_target := list.list_get(new_code, slot);
+        key := number.number_to_text(old_target);
+        if map.map_has(old_to_new, key) {
+            list.list_set(new_code, slot, map.map_get(old_to_new, key));
         }
         pi = pi + 1;
     }
 
     // Remap line_table PCs using old_to_new (scanning backward if an interior PC was fused)
-    new_lines := list_new();
+    new_lines := list.list_new();
     li := 0;
-    while li < list_length(line_table) {
-        entry := list_get(line_table, li);
-        old_p := list_get(entry, 0);
-        line_no := list_get(entry, 1);
+    while li < list.list_length(line_table) {
+        entry := list.list_get(line_table, li);
+        old_p := list.list_get(entry, 0);
+        line_no := list.list_get(entry, 1);
         mapped_p := 0;
         probe := old_p;
         found_p := false;
         while probe >= 0 && !found_p {
-            pk := number_to_text(probe);
-            if map_has(old_to_new, pk) {
-                mapped_p = map_get(old_to_new, pk);
+            pk := number.number_to_text(probe);
+            if map.map_has(old_to_new, pk) {
+                mapped_p = map.map_get(old_to_new, pk);
                 found_p = true;
             } else {
                 probe = probe - 1;
             }
         }
-        nl := list_length(new_lines);
-        if nl > 0 && list_get(list_get(new_lines, nl - 1), 0) == mapped_p {
-            list_set(list_get(new_lines, nl - 1), 1, line_no);
-        } else if nl == 0 || list_get(list_get(new_lines, nl - 1), 1) != line_no {
-            list_push_back(new_lines, list_of(mapped_p, line_no));
+        nl := list.list_length(new_lines);
+        if nl > 0 && list.list_get(list.list_get(new_lines, nl - 1), 0) == mapped_p {
+            list.list_set(list.list_get(new_lines, nl - 1), 1, line_no);
+        } else if nl == 0 || list.list_get(list.list_get(new_lines, nl - 1), 1) != line_no {
+            list.list_push_back(new_lines, list.list_of(mapped_p, line_no));
         }
         li = li + 1;
     }
 
-    out := map_new();
-    map_set(out, "code", new_code);
-    map_set(out, "line_table", new_lines);
+    out := map.map_new();
+    map.map_set(out, "code", new_code);
+    map.map_set(out, "line_table", new_lines);
     return out;
 }
 
 /// Compile a structured MiniIR program into a MiniCode bytecode module with options ({fuse?: bool}).
 fn minicode_compile_opts(mir_prog, options) {
     fuse := true;
-    if value_is_map(options) && map_has(options, "fuse") {
-        fuse = map_get(options, "fuse") == true;
+    if value.value_is_map(options) && map.map_has(options, "fuse") {
+        fuse = map.map_get(options, "fuse") == true;
     }
-    ctx := map_new();
-    map_set(ctx, "constants", list_new());
-    map_set(ctx, "const_map", map_new());
-    map_set(ctx, "host_names", list_new());
-    map_set(ctx, "host_map", map_new());
-    map_set(ctx, "file_names", list_new());
-    map_set(ctx, "file_map", map_new());
-    fn_indices := map_new();
-    mir_fns := map_get(mir_prog, "functions");
+    ctx := map.map_new();
+    map.map_set(ctx, "constants", list.list_new());
+    map.map_set(ctx, "const_map", map.map_new());
+    map.map_set(ctx, "host_names", list.list_new());
+    map.map_set(ctx, "host_map", map.map_new());
+    map.map_set(ctx, "file_names", list.list_new());
+    map.map_set(ctx, "file_map", map.map_new());
+    fn_indices := map.map_new();
+    mir_fns := map.map_get(mir_prog, "functions");
     i := 0;
-    while i < list_length(mir_fns) {
-        map_set(fn_indices, map_get(list_get(mir_fns, i), "name"), i);
+    while i < list.list_length(mir_fns) {
+        map.map_set(fn_indices, map.map_get(list.list_get(mir_fns, i), "name"), i);
         i = i + 1;
     }
-    map_set(ctx, "fn_indices", fn_indices);
+    map.map_set(ctx, "fn_indices", fn_indices);
 
-    compiled_fns := list_new();
+    compiled_fns := list.list_new();
     i = 0;
-    while i < list_length(mir_fns) {
-        f := list_get(mir_fns, i);
-        code := list_new();
-        line_table := list_new();
-        minicode_emit_stmts(ctx, map_get(f, "body"), code, line_table);
-        if list_length(code) == 0 || list_get(code, list_length(code) - 1) != OP_RETURN {
+    while i < list.list_length(mir_fns) {
+        f := list.list_get(mir_fns, i);
+        code := list.list_new();
+        line_table := list.list_new();
+        minicode_emit_stmts(ctx, map.map_get(f, "body"), code, line_table);
+        if list.list_length(code) == 0 || list.list_get(code, list.list_length(code) - 1) != OP_RETURN {
             zero_idx := minicode_intern_const(ctx, "number", 0);
-            list_push_back(code, OP_PUSH_CONST);
-            list_push_back(code, zero_idx);
-            list_push_back(code, OP_RETURN);
+            list.list_push_back(code, OP_PUSH_CONST);
+            list.list_push_back(code, zero_idx);
+            list.list_push_back(code, OP_RETURN);
         }
         if fuse {
             opt_res := minicode_peephole(code, line_table);
-            code = map_get(opt_res, "code");
-            line_table = map_get(opt_res, "line_table");
+            code = map.map_get(opt_res, "code");
+            line_table = map.map_get(opt_res, "line_table");
         }
         src_file := "";
-        if map_has(f, "logical_module") && value_is_text(map_get(f, "logical_module")) {
-            src_file = map_get(f, "logical_module");
-        } else if map_has(f, "canonical_module") && value_is_text(map_get(f, "canonical_module")) {
-            src_file = map_get(f, "canonical_module");
+        if map.map_has(f, "logical_module") && value.value_is_text(map.map_get(f, "logical_module")) {
+            src_file = map.map_get(f, "logical_module");
+        } else if map.map_has(f, "canonical_module") && value.value_is_text(map.map_get(f, "canonical_module")) {
+            src_file = map.map_get(f, "canonical_module");
         }
         file_idx := minicode_intern_file(ctx, src_file);
-        cf := map_new();
-        map_set(cf, "name", map_get(f, "name"));
-        map_set(cf, "param_count", list_length(map_get(f, "params")));
-        map_set(cf, "local_count", map_get(f, "local_count"));
-        map_set(cf, "code", code);
-        map_set(cf, "file_idx", file_idx);
-        map_set(cf, "line_table", line_table);
-        list_push_back(compiled_fns, cf);
+        cf := map.map_new();
+        map.map_set(cf, "name", map.map_get(f, "name"));
+        map.map_set(cf, "param_count", list.list_length(map.map_get(f, "params")));
+        map.map_set(cf, "local_count", map.map_get(f, "local_count"));
+        map.map_set(cf, "code", code);
+        map.map_set(cf, "file_idx", file_idx);
+        map.map_set(cf, "line_table", line_table);
+        list.list_push_back(compiled_fns, cf);
         i = i + 1;
     }
 
-    init_ids := list_new();
-    init_order := map_get(mir_prog, "init_order");
+    init_ids := list.list_new();
+    init_order := map.map_get(mir_prog, "init_order");
     i = 0;
-    while i < list_length(init_order) {
-        iname := list_get(init_order, i);
-        if map_has(fn_indices, iname) {
-            list_push_back(init_ids, map_get(fn_indices, iname));
+    while i < list.list_length(init_order) {
+        iname := list.list_get(init_order, i);
+        if map.map_has(fn_indices, iname) {
+            list.list_push_back(init_ids, map.map_get(fn_indices, iname));
         }
         i = i + 1;
     }
 
-    mod := map_new();
-    map_set(mod, "version", MINICODE_VERSION);
-    map_set(mod, "global_count", list_length(map_get(mir_prog, "globals")));
-    map_set(mod, "constants", map_get(ctx, "constants"));
-    map_set(mod, "host_names", map_get(ctx, "host_names"));
-    map_set(mod, "functions", compiled_fns);
-    map_set(mod, "init_order", init_ids);
-    map_set(mod, "file_names", map_get(ctx, "file_names"));
+    mod := map.map_new();
+    map.map_set(mod, "version", MINICODE_VERSION);
+    map.map_set(mod, "global_count", list.list_length(map.map_get(mir_prog, "globals")));
+    map.map_set(mod, "constants", map.map_get(ctx, "constants"));
+    map.map_set(mod, "host_names", map.map_get(ctx, "host_names"));
+    map.map_set(mod, "functions", compiled_fns);
+    map.map_set(mod, "init_order", init_ids);
+    map.map_set(mod, "file_names", map.map_get(ctx, "file_names"));
     return mod;
 }
 
 /// Compile a structured MiniIR program into a portable MiniCode bytecode module.
 fn minicode_compile(mir_prog) {
-    return minicode_compile_opts(mir_prog, map_new());
+    return minicode_compile_opts(mir_prog, map.map_new());
 }
 
 /// Look up the source {file, line} for (fn_idx, pc) from a module's debug line table.
 fn minicode_lookup_line(mod, fn_idx, pc) {
-    out := map_new();
-    map_set(out, "file", "");
-    map_set(out, "line", 0);
-    if !value_is_map(mod) || !map_has(mod, "functions") {
+    out := map.map_new();
+    map.map_set(out, "file", "");
+    map.map_set(out, "line", 0);
+    if !value.value_is_map(mod) || !map.map_has(mod, "functions") {
         return out;
     }
-    fns := map_get(mod, "functions");
-    if fn_idx < 0 || fn_idx >= list_length(fns) {
+    fns := map.map_get(mod, "functions");
+    if fn_idx < 0 || fn_idx >= list.list_length(fns) {
         return out;
     }
-    f := list_get(fns, fn_idx);
-    if map_has(mod, "file_names") && map_has(f, "file_idx") {
-        files := map_get(mod, "file_names");
-        fidx := map_get(f, "file_idx");
-        if fidx >= 0 && fidx < list_length(files) {
-            map_set(out, "file", list_get(files, fidx));
+    f := list.list_get(fns, fn_idx);
+    if map.map_has(mod, "file_names") && map.map_has(f, "file_idx") {
+        files := map.map_get(mod, "file_names");
+        fidx := map.map_get(f, "file_idx");
+        if fidx >= 0 && fidx < list.list_length(files) {
+            map.map_set(out, "file", list.list_get(files, fidx));
         }
     }
-    if map_has(f, "line_table") {
-        lt := map_get(f, "line_table");
+    if map.map_has(f, "line_table") {
+        lt := map.map_get(f, "line_table");
         best := 0;
         i := 0;
-        while i < list_length(lt) {
-            entry := list_get(lt, i);
-            if list_get(entry, 0) <= pc {
-                best = list_get(entry, 1);
+        while i < list.list_length(lt) {
+            entry := list.list_get(lt, i);
+            if list.list_get(entry, 0) <= pc {
+                best = list.list_get(entry, 1);
             }
             i = i + 1;
         }
-        map_set(out, "line", best);
+        map.map_set(out, "line", best);
     }
     return out;
 }
@@ -689,20 +689,20 @@ fn minicode_write_uvarint(out, n) {
         v = 0;
     }
     while v >= 128 {
-        list_push_back(out, number_mod(v, 128) + 128);
-        v = number_div(v, 128);
+        list.list_push_back(out, number.number_mod(v, 128) + 128);
+        v = number.number_div(v, 128);
     }
-    list_push_back(out, v);
+    list.list_push_back(out, v);
     return 0;
 }
 
 /// Append a signed safe integer as sign byte (0 = non-negative, 1 = negative) + uvarint magnitude.
 fn minicode_write_svarint(out, n) {
     if n < 0 {
-        list_push_back(out, 1);
+        list.list_push_back(out, 1);
         minicode_write_uvarint(out, 0 - n);
     } else {
-        list_push_back(out, 0);
+        list.list_push_back(out, 0);
         minicode_write_uvarint(out, n);
     }
     return 0;
@@ -710,11 +710,11 @@ fn minicode_write_svarint(out, n) {
 
 /// Append a UTF-8 string with uvarint byte-length prefix.
 fn minicode_write_string(out, s) {
-    bytes := text_to_bytes(s);
-    minicode_write_uvarint(out, list_length(bytes));
+    bytes := text.text_to_bytes(s);
+    minicode_write_uvarint(out, list.list_length(bytes));
     i := 0;
-    while i < list_length(bytes) {
-        list_push_back(out, list_get(bytes, i));
+    while i < list.list_length(bytes) {
+        list.list_push_back(out, list.list_get(bytes, i));
         i = i + 1;
     }
     return 0;
@@ -722,108 +722,108 @@ fn minicode_write_string(out, s) {
 
 /// Encode a MiniCode module into a compact byte list ("MICO" header + varints + optional v2 debug table).
 fn minicode_encode_opts(mod, include_debug) {
-    out := list_of(77, 73, 67, 79);
-    version := map_get(mod, "version");
-    has_debug := include_debug && version >= 2 && map_has(mod, "file_names")
-        && list_length(map_get(mod, "file_names")) > 0;
+    out := list.list_of(77, 73, 67, 79);
+    version := map.map_get(mod, "version");
+    has_debug := include_debug && version >= 2 && map.map_has(mod, "file_names")
+        && list.list_length(map.map_get(mod, "file_names")) > 0;
     minicode_write_uvarint(out, version);
     if version >= 2 {
         if has_debug {
-            list_push_back(out, 1);
+            list.list_push_back(out, 1);
         } else {
-            list_push_back(out, 0);
+            list.list_push_back(out, 0);
         }
     }
-    minicode_write_uvarint(out, map_get(mod, "global_count"));
+    minicode_write_uvarint(out, map.map_get(mod, "global_count"));
 
-    consts := map_get(mod, "constants");
-    minicode_write_uvarint(out, list_length(consts));
+    consts := map.map_get(mod, "constants");
+    minicode_write_uvarint(out, list.list_length(consts));
     i := 0;
-    while i < list_length(consts) {
-        c := list_get(consts, i);
-        ckind := map_get(c, "kind");
-        cval := map_get(c, "value");
+    while i < list.list_length(consts) {
+        c := list.list_get(consts, i);
+        ckind := map.map_get(c, "kind");
+        cval := map.map_get(c, "value");
         if ckind == "number" {
-            list_push_back(out, 0);
+            list.list_push_back(out, 0);
             minicode_write_svarint(out, cval);
         } else {
             if ckind == "boolean" {
-                list_push_back(out, 1);
+                list.list_push_back(out, 1);
                 if cval == true {
-                    list_push_back(out, 1);
+                    list.list_push_back(out, 1);
                 } else {
-                    list_push_back(out, 0);
+                    list.list_push_back(out, 0);
                 }
             } else {
-                list_push_back(out, 2);
+                list.list_push_back(out, 2);
                 minicode_write_string(out, cval);
             }
         }
         i = i + 1;
     }
 
-    hosts := map_get(mod, "host_names");
-    minicode_write_uvarint(out, list_length(hosts));
+    hosts := map.map_get(mod, "host_names");
+    minicode_write_uvarint(out, list.list_length(hosts));
     i = 0;
-    while i < list_length(hosts) {
-        minicode_write_string(out, list_get(hosts, i));
+    while i < list.list_length(hosts) {
+        minicode_write_string(out, list.list_get(hosts, i));
         i = i + 1;
     }
 
-    fns := map_get(mod, "functions");
-    minicode_write_uvarint(out, list_length(fns));
+    fns := map.map_get(mod, "functions");
+    minicode_write_uvarint(out, list.list_length(fns));
     i = 0;
-    while i < list_length(fns) {
-        f := list_get(fns, i);
-        minicode_write_string(out, map_get(f, "name"));
-        minicode_write_uvarint(out, map_get(f, "param_count"));
-        minicode_write_uvarint(out, map_get(f, "local_count"));
-        code := map_get(f, "code");
-        minicode_write_uvarint(out, list_length(code));
+    while i < list.list_length(fns) {
+        f := list.list_get(fns, i);
+        minicode_write_string(out, map.map_get(f, "name"));
+        minicode_write_uvarint(out, map.map_get(f, "param_count"));
+        minicode_write_uvarint(out, map.map_get(f, "local_count"));
+        code := map.map_get(f, "code");
+        minicode_write_uvarint(out, list.list_length(code));
         j := 0;
-        while j < list_length(code) {
-            minicode_write_uvarint(out, list_get(code, j));
+        while j < list.list_length(code) {
+            minicode_write_uvarint(out, list.list_get(code, j));
             j = j + 1;
         }
         i = i + 1;
     }
 
-    inits := map_get(mod, "init_order");
-    minicode_write_uvarint(out, list_length(inits));
+    inits := map.map_get(mod, "init_order");
+    minicode_write_uvarint(out, list.list_length(inits));
     i = 0;
-    while i < list_length(inits) {
-        minicode_write_uvarint(out, list_get(inits, i));
+    while i < list.list_length(inits) {
+        minicode_write_uvarint(out, list.list_get(inits, i));
         i = i + 1;
     }
 
     if has_debug {
-        files := map_get(mod, "file_names");
-        minicode_write_uvarint(out, list_length(files));
+        files := map.map_get(mod, "file_names");
+        minicode_write_uvarint(out, list.list_length(files));
         i = 0;
-        while i < list_length(files) {
-            minicode_write_string(out, list_get(files, i));
+        while i < list.list_length(files) {
+            minicode_write_string(out, list.list_get(files, i));
             i = i + 1;
         }
         i = 0;
-        while i < list_length(fns) {
-            f := list_get(fns, i);
+        while i < list.list_length(fns) {
+            f := list.list_get(fns, i);
             fidx := 0;
-            if map_has(f, "file_idx") {
-                fidx = map_get(f, "file_idx");
+            if map.map_has(f, "file_idx") {
+                fidx = map.map_get(f, "file_idx");
             }
             minicode_write_uvarint(out, fidx);
-            lt := list_new();
-            if map_has(f, "line_table") {
-                lt = map_get(f, "line_table");
+            lt := list.list_new();
+            if map.map_has(f, "line_table") {
+                lt = map.map_get(f, "line_table");
             }
-            minicode_write_uvarint(out, list_length(lt));
+            minicode_write_uvarint(out, list.list_length(lt));
             prev_pc := 0;
             prev_line := 0;
             j := 0;
-            while j < list_length(lt) {
-                entry := list_get(lt, j);
-                epc := list_get(entry, 0);
-                eline := list_get(entry, 1);
+            while j < list.list_length(lt) {
+                entry := list.list_get(lt, j);
+                epc := list.list_get(entry, 0);
+                eline := list.list_get(entry, 1);
                 minicode_write_uvarint(out, epc - prev_pc);
                 minicode_write_svarint(out, eline - prev_line);
                 prev_pc = epc;
@@ -843,31 +843,31 @@ fn minicode_encode(mod) {
 
 /// Read an unsigned varint from cursor { bytes, pos }.
 fn minicode_read_uvarint(cur) {
-    bytes := map_get(cur, "bytes");
-    pos := map_get(cur, "pos");
+    bytes := map.map_get(cur, "bytes");
+    pos := map.map_get(cur, "pos");
     result := 0;
     mul := 1;
-    while pos < list_length(bytes) {
-        b := list_get(bytes, pos);
+    while pos < list.list_length(bytes) {
+        b := list.list_get(bytes, pos);
         pos = pos + 1;
         if b < 128 {
-            result = result + number_mul(b, mul);
-            map_set(cur, "pos", pos);
+            result = result + number.number_mul(b, mul);
+            map.map_set(cur, "pos", pos);
             return result;
         }
-        result = result + number_mul(b - 128, mul);
-        mul = number_mul(mul, 128);
+        result = result + number.number_mul(b - 128, mul);
+        mul = number.number_mul(mul, 128);
     }
-    map_set(cur, "pos", pos);
+    map.map_set(cur, "pos", pos);
     return result;
 }
 
 /// Read a signed safe integer (sign byte + uvarint magnitude) from cursor.
 fn minicode_read_svarint(cur) {
-    bytes := map_get(cur, "bytes");
-    pos := map_get(cur, "pos");
-    sign := list_get(bytes, pos);
-    map_set(cur, "pos", pos + 1);
+    bytes := map.map_get(cur, "bytes");
+    pos := map.map_get(cur, "pos");
+    sign := list.list_get(bytes, pos);
+    map.map_set(cur, "pos", pos + 1);
     mag := minicode_read_uvarint(cur);
     if sign != 0 {
         return 0 - mag;
@@ -878,236 +878,236 @@ fn minicode_read_svarint(cur) {
 /// Read a length-prefixed UTF-8 string from cursor.
 fn minicode_read_string(cur) {
     len := minicode_read_uvarint(cur);
-    bytes := map_get(cur, "bytes");
-    pos := map_get(cur, "pos");
-    slice := list_new();
+    bytes := map.map_get(cur, "bytes");
+    pos := map.map_get(cur, "pos");
+    slice := list.list_new();
     i := 0;
-    while i < len && pos + i < list_length(bytes) {
-        list_push_back(slice, list_get(bytes, pos + i));
+    while i < len && pos + i < list.list_length(bytes) {
+        list.list_push_back(slice, list.list_get(bytes, pos + i));
         i = i + 1;
     }
-    map_set(cur, "pos", pos + len);
-    return text_from_bytes(slice);
+    map.map_set(cur, "pos", pos + len);
+    return text.text_from_bytes(slice);
 }
 
 /// Decode a compact MiniCode byte list back into a module map.
 fn minicode_decode(bytes) {
-    if list_length(bytes) < 4 || list_get(bytes, 0) != 77 || list_get(bytes, 1) != 73
-        || list_get(bytes, 2) != 67 || list_get(bytes, 3) != 79 {
-        err := map_new();
-        map_set(err, "ok", false);
-        map_set(err, "error", "invalid MiniCode magic header");
+    if list.list_length(bytes) < 4 || list.list_get(bytes, 0) != 77 || list.list_get(bytes, 1) != 73
+        || list.list_get(bytes, 2) != 67 || list.list_get(bytes, 3) != 79 {
+        err := map.map_new();
+        map.map_set(err, "ok", false);
+        map.map_set(err, "error", "invalid MiniCode magic header");
         return err;
     }
-    cur := map_new();
-    map_set(cur, "bytes", bytes);
-    map_set(cur, "pos", 4);
+    cur := map.map_new();
+    map.map_set(cur, "bytes", bytes);
+    map.map_set(cur, "pos", 4);
 
     version := minicode_read_uvarint(cur);
     has_debug := false;
     if version >= 2 {
-        flags := list_get(bytes, map_get(cur, "pos"));
-        map_set(cur, "pos", map_get(cur, "pos") + 1);
+        flags := list.list_get(bytes, map.map_get(cur, "pos"));
+        map.map_set(cur, "pos", map.map_get(cur, "pos") + 1);
         has_debug = flags != 0;
     }
     global_count := minicode_read_uvarint(cur);
 
     const_count := minicode_read_uvarint(cur);
-    consts := list_new();
+    consts := list.list_new();
     i := 0;
     while i < const_count {
-        tag := list_get(bytes, map_get(cur, "pos"));
-        map_set(cur, "pos", map_get(cur, "pos") + 1);
-        c := map_new();
+        tag := list.list_get(bytes, map.map_get(cur, "pos"));
+        map.map_set(cur, "pos", map.map_get(cur, "pos") + 1);
+        c := map.map_new();
         if tag == 0 {
-            map_set(c, "kind", "number");
-            map_set(c, "value", minicode_read_svarint(cur));
+            map.map_set(c, "kind", "number");
+            map.map_set(c, "value", minicode_read_svarint(cur));
         } else {
             if tag == 1 {
-                bval := list_get(bytes, map_get(cur, "pos"));
-                map_set(cur, "pos", map_get(cur, "pos") + 1);
-                map_set(c, "kind", "boolean");
-                map_set(c, "value", bval != 0);
+                bval := list.list_get(bytes, map.map_get(cur, "pos"));
+                map.map_set(cur, "pos", map.map_get(cur, "pos") + 1);
+                map.map_set(c, "kind", "boolean");
+                map.map_set(c, "value", bval != 0);
             } else {
-                map_set(c, "kind", "text");
-                map_set(c, "value", minicode_read_string(cur));
+                map.map_set(c, "kind", "text");
+                map.map_set(c, "value", minicode_read_string(cur));
             }
         }
-        list_push_back(consts, c);
+        list.list_push_back(consts, c);
         i = i + 1;
     }
 
     host_count := minicode_read_uvarint(cur);
-    hosts := list_new();
+    hosts := list.list_new();
     i = 0;
     while i < host_count {
-        list_push_back(hosts, minicode_read_string(cur));
+        list.list_push_back(hosts, minicode_read_string(cur));
         i = i + 1;
     }
 
     fn_count := minicode_read_uvarint(cur);
-    fns := list_new();
+    fns := list.list_new();
     i = 0;
     while i < fn_count {
-        f := map_new();
-        map_set(f, "name", minicode_read_string(cur));
-        map_set(f, "param_count", minicode_read_uvarint(cur));
-        map_set(f, "local_count", minicode_read_uvarint(cur));
+        f := map.map_new();
+        map.map_set(f, "name", minicode_read_string(cur));
+        map.map_set(f, "param_count", minicode_read_uvarint(cur));
+        map.map_set(f, "local_count", minicode_read_uvarint(cur));
         code_len := minicode_read_uvarint(cur);
-        code := list_new();
+        code := list.list_new();
         j := 0;
         while j < code_len {
-            list_push_back(code, minicode_read_uvarint(cur));
+            list.list_push_back(code, minicode_read_uvarint(cur));
             j = j + 1;
         }
-        map_set(f, "code", code);
-        list_push_back(fns, f);
+        map.map_set(f, "code", code);
+        list.list_push_back(fns, f);
         i = i + 1;
     }
 
     init_count := minicode_read_uvarint(cur);
-    inits := list_new();
+    inits := list.list_new();
     i = 0;
     while i < init_count {
-        list_push_back(inits, minicode_read_uvarint(cur));
+        list.list_push_back(inits, minicode_read_uvarint(cur));
         i = i + 1;
     }
 
-    file_names := list_new();
+    file_names := list.list_new();
     if has_debug {
         file_count := minicode_read_uvarint(cur);
         i = 0;
         while i < file_count {
-            list_push_back(file_names, minicode_read_string(cur));
+            list.list_push_back(file_names, minicode_read_string(cur));
             i = i + 1;
         }
         i = 0;
-        while i < list_length(fns) {
-            f := list_get(fns, i);
-            map_set(f, "file_idx", minicode_read_uvarint(cur));
+        while i < list.list_length(fns) {
+            f := list.list_get(fns, i);
+            map.map_set(f, "file_idx", minicode_read_uvarint(cur));
             lt_count := minicode_read_uvarint(cur);
-            lt := list_new();
+            lt := list.list_new();
             cur_pc := 0;
             cur_line := 0;
             j := 0;
             while j < lt_count {
                 cur_pc = cur_pc + minicode_read_uvarint(cur);
                 cur_line = cur_line + minicode_read_svarint(cur);
-                list_push_back(lt, list_of(cur_pc, cur_line));
+                list.list_push_back(lt, list.list_of(cur_pc, cur_line));
                 j = j + 1;
             }
-            map_set(f, "line_table", lt);
+            map.map_set(f, "line_table", lt);
             i = i + 1;
         }
     }
 
-    mod := map_new();
-    map_set(mod, "ok", true);
-    map_set(mod, "version", version);
-    map_set(mod, "global_count", global_count);
-    map_set(mod, "constants", consts);
-    map_set(mod, "host_names", hosts);
-    map_set(mod, "functions", fns);
-    map_set(mod, "init_order", inits);
-    map_set(mod, "file_names", file_names);
+    mod := map.map_new();
+    map.map_set(mod, "ok", true);
+    map.map_set(mod, "version", version);
+    map.map_set(mod, "global_count", global_count);
+    map.map_set(mod, "constants", consts);
+    map.map_set(mod, "host_names", hosts);
+    map.map_set(mod, "functions", fns);
+    map.map_set(mod, "init_order", inits);
+    map.map_set(mod, "file_names", file_names);
     return mod;
 }
 
 /// Format a deterministic human-readable disassembly of a MiniCode module.
 fn minicode_format(mod) {
-    lines := list_new();
-    list_push_back(
+    lines := list.list_new();
+    list.list_push_back(
         lines,
-        "; MiniCode v" + number_to_text(map_get(mod, "version")) + " globals="
-        + number_to_text(map_get(mod, "global_count"))
+        "; MiniCode v" + number.number_to_text(map.map_get(mod, "version")) + " globals="
+        + number.number_to_text(map.map_get(mod, "global_count"))
     );
-    consts := map_get(mod, "constants");
-    hosts := map_get(mod, "host_names");
-    fns := map_get(mod, "functions");
+    consts := map.map_get(mod, "constants");
+    hosts := map.map_get(mod, "host_names");
+    fns := map.map_get(mod, "functions");
 
     i := 0;
-    while i < list_length(consts) {
-        c := list_get(consts, i);
-        list_push_back(lines, "const #" + number_to_text(i) + " = " + json_text(map_get(c, "value")));
+    while i < list.list_length(consts) {
+        c := list.list_get(consts, i);
+        list.list_push_back(lines, "const #" + number.number_to_text(i) + " = " + json.json_text(map.map_get(c, "value")));
         i = i + 1;
     }
     i = 0;
-    while i < list_length(hosts) {
-        list_push_back(lines, "host #" + number_to_text(i) + " = " + list_get(hosts, i));
+    while i < list.list_length(hosts) {
+        list.list_push_back(lines, "host #" + number.number_to_text(i) + " = " + list.list_get(hosts, i));
         i = i + 1;
     }
     i = 0;
-    while i < list_length(fns) {
-        f := list_get(fns, i);
-        list_push_back(lines, "");
-        list_push_back(
+    while i < list.list_length(fns) {
+        f := list.list_get(fns, i);
+        list.list_push_back(lines, "");
+        list.list_push_back(
             lines,
-            "fn #" + number_to_text(i) + " " + map_get(f, "name") + " (params="
-            + number_to_text(map_get(f, "param_count")) + ", locals="
-            + number_to_text(map_get(f, "local_count")) + "):"
+            "fn #" + number.number_to_text(i) + " " + map.map_get(f, "name") + " (params="
+            + number.number_to_text(map.map_get(f, "param_count")) + ", locals="
+            + number.number_to_text(map.map_get(f, "local_count")) + "):"
         );
-        code := map_get(f, "code");
+        code := map.map_get(f, "code");
         pc := 0;
-        while pc < list_length(code) {
-            op := list_get(code, pc);
-            addr := number_to_text(pc);
+        while pc < list.list_length(code) {
+            op := list.list_get(code, pc);
+            addr := number.number_to_text(pc);
             if op == OP_PUSH_CONST || op == OP_LOAD_LOCAL || op == OP_STORE_LOCAL || op == OP_LOAD_GLOBAL
                 || op == OP_LOAD_GLOBAL_CHECKED || op == OP_STORE_GLOBAL || op == OP_JUMP
                 || op == OP_JUMP_IF_FALSE {
-                arg := list_get(code, pc + 1);
-                list_push_back(lines, "  " + addr + ": " + minicode_op_name(op) + " " + number_to_text(arg));
+                arg := list.list_get(code, pc + 1);
+                list.list_push_back(lines, "  " + addr + ": " + minicode_op_name(op) + " " + number.number_to_text(arg));
                 pc = pc + 2;
             } else if op == OP_CALL || op == OP_CALL_HOST || op == OP_CALL_HOST_POP {
-                target := list_get(code, pc + 1);
-                argc := list_get(code, pc + 2);
-                label := number_to_text(target);
-                if (op == OP_CALL_HOST || op == OP_CALL_HOST_POP) && target < list_length(hosts) {
-                    label = list_get(hosts, target);
+                target := list.list_get(code, pc + 1);
+                argc := list.list_get(code, pc + 2);
+                label := number.number_to_text(target);
+                if (op == OP_CALL_HOST || op == OP_CALL_HOST_POP) && target < list.list_length(hosts) {
+                    label = list.list_get(hosts, target);
                 }
-                if op == OP_CALL && target < list_length(fns) {
-                    label = map_get(list_get(fns, target), "name");
+                if op == OP_CALL && target < list.list_length(fns) {
+                    label = map.map_get(list.list_get(fns, target), "name");
                 }
-                list_push_back(
+                list.list_push_back(
                     lines,
-                    "  " + addr + ": " + minicode_op_name(op) + " " + label + " argc=" + number_to_text(argc)
+                    "  " + addr + ": " + minicode_op_name(op) + " " + label + " argc=" + number.number_to_text(argc)
                 );
                 pc = pc + 3;
             } else if op == OP_ADD_ASSIGN_LOCAL || op == OP_ADD_LOCAL_CONST {
-                slot := list_get(code, pc + 1);
-                kidx := list_get(code, pc + 2);
-                list_push_back(
+                slot := list.list_get(code, pc + 1);
+                kidx := list.list_get(code, pc + 2);
+                list.list_push_back(
                     lines,
-                    "  " + addr + ": " + minicode_op_name(op) + " slot=" + number_to_text(slot) + " const=#"
-                    + number_to_text(kidx)
+                    "  " + addr + ": " + minicode_op_name(op) + " slot=" + number.number_to_text(slot) + " const=#"
+                    + number.number_to_text(kidx)
                 );
                 pc = pc + 3;
             } else if op == OP_LT_LOCAL_CONST_JF {
-                slot := list_get(code, pc + 1);
-                kidx := list_get(code, pc + 2);
-                target := list_get(code, pc + 3);
-                list_push_back(
+                slot := list.list_get(code, pc + 1);
+                kidx := list.list_get(code, pc + 2);
+                target := list.list_get(code, pc + 3);
+                list.list_push_back(
                     lines,
-                    "  " + addr + ": " + minicode_op_name(op) + " slot=" + number_to_text(slot) + " const=#"
-                    + number_to_text(kidx) + " -> " + number_to_text(target)
+                    "  " + addr + ": " + minicode_op_name(op) + " slot=" + number.number_to_text(slot) + " const=#"
+                    + number.number_to_text(kidx) + " -> " + number.number_to_text(target)
                 );
                 pc = pc + 4;
             } else if op == OP_LT_LOCAL_LOCAL_JF {
-                sa := list_get(code, pc + 1);
-                sb := list_get(code, pc + 2);
-                target := list_get(code, pc + 3);
-                list_push_back(
+                sa := list.list_get(code, pc + 1);
+                sb := list.list_get(code, pc + 2);
+                target := list.list_get(code, pc + 3);
+                list.list_push_back(
                     lines,
-                    "  " + addr + ": " + minicode_op_name(op) + " slot=" + number_to_text(sa) + " slot="
-                    + number_to_text(sb) + " -> " + number_to_text(target)
+                    "  " + addr + ": " + minicode_op_name(op) + " slot=" + number.number_to_text(sa) + " slot="
+                    + number.number_to_text(sb) + " -> " + number.number_to_text(target)
                 );
                 pc = pc + 4;
             } else {
-                list_push_back(lines, "  " + addr + ": " + minicode_op_name(op));
+                list.list_push_back(lines, "  " + addr + ": " + minicode_op_name(op));
                 pc = pc + 1;
             }
         }
         i = i + 1;
     }
-    list_push_back(lines, "");
-    return list_join("\n", lines);
+    list.list_push_back(lines, "");
+    return list.list_join("\n", lines);
 }

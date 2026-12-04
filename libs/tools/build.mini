@@ -1,69 +1,70 @@
-import "core/io";
-import "core/value";
-import "core/map";
-import "core/text";
-import "core/list";
-import "util/path";
-import "core/process";
-import "core/json";
-import "util/project";
-import "core/file";
-import "util/process";
-import "util/result";
+io := import "core/io";
+value := import "core/value";
+map := import "core/map";
+text := import "core/text";
+list := import "core/list";
+upath := import "util/path";
+process := import "core/process";
+json := import "core/json";
+project := import "util/project";
+file := import "core/file";
+uprocess := import "util/process";
+res := import "util/result";
+fpath := import "core/path";
 
 /// Report a build failure and stop.
 fn build_fail(message) {
-    io_write_error(message + "\n");
-    process_exit(1);
+    io.io_write_error(message + "\n");
+    process.process_exit(1);
     return 0;
 }
 
 /// Read the tool manifest and return it.
 fn build_manifest(root) {
-    path := path_join(root, "tools/mini-tools.json");
-    if !path_is_exists(path) {
+    path := upath.path_join(root, "tools/mini-tools.json");
+    if !fpath.path_is_exists(path) {
         build_fail("cannot read " + path);
     }
-    parsed := json_value(file_read(path));
-    if result_is_fail(parsed) {
+    parsed := json.json_value(file.file_read(path));
+    if res.result_is_fail(parsed) {
         build_fail("invalid JSON: " + path);
     }
-    return result_get_value(parsed);
+    return res.result_get_value(parsed);
 }
 
 /// Return the active compiler entry.
 fn build_compiler(root) {
-    path := path_join(root, "config/compiler.json");
-    if !path_is_exists(path) {
+    path := upath.path_join(root, "config/compiler.json");
+    if !fpath.path_is_exists(path) {
         build_fail("cannot read " + path);
     }
-    parsed := json_value(file_read(path));
-    if result_is_fail(parsed) {
+    parsed := json.json_value(file.file_read(path));
+    if res.result_is_fail(parsed) {
         build_fail("invalid JSON: " + path);
     }
-    return map_get(result_get_value(parsed), "entry");
+    return map.map_get(res.result_get_value(parsed), "entry");
 }
 
 /// Compile one tool source and return its generated text.
 fn build_compile(root, compiler, source) {
-    work := path_temp_directory();
-    output := path_join(work, "tool.generated.js");
-    args := list_of(compiler, path_join(root, source), output);
-    result := process_capture("node", args, root, list_new());
-    if map_get(result, "status") != 0 {
-        path_remove(work);
-        build_fail(source + " failed:\n" + text_from_bytes(map_get(result, "stderr")));
+    work := fpath.path_temp_directory();
+    output := upath.path_join(work, "tool.generated.js");
+    args := list.list_of(compiler, upath.path_join(root, source), output);
+    result := uprocess.process_capture("node", args, root, list.list_new());
+    if map.map_get(result, "status") != 0 {
+        fpath.path_remove(work);
+        build_fail(source + " failed:\n" + text.text_from_bytes(map.map_get(result, "stderr")));
     }
-    generated := file_read(output);
-    path_remove(work);
+    generated := file.file_read(output);
+    fpath.path_remove(work);
     return generated;
 }
 
 /// Return launcher text for a manifest entry.
 fn build_launcher(launcher) {
-    if value_kind(map_get(launcher, "tool")) == "text" {
+    if value.value_kind(map.map_get(launcher, "tool")) == "text" {
         return "#!/usr/bin/env node\nimport { pathToFileURL } from 'node:url';\nimport { join } from 'node:path';\n"
-            + "await import(pathToFileURL(join(import.meta.dirname, '..', '" + map_get(launcher, "tool") + "')).href);\n";
+            + "await import(pathToFileURL(join(import.meta.dirname, '..', '" + map.map_get(launcher, "tool") + "')).href);\n";
     }
     return "#!/usr/bin/env node\nimport { pathToFileURL } from 'node:url';\nimport { join } from 'node:path';\n"
         + "await import(pathToFileURL(join(import.meta.dirname, '..', 'dist/mini.js')).href);\n";
@@ -73,30 +74,30 @@ fn build_launcher(launcher) {
 fn build_all(root) {
     manifest := build_manifest(root);
     compiler := build_compiler(root);
-    tools := map_get(manifest, "tools");
-    chmod_args := list_of("755");
+    tools := map.map_get(manifest, "tools");
+    chmod_args := list.list_of("755");
     position := 0;
-    while position < list_length(tools) {
-        tool := list_get(tools, position);
-        generated := build_compile(root, compiler, map_get(tool, "source"));
-        target := path_join(root, map_get(tool, "generated"));
-        directory_create(path_parent(target));
-        file_write(target, generated);
-        list_push_back(chmod_args, target);
+    while position < list.list_length(tools) {
+        tool := list.list_get(tools, position);
+        generated := build_compile(root, compiler, map.map_get(tool, "source"));
+        target := upath.path_join(root, map.map_get(tool, "generated"));
+        fpath.directory_create(upath.path_parent(target));
+        file.file_write(target, generated);
+        list.list_push_back(chmod_args, target);
         position = position + 1;
     }
-    launchers := map_get(manifest, "launchers");
+    launchers := map.map_get(manifest, "launchers");
     position = 0;
-    while position < list_length(launchers) {
-        launcher := list_get(launchers, position);
-        name := "bin/" + map_get(launcher, "name");
-        launcher_path := path_join(root, name);
-        file_write(launcher_path, build_launcher(launcher));
-        list_push_back(chmod_args, launcher_path);
+    while position < list.list_length(launchers) {
+        launcher := list.list_get(launchers, position);
+        name := "bin/" + map.map_get(launcher, "name");
+        launcher_path := upath.path_join(root, name);
+        file.file_write(launcher_path, build_launcher(launcher));
+        list.list_push_back(chmod_args, launcher_path);
         position = position + 1;
     }
-    if list_length(chmod_args) > 1 {
-        process_capture("chmod", chmod_args, root, list_new());
+    if list.list_length(chmod_args) > 1 {
+        uprocess.process_capture("chmod", chmod_args, root, list.list_new());
     }
     return 0;
 }
@@ -105,23 +106,23 @@ fn build_all(root) {
 fn build_check(root) {
     manifest := build_manifest(root);
     compiler := build_compiler(root);
-    tools := map_get(manifest, "tools");
+    tools := map.map_get(manifest, "tools");
     position := 0;
-    while position < list_length(tools) {
-        tool := list_get(tools, position);
-        target := path_join(root, map_get(tool, "generated"));
-        generated := build_compile(root, compiler, map_get(tool, "source"));
-        if !path_is_exists(target) || file_read(target) != generated {
-            build_fail(map_get(tool, "generated") + " is stale; run dist/build.js");
+    while position < list.list_length(tools) {
+        tool := list.list_get(tools, position);
+        target := upath.path_join(root, map.map_get(tool, "generated"));
+        generated := build_compile(root, compiler, map.map_get(tool, "source"));
+        if !fpath.path_is_exists(target) || file.file_read(target) != generated {
+            build_fail(map.map_get(tool, "generated") + " is stale; run dist/build.js");
         }
         position = position + 1;
     }
-    launchers := map_get(manifest, "launchers");
+    launchers := map.map_get(manifest, "launchers");
     position = 0;
-    while position < list_length(launchers) {
-        launcher := list_get(launchers, position);
-        name := "bin/" + map_get(launcher, "name");
-        if !path_is_exists(path_join(root, name)) || file_read(path_join(root, name)) != build_launcher(launcher) {
+    while position < list.list_length(launchers) {
+        launcher := list.list_get(launchers, position);
+        name := "bin/" + map.map_get(launcher, "name");
+        if !fpath.path_is_exists(upath.path_join(root, name)) || file.file_read(upath.path_join(root, name)) != build_launcher(launcher) {
             build_fail(name + " is stale; run dist/build.js");
         }
         position = position + 1;
@@ -131,66 +132,66 @@ fn build_check(root) {
 
 /// Compile one Mini CLI tool into a native -O3 C11 executable at out_bin.
 fn build_native_tool(root, compiler, source, out_bin) {
-    work := path_temp_directory();
-    c_path := path_join(work, "tool.c");
-    compile_args := list_of(compiler, "--target", "c", path_join(root, source), c_path);
-    compiled := process_capture("node", compile_args, root, list_new());
-    if map_get(compiled, "status") != 0 {
-        path_remove(work);
-        build_fail(source + " C emission failed:\n" + text_from_bytes(map_get(compiled, "stderr")));
+    work := fpath.path_temp_directory();
+    c_path := upath.path_join(work, "tool.c");
+    compile_args := list.list_of(compiler, "--target", "c", upath.path_join(root, source), c_path);
+    compiled := uprocess.process_capture("node", compile_args, root, list.list_new());
+    if map.map_get(compiled, "status") != 0 {
+        fpath.path_remove(work);
+        build_fail(source + " C emission failed:\n" + text.text_from_bytes(map.map_get(compiled, "stderr")));
     }
-    cc_args := list_of("-std=c11", "-O3", c_path, "-o", out_bin);
-    built := process_capture("cc", cc_args, root, list_new());
-    if map_get(built, "status") != 0 {
-        path_remove(work);
-        build_fail(source + " C build failed:\n" + text_from_bytes(map_get(built, "stderr")));
+    cc_args := list.list_of("-std=c11", "-O3", c_path, "-o", out_bin);
+    built := uprocess.process_capture("cc", cc_args, root, list.list_new());
+    if map.map_get(built, "status") != 0 {
+        fpath.path_remove(work);
+        build_fail(source + " C build failed:\n" + text.text_from_bytes(map.map_get(built, "stderr")));
     }
-    path_remove(work);
+    fpath.path_remove(work);
     return 0;
 }
 
 /// Build a self-contained zero-Node native CLI bundle in out_dir (bin/, libs/, config/).
 fn build_native(root, out_dir) {
     compiler := build_compiler(root);
-    bin_dir := path_join(out_dir, "bin");
-    config_dir := path_join(out_dir, "config");
-    libs_dst := path_join(out_dir, "libs");
-    docs_dst := path_join(out_dir, "docs");
-    directory_create(bin_dir);
-    directory_create(config_dir);
-    if path_is_exists(libs_dst) {
-        path_remove(libs_dst);
+    bin_dir := upath.path_join(out_dir, "bin");
+    config_dir := upath.path_join(out_dir, "config");
+    libs_dst := upath.path_join(out_dir, "libs");
+    docs_dst := upath.path_join(out_dir, "docs");
+    fpath.directory_create(bin_dir);
+    fpath.directory_create(config_dir);
+    if fpath.path_is_exists(libs_dst) {
+        fpath.path_remove(libs_dst);
     }
-    path_copy(path_join(root, "libs"), libs_dst);
-    if path_is_exists(docs_dst) {
-        path_remove(docs_dst);
+    fpath.path_copy(upath.path_join(root, "libs"), libs_dst);
+    if fpath.path_is_exists(docs_dst) {
+        fpath.path_remove(docs_dst);
     }
-    path_copy(path_join(root, "docs"), docs_dst);
-    file_write(path_join(config_dir, "versions.json"), file_read(path_join(root, "config/versions.json")));
+    fpath.path_copy(upath.path_join(root, "docs"), docs_dst);
+    file.file_write(upath.path_join(config_dir, "versions.json"), file.file_read(upath.path_join(root, "config/versions.json")));
 
-    specs := list_of(
-        list_of("tools/compiler.mini", "compile"),
-        list_of("tools/check-source.mini", "check-source"),
-        list_of("tools/format.mini", "format"),
-        list_of("tools/repl.mini", "repl"),
-        list_of("tools/new.mini", "new"),
-        list_of("tools/mini-run.mini", "mini-run"),
-        list_of("tools/mini-run-ir.mini", "mini-run-ir"),
-        list_of("tools/mini-run-vm.mini", "mini-run-vm"),
-        list_of("tools/doc.mini", "doc"),
-        list_of("tools/help.mini", "help"),
-        list_of("tools/lang-server.mini", "mini-lang-server"),
-        list_of("tools/mini.mini", "mini")
+    specs := list.list_of(
+        list.list_of("tools/compiler.mini", "compile"),
+        list.list_of("tools/check-source.mini", "check-source"),
+        list.list_of("tools/format.mini", "format"),
+        list.list_of("tools/repl.mini", "repl"),
+        list.list_of("tools/new.mini", "new"),
+        list.list_of("tools/mini-run.mini", "mini-run"),
+        list.list_of("tools/mini-run-ir.mini", "mini-run-ir"),
+        list.list_of("tools/mini-run-vm.mini", "mini-run-vm"),
+        list.list_of("tools/doc.mini", "doc"),
+        list.list_of("tools/help.mini", "help"),
+        list.list_of("tools/lang-server.mini", "mini-lang-server"),
+        list.list_of("tools/mini.mini", "mini")
     );
     i := 0;
-    while i < list_length(specs) {
-        spec := list_get(specs, i);
-        src := list_get(spec, 0);
-        name := list_get(spec, 1);
-        build_native_tool(root, compiler, src, path_join(bin_dir, name));
+    while i < list.list_length(specs) {
+        spec := list.list_get(specs, i);
+        src := list.list_get(spec, 0);
+        name := list.list_get(spec, 1);
+        build_native_tool(root, compiler, src, upath.path_join(bin_dir, name));
         i = i + 1;
     }
-    io_write("Native CLI built in " + out_dir + "/bin/mini\n");
+    io.io_write("Native CLI built in " + out_dir + "/bin/mini\n");
     return 0;
 }
 

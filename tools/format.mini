@@ -1,17 +1,18 @@
 #!/usr/bin/env node
-import "core/io";
-import "core/list";
-import "core/text";
-import "core/file";
-import "core/path";
-import "compiler/diagnostic";
-import "tools/format";
-import "core/process";
+io := import "core/io";
+list := import "core/list";
+text := import "core/text";
+file := import "core/file";
+fpath := import "core/path";
+diag := import "compiler/diagnostic";
+format := import "tools/format";
+process := import "core/process";
+map := import "core/map";
 
 /// Report a command error and stop.
 fn format_fail(message) {
-    io_write_error(message + "\n");
-    process_exit(1);
+    io.io_write_error(message + "\n");
+    process.process_exit(1);
     return 0;
 }
 
@@ -21,8 +22,8 @@ fn main(args) {
     has_path := false;
     path := "";
     position := 0;
-    while position < list_length(args) {
-        arg := list_get(args, position);
+    while position < list.list_length(args) {
+        arg := list.list_get(args, position);
         if arg == "--write" || arg == "--check" {
             if mode != "stdout" {
                 format_fail("usage: mini-format [--write | --check] SOURCE.mini");
@@ -47,26 +48,26 @@ fn main(args) {
     if mode == "write" && path == "-" {
         format_fail("--write does not accept stdin");
     }
-    if path != "-" && !path_is_exists(path) {
+    if path != "-" && !fpath.path_is_exists(path) {
         format_fail("cannot read " + path);
     }
-    if path != "-" && !text_ends_with(path, ".mini") {
+    if path != "-" && !text.text_ends_with(path, ".mini") {
         format_fail("mini source must use .mini");
     }
     name := path;
     source := "";
     if path == "-" {
         name = "<stdin>";
-        source = io_read_all();
+        source = io.io_read_all();
     } else {
-        source = file_read(path);
+        source = file.file_read(path);
     }
-    formatted_res := format_source(source, name);
-    if !map_get(formatted_res, "ok") {
-        io_write_error(diag_format_all(map_get(formatted_res, "diagnostics")));
-        process_exit(1);
+    formatted_res := format.format_source(source, name);
+    if !map.map_get(formatted_res, "ok") {
+        io.io_write_error(diag.diag_format_all(map.map_get(formatted_res, "diagnostics")));
+        process.process_exit(1);
     }
-    formatted := map_get(formatted_res, "text");
+    formatted := map.map_get(formatted_res, "text");
     if mode == "check" {
         if formatted != source {
             format_fail(name + ": not formatted");
@@ -75,11 +76,11 @@ fn main(args) {
     }
     if mode == "write" {
         if formatted != source {
-            file_write(path, formatted);
+            file.file_write(path, formatted);
         }
         return 0;
     }
-    io_write(formatted);
+    io.io_write(formatted);
     return 0;
 }
 

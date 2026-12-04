@@ -1,42 +1,42 @@
 /// Per-file module graph loader, DeclIndex builder, and library metadata exporter (MiniModules).
 /// Supports in-memory source maps (LSP / browser VFS) and optional disk reads.
 
-import "core/file";
-import "core/list";
-import "core/map";
-import "core/number";
-import "core/path";
-import "core/text";
-import "core/value";
-import "util/list";
-import "util/path";
-import "./ast";
-import "./diagnostic";
-import "./lexer";
-import "./parser";
+file := import "core/file";
+list := import "core/list";
+map := import "core/map";
+number := import "core/number";
+path := import "core/path";
+text := import "core/text";
+value := import "core/value";
+ulist := import "util/list";
+upath := import "util/path";
+ast := import "./ast";
+diag := import "./diagnostic";
+lexer := import "./lexer";
+parser := import "./parser";
 
 /// Normalize a canonical path against a libs root to produce a logical import path.
 fn modules_logical_path(canonical_path, libs_root) {
-    clean := path_normalize(canonical_path);
-    prefix := path_normalize(libs_root);
-    if prefix != "" && !text_ends_with(prefix, "/") {
+    clean := upath.path_normalize(canonical_path);
+    prefix := upath.path_normalize(libs_root);
+    if prefix != "" && !text.text_ends_with(prefix, "/") {
         prefix = prefix + "/";
     }
-    if prefix != "" && text_starts_with(clean, prefix) {
-        clean = text_slice(clean, text_length(prefix), text_length(clean));
+    if prefix != "" && text.text_starts_with(clean, prefix) {
+        clean = text.text_slice(clean, text.text_length(prefix), text.text_length(clean));
     } else {
         marker := "/libs/";
-        idx := text_find(clean, marker);
+        idx := text.text_find(clean, marker);
         if idx >= 0 {
-            clean = text_slice(clean, idx + text_length(marker), text_length(clean));
+            clean = text.text_slice(clean, idx + text.text_length(marker), text.text_length(clean));
         } else {
-            if text_starts_with(clean, "libs/") {
-                clean = text_slice(clean, 5, text_length(clean));
+            if text.text_starts_with(clean, "libs/") {
+                clean = text.text_slice(clean, 5, text.text_length(clean));
             }
         }
     }
-    if text_ends_with(clean, ".mini") {
-        clean = text_slice(clean, 0, text_length(clean) - 5);
+    if text.text_ends_with(clean, ".mini") {
+        clean = text.text_slice(clean, 0, text.text_length(clean) - 5);
     }
     return clean;
 }
@@ -44,31 +44,31 @@ fn modules_logical_path(canonical_path, libs_root) {
 /// Resolve an extensionless or explicit Mini import path relative to base and libs_root.
 fn modules_resolve_import(base, spec, libs_root) {
     resolved := spec;
-    if !text_ends_with(resolved, ".mini") {
+    if !text.text_ends_with(resolved, ".mini") {
         resolved = resolved + ".mini";
     }
-    if text_starts_with(spec, "/") {
-        return path_normalize(resolved);
+    if text.text_starts_with(spec, "/") {
+        return upath.path_normalize(resolved);
     }
-    if text_starts_with(spec, "./") || text_starts_with(spec, "../") {
-        directory := path_parent(base);
+    if text.text_starts_with(spec, "./") || text.text_starts_with(spec, "../") {
+        directory := upath.path_parent(base);
         if directory == "" {
-            return path_normalize(resolved);
+            return upath.path_normalize(resolved);
         }
-        return path_normalize(directory + "/" + resolved);
+        return upath.path_normalize(directory + "/" + resolved);
     }
     if libs_root == "" {
-        return path_normalize("libs/" + resolved);
+        return upath.path_normalize("libs/" + resolved);
     }
-    return path_normalize(path_join(libs_root, resolved));
+    return upath.path_normalize(upath.path_join(libs_root, resolved));
 }
 
 /// Return whether a candidate module path exists in `sources` or on disk.
 fn modules_candidate_exists(candidate, sources, read_disk) {
-    if value_is_map(sources) && map_has(sources, candidate) {
+    if value.value_is_map(sources) && map.map_has(sources, candidate) {
         return true;
     }
-    if read_disk && path_is_exists(candidate) && !path_is_directory(candidate) {
+    if read_disk && path.path_is_exists(candidate) && !path.path_is_directory(candidate) {
         return true;
     }
     return false;
@@ -76,41 +76,41 @@ fn modules_candidate_exists(candidate, sources, read_disk) {
 
 /// Resolve an import across relative paths, named package roots, extra library dirs, and stdlib.
 fn modules_resolve_import_multi(base, spec, libs_root, extra_libs, pkg_roots, sources, read_disk) {
-    if text_starts_with(spec, "/") || text_starts_with(spec, "./") || text_starts_with(spec, "../") {
+    if text.text_starts_with(spec, "/") || text.text_starts_with(spec, "./") || text.text_starts_with(spec, "../") {
         return modules_resolve_import(base, spec, libs_root);
     }
     resolved := spec;
-    if !text_ends_with(resolved, ".mini") {
+    if !text.text_ends_with(resolved, ".mini") {
         resolved = resolved + ".mini";
     }
-    if value_is_map(pkg_roots) {
-        slash := text_find(spec, "/");
+    if value.value_is_map(pkg_roots) {
+        slash := text.text_find(spec, "/");
         pkg_name := spec;
         if slash > 0 {
-            pkg_name = text_slice(spec, 0, slash);
+            pkg_name = text.text_slice(spec, 0, slash);
         }
-        if map_has(pkg_roots, pkg_name) {
-            pkg_dir := map_get(pkg_roots, pkg_name);
+        if map.map_has(pkg_roots, pkg_name) {
+            pkg_dir := map.map_get(pkg_roots, pkg_name);
             if slash > 0 {
-                rest := text_slice(spec, slash + 1, text_length(spec));
-                if !text_ends_with(rest, ".mini") {
+                rest := text.text_slice(spec, slash + 1, text.text_length(spec));
+                if !text.text_ends_with(rest, ".mini") {
                     rest = rest + ".mini";
                 }
-                return path_normalize(path_join(pkg_dir, rest));
+                return upath.path_normalize(upath.path_join(pkg_dir, rest));
             }
-            idx_cand := path_normalize(path_join(pkg_dir, "index.mini"));
+            idx_cand := upath.path_normalize(upath.path_join(pkg_dir, "index.mini"));
             if modules_candidate_exists(idx_cand, sources, read_disk) {
                 return idx_cand;
             }
-            return path_normalize(path_join(pkg_dir, pkg_name + ".mini"));
+            return upath.path_normalize(upath.path_join(pkg_dir, pkg_name + ".mini"));
         }
     }
-    if value_is_list(extra_libs) {
+    if value.value_is_list(extra_libs) {
         i := 0;
-        while i < list_length(extra_libs) {
-            lib_dir := list_get(extra_libs, i);
-            if value_is_text(lib_dir) && lib_dir != "" {
-                cand := path_normalize(path_join(lib_dir, resolved));
+        while i < list.list_length(extra_libs) {
+            lib_dir := list.list_get(extra_libs, i);
+            if value.value_is_text(lib_dir) && lib_dir != "" {
+                cand := upath.path_normalize(upath.path_join(lib_dir, resolved));
                 if modules_candidate_exists(cand, sources, read_disk) {
                     return cand;
                 }
@@ -123,57 +123,57 @@ fn modules_resolve_import_multi(base, spec, libs_root, extra_libs, pkg_roots, so
 
 /// Read source text from an in-memory source map first, falling back to disk if enabled.
 fn modules_read_source(canonical_path, sources, read_disk) {
-    if value_is_map(sources) {
-        if map_has(sources, canonical_path) {
-            found := map_new();
-            map_set(found, "ok", true);
-            map_set(found, "text", map_get(sources, canonical_path));
+    if value.value_is_map(sources) {
+        if map.map_has(sources, canonical_path) {
+            found := map.map_new();
+            map.map_set(found, "ok", true);
+            map.map_set(found, "text", map.map_get(sources, canonical_path));
             return found;
         }
-        normalized := path_normalize(canonical_path);
-        if map_has(sources, normalized) {
-            found := map_new();
-            map_set(found, "ok", true);
-            map_set(found, "text", map_get(sources, normalized));
+        normalized := upath.path_normalize(canonical_path);
+        if map.map_has(sources, normalized) {
+            found := map.map_new();
+            map.map_set(found, "ok", true);
+            map.map_set(found, "text", map.map_get(sources, normalized));
             return found;
         }
     }
-    if read_disk && path_is_exists(canonical_path) && !path_is_directory(canonical_path) {
-        found := map_new();
-        map_set(found, "ok", true);
-        map_set(found, "text", file_read(canonical_path));
+    if read_disk && path.path_is_exists(canonical_path) && !path.path_is_directory(canonical_path) {
+        found := map.map_new();
+        map.map_set(found, "ok", true);
+        map.map_set(found, "text", file.file_read(canonical_path));
         return found;
     }
-    missing := map_new();
-    map_set(missing, "ok", false);
-    map_set(missing, "text", "");
+    missing := map.map_new();
+    map.map_set(missing, "ok", false);
+    map.map_set(missing, "text", "");
     return missing;
 }
 
 /// Format a function declaration signature string for docs and hover.
 fn modules_function_signature(node) {
-    params := map_get(node, "parameters");
-    names := list_new();
+    params := map.map_get(node, "parameters");
+    names := list.list_new();
     i := 0;
-    while i < list_length(params) {
-        list_push_back(names, map_get(list_get(params, i), "name"));
+    while i < list.list_length(params) {
+        list.list_push_back(names, map.map_get(list.list_get(params, i), "name"));
         i = i + 1;
     }
     prefix := "fn ";
-    ikind := map_get(node, "intrinsic_kind");
+    ikind := map.map_get(node, "intrinsic_kind");
     if ikind == "hard" || ikind == "soft" {
         prefix = "#intrinsic fn ";
     }
-    return prefix + map_get(node, "name") + "(" + list_join(", ", names) + ")";
+    return prefix + map.map_get(node, "name") + "(" + list.list_join(", ", names) + ")";
 }
 
 /// Extract parameter name strings from an AST_FUNCTION node.
 fn modules_parameter_names(node) {
-    params := map_get(node, "parameters");
-    names := list_new();
+    params := map.map_get(node, "parameters");
+    names := list.list_new();
     i := 0;
-    while i < list_length(params) {
-        list_push_back(names, map_get(list_get(params, i), "name"));
+    while i < list.list_length(params) {
+        list.list_push_back(names, map.map_get(list.list_get(params, i), "name"));
         i = i + 1;
     }
     return names;
@@ -181,158 +181,158 @@ fn modules_parameter_names(node) {
 
 /// Create a reusable per-module early-cutoff AST cache for repeated loads / LSP sessions.
 fn modules_cache_new() {
-    cache := map_new();
-    map_set(cache, "entries", map_new());
-    map_set(cache, "hits", 0);
-    map_set(cache, "misses", 0);
-    map_set(cache, "cutoffs", 0);
+    cache := map.map_new();
+    map.map_set(cache, "entries", map.map_new());
+    map.map_set(cache, "hits", 0);
+    map.map_set(cache, "misses", 0);
+    map.map_set(cache, "cutoffs", 0);
     return cache;
 }
 
 /// Compute a deterministic export-interface signature for early-cutoff invalidation.
 /// Captures import specifiers, top-level function names/arities/intrinsic kinds, and globals.
 fn modules_export_signature(ast_mod) {
-    parts := list_new();
-    imports := map_get(ast_mod, "imports");
+    parts := list.list_new();
+    imports := map.map_get(ast_mod, "imports");
     i := 0;
-    while i < list_length(imports) {
-        imp := list_get(imports, i);
+    while i < list.list_length(imports) {
+        imp := list.list_get(imports, i);
         alias := "";
-        if map_has(imp, "alias") {
-            alias = map_get(imp, "alias");
+        if map.map_has(imp, "alias") {
+            alias = map.map_get(imp, "alias");
         }
         if alias != "" {
-            list_push_back(parts, "imp:" + alias + "=" + map_get(imp, "path"));
+            list.list_push_back(parts, "imp:" + alias + "=" + map.map_get(imp, "path"));
         } else {
-            list_push_back(parts, "imp:" + map_get(imp, "path"));
+            list.list_push_back(parts, "imp:" + map.map_get(imp, "path"));
         }
         i = i + 1;
     }
-    body := map_get(ast_mod, "body");
+    body := map.map_get(ast_mod, "body");
     j := 0;
-    while j < list_length(body) {
-        stmt := list_get(body, j);
-        kind := map_get(stmt, "node_kind");
-        if kind == AST_FUNCTION {
-            ikind := map_get(stmt, "intrinsic_kind");
-            arity := number_to_text(list_length(map_get(stmt, "parameters")));
-            list_push_back(parts, "fn:" + ikind + ":" + map_get(stmt, "name") + "/" + arity);
-        } else if kind == AST_BINDING && map_get(stmt, "top_level") {
-            list_push_back(parts, "var:" + map_get(stmt, "name"));
+    while j < list.list_length(body) {
+        stmt := list.list_get(body, j);
+        kind := map.map_get(stmt, "node_kind");
+        if kind == ast.AST_FUNCTION {
+            ikind := map.map_get(stmt, "intrinsic_kind");
+            arity := number.number_to_text(list.list_length(map.map_get(stmt, "parameters")));
+            list.list_push_back(parts, "fn:" + ikind + ":" + map.map_get(stmt, "name") + "/" + arity);
+        } else if kind == ast.AST_BINDING && map.map_get(stmt, "top_level") {
+            list.list_push_back(parts, "var:" + map.map_get(stmt, "name"));
         }
         j = j + 1;
     }
-    return list_join("|", parts);
+    return list.list_join("|", parts);
 }
 
 /// Recursively load one module and its imports in depth-first postorder.
 fn modules_visit(loader, canonical_path, display_name, is_entry, import_node) {
-    visited := map_get(loader, "visited");
-    if map_has(visited, canonical_path) {
+    visited := map.map_get(loader, "visited");
+    if map.map_has(visited, canonical_path) {
         return 0;
     }
-    map_set(visited, canonical_path, true);
+    map.map_set(visited, canonical_path, true);
 
-    read := modules_read_source(canonical_path, map_get(loader, "sources"), map_get(loader, "read_disk"));
-    if !map_get(read, "ok") {
+    read := modules_read_source(canonical_path, map.map_get(loader, "sources"), map.map_get(loader, "read_disk"));
+    if !map.map_get(read, "ok") {
         if import_node != 0 {
-            diag_push_error(
-                map_get(loader, "diagnostics"),
+            diag.diag_push_error(
+                map.map_get(loader, "diagnostics"),
                 "module",
                 import_node,
-                "cannot import " + map_get(import_node, "path")
+                "cannot import " + map.map_get(import_node, "path")
             );
         } else {
-            missing_tok := token_new("eof", "", display_name, 0, 0, 1, 1, "");
-            diag_push_error(map_get(loader, "diagnostics"), "module", missing_tok, "cannot read " + display_name);
+            missing_tok := lexer.token_new("eof", "", display_name, 0, 0, 1, 1, "");
+            diag.diag_push_error(map.map_get(loader, "diagnostics"), "module", missing_tok, "cannot read " + display_name);
         }
         return 0;
     }
 
-    source_text := map_get(read, "text");
-    mod_cache := map_get(loader, "module_cache");
+    source_text := map.map_get(read, "text");
+    mod_cache := map.map_get(loader, "module_cache");
     cache_hit := false;
-    lex_diags := list_new();
-    parse_diags := list_new();
+    lex_diags := list.list_new();
+    parse_diags := list.list_new();
     ast_mod := 0;
-    if value_is_map(mod_cache) {
-        entries := map_get(mod_cache, "entries");
-        if map_has(entries, canonical_path) {
-            cached := map_get(entries, canonical_path);
-            if map_get(cached, "source") == source_text && map_get(cached, "display_name") == display_name {
+    if value.value_is_map(mod_cache) {
+        entries := map.map_get(mod_cache, "entries");
+        if map.map_has(entries, canonical_path) {
+            cached := map.map_get(entries, canonical_path);
+            if map.map_get(cached, "source") == source_text && map.map_get(cached, "display_name") == display_name {
                 cache_hit = true;
-                ast_mod = map_get(cached, "ast");
-                lex_diags = map_get(cached, "lex_diags");
-                parse_diags = map_get(cached, "parse_diags");
-                map_set(mod_cache, "hits", map_get(mod_cache, "hits") + 1);
-                map_set(loader, "cache_hits", map_get(loader, "cache_hits") + 1);
+                ast_mod = map.map_get(cached, "ast");
+                lex_diags = map.map_get(cached, "lex_diags");
+                parse_diags = map.map_get(cached, "parse_diags");
+                map.map_set(mod_cache, "hits", map.map_get(mod_cache, "hits") + 1);
+                map.map_set(loader, "cache_hits", map.map_get(loader, "cache_hits") + 1);
             }
         }
     }
     if !cache_hit {
-        lexed := lex_tokenize_result(source_text, display_name, false);
-        lex_diags = map_get(lexed, "diagnostics");
-        parsed := parser_parse_file(map_get(lexed, "tokens"), display_name);
-        parse_diags = map_get(parsed, "diagnostics");
-        ast_mod = map_get(parsed, "module");
-        map_set(ast_mod, "file", canonical_path);
-        if value_is_map(mod_cache) {
-            entries := map_get(mod_cache, "entries");
+        lexed := lexer.lex_tokenize_result(source_text, display_name, false);
+        lex_diags = map.map_get(lexed, "diagnostics");
+        parsed := parser.parser_parse_file(map.map_get(lexed, "tokens"), display_name);
+        parse_diags = map.map_get(parsed, "diagnostics");
+        ast_mod = map.map_get(parsed, "module");
+        map.map_set(ast_mod, "file", canonical_path);
+        if value.value_is_map(mod_cache) {
+            entries := map.map_get(mod_cache, "entries");
             new_sig := modules_export_signature(ast_mod);
-            if map_has(entries, canonical_path) {
-                prev := map_get(entries, canonical_path);
-                if map_get(prev, "export_sig") == new_sig {
-                    map_set(mod_cache, "cutoffs", map_get(mod_cache, "cutoffs") + 1);
-                    map_set(loader, "cache_cutoffs", map_get(loader, "cache_cutoffs") + 1);
+            if map.map_has(entries, canonical_path) {
+                prev := map.map_get(entries, canonical_path);
+                if map.map_get(prev, "export_sig") == new_sig {
+                    map.map_set(mod_cache, "cutoffs", map.map_get(mod_cache, "cutoffs") + 1);
+                    map.map_set(loader, "cache_cutoffs", map.map_get(loader, "cache_cutoffs") + 1);
                 }
             }
-            map_set(mod_cache, "misses", map_get(mod_cache, "misses") + 1);
-            map_set(loader, "cache_misses", map_get(loader, "cache_misses") + 1);
-            entry := map_new();
-            map_set(entry, "source", source_text);
-            map_set(entry, "display_name", display_name);
-            map_set(entry, "ast", ast_mod);
-            map_set(entry, "lex_diags", lex_diags);
-            map_set(entry, "parse_diags", parse_diags);
-            map_set(entry, "export_sig", new_sig);
-            map_set(entries, canonical_path, entry);
+            map.map_set(mod_cache, "misses", map.map_get(mod_cache, "misses") + 1);
+            map.map_set(loader, "cache_misses", map.map_get(loader, "cache_misses") + 1);
+            entry := map.map_new();
+            map.map_set(entry, "source", source_text);
+            map.map_set(entry, "display_name", display_name);
+            map.map_set(entry, "ast", ast_mod);
+            map.map_set(entry, "lex_diags", lex_diags);
+            map.map_set(entry, "parse_diags", parse_diags);
+            map.map_set(entry, "export_sig", new_sig);
+            map.map_set(entries, canonical_path, entry);
         }
     }
     i := 0;
-    while i < list_length(lex_diags) {
-        d := list_get(lex_diags, i);
-        map_set(d, "file", canonical_path);
-        list_push_back(map_get(loader, "diagnostics"), d);
+    while i < list.list_length(lex_diags) {
+        d := list.list_get(lex_diags, i);
+        map.map_set(d, "file", canonical_path);
+        list.list_push_back(map.map_get(loader, "diagnostics"), d);
         i = i + 1;
     }
     i = 0;
-    while i < list_length(parse_diags) {
-        d := list_get(parse_diags, i);
-        map_set(d, "file", canonical_path);
-        list_push_back(map_get(loader, "diagnostics"), d);
+    while i < list.list_length(parse_diags) {
+        d := list.list_get(parse_diags, i);
+        map.map_set(d, "file", canonical_path);
+        list.list_push_back(map.map_get(loader, "diagnostics"), d);
         i = i + 1;
     }
-    map_set(ast_mod, "file", canonical_path);
-    if !is_entry && map_get(ast_mod, "has_shebang") && import_node != 0 {
-        diag_push_error(
-            map_get(loader, "diagnostics"),
+    map.map_set(ast_mod, "file", canonical_path);
+    if !is_entry && map.map_get(ast_mod, "has_shebang") && import_node != 0 {
+        diag.diag_push_error(
+            map.map_get(loader, "diagnostics"),
             "module",
             import_node,
             "imported file must not have a shebang"
         );
     }
 
-    imports := map_get(ast_mod, "imports");
-    resolved_imports := list_new();
-    libs_root := map_get(loader, "libs_root");
-    extra_libs := map_get(loader, "extra_libs");
-    pkg_roots := map_get(loader, "pkg_roots");
-    sources := map_get(loader, "sources");
-    read_disk := map_get(loader, "read_disk");
+    imports := map.map_get(ast_mod, "imports");
+    resolved_imports := list.list_new();
+    libs_root := map.map_get(loader, "libs_root");
+    extra_libs := map.map_get(loader, "extra_libs");
+    pkg_roots := map.map_get(loader, "pkg_roots");
+    sources := map.map_get(loader, "sources");
+    read_disk := map.map_get(loader, "read_disk");
     i = 0;
-    while i < list_length(imports) {
-        imp := list_get(imports, i);
-        spec := map_get(imp, "path");
+    while i < list.list_length(imports) {
+        imp := list.list_get(imports, i);
+        spec := map.map_get(imp, "path");
         target := modules_resolve_import_multi(
             canonical_path,
             spec,
@@ -342,115 +342,115 @@ fn modules_visit(loader, canonical_path, display_name, is_entry, import_node) {
             sources,
             read_disk
         );
-        map_set(imp, "resolved_path", target);
-        list_push_back(resolved_imports, target);
+        map.map_set(imp, "resolved_path", target);
+        list.list_push_back(resolved_imports, target);
         modules_visit(loader, target, spec, false, imp);
         i = i + 1;
     }
 
-    order := map_get(loader, "order");
-    mod_order := list_length(order);
+    order := map.map_get(loader, "order");
+    mod_order := list.list_length(order);
     logical := modules_logical_path(canonical_path, libs_root);
 
-    record := map_new();
-    map_set(record, "canonical_path", canonical_path);
-    map_set(record, "logical_path", logical);
-    map_set(record, "display_name", display_name);
-    map_set(record, "source", source_text);
-    map_set(record, "ast", ast_mod);
-    map_set(record, "imports", resolved_imports);
-    map_set(record, "doc", map_get(ast_mod, "doc"));
-    map_set(record, "order", mod_order);
-    map_set(record, "has_shebang", map_get(ast_mod, "has_shebang"));
-    map_set(map_get(loader, "modules"), canonical_path, record);
-    list_push_back(order, canonical_path);
+    record := map.map_new();
+    map.map_set(record, "canonical_path", canonical_path);
+    map.map_set(record, "logical_path", logical);
+    map.map_set(record, "display_name", display_name);
+    map.map_set(record, "source", source_text);
+    map.map_set(record, "ast", ast_mod);
+    map.map_set(record, "imports", resolved_imports);
+    map.map_set(record, "doc", map.map_get(ast_mod, "doc"));
+    map.map_set(record, "order", mod_order);
+    map.map_set(record, "has_shebang", map.map_get(ast_mod, "has_shebang"));
+    map.map_set(map.map_get(loader, "modules"), canonical_path, record);
+    list.list_push_back(order, canonical_path);
     return 0;
 }
 
 /// Build DeclIndex from loaded modules in postorder, including per-module export tables.
 fn modules_build_decl_index(modules_map, order) {
-    functions := map_new();
-    globals := map_new();
-    functions_by_key := map_new();
-    globals_by_key := map_new();
-    module_exports := map_new();
-    declarations := list_new();
+    functions := map.map_new();
+    globals := map.map_new();
+    functions_by_key := map.map_new();
+    globals_by_key := map.map_new();
+    module_exports := map.map_new();
+    declarations := list.list_new();
     i := 0;
-    while i < list_length(order) {
-        canonical := list_get(order, i);
-        record := map_get(modules_map, canonical);
-        logical := map_get(record, "logical_path");
-        mod_fns := map_new();
-        mod_globals := map_new();
-        mod_exp := map_new();
-        map_set(mod_exp, "functions", mod_fns);
-        map_set(mod_exp, "globals", mod_globals);
-        map_set(module_exports, canonical, mod_exp);
-        body := map_get(map_get(record, "ast"), "body");
+    while i < list.list_length(order) {
+        canonical := list.list_get(order, i);
+        record := map.map_get(modules_map, canonical);
+        logical := map.map_get(record, "logical_path");
+        mod_fns := map.map_new();
+        mod_globals := map.map_new();
+        mod_exp := map.map_new();
+        map.map_set(mod_exp, "functions", mod_fns);
+        map.map_set(mod_exp, "globals", mod_globals);
+        map.map_set(module_exports, canonical, mod_exp);
+        body := map.map_get(map.map_get(record, "ast"), "body");
         j := 0;
-        while j < list_length(body) {
-            stmt := list_get(body, j);
-            kind := map_get(stmt, "node_kind");
-            if kind == AST_FUNCTION {
-                name := map_get(stmt, "name");
+        while j < list.list_length(body) {
+            stmt := list.list_get(body, j);
+            kind := map.map_get(stmt, "node_kind");
+            if kind == ast.AST_FUNCTION {
+                name := map.map_get(stmt, "name");
                 if name != "" {
                     qkey := canonical + "::" + name;
-                    info := map_new();
-                    map_set(info, "kind", "function");
-                    map_set(info, "name", name);
-                    map_set(info, "qkey", qkey);
-                    map_set(info, "canonical_module", canonical);
-                    map_set(info, "logical_module", logical);
-                    map_set(info, "parameters", modules_parameter_names(stmt));
-                    map_set(info, "arity", list_length(map_get(stmt, "parameters")));
-                    map_set(info, "intrinsic_kind", map_get(stmt, "intrinsic_kind"));
-                    map_set(info, "signature", modules_function_signature(stmt));
-                    map_set(info, "doc", map_get(stmt, "doc"));
-                    map_set(info, "line", map_get(stmt, "line"));
-                    map_set(info, "column", map_get(stmt, "column"));
-                    map_set(info, "start", map_get(stmt, "start"));
-                    map_set(info, "end", map_get(stmt, "end"));
-                    if map_has(stmt, "name_token") {
-                        map_set(info, "name_token", map_get(stmt, "name_token"));
+                    info := map.map_new();
+                    map.map_set(info, "kind", "function");
+                    map.map_set(info, "name", name);
+                    map.map_set(info, "qkey", qkey);
+                    map.map_set(info, "canonical_module", canonical);
+                    map.map_set(info, "logical_module", logical);
+                    map.map_set(info, "parameters", modules_parameter_names(stmt));
+                    map.map_set(info, "arity", list.list_length(map.map_get(stmt, "parameters")));
+                    map.map_set(info, "intrinsic_kind", map.map_get(stmt, "intrinsic_kind"));
+                    map.map_set(info, "signature", modules_function_signature(stmt));
+                    map.map_set(info, "doc", map.map_get(stmt, "doc"));
+                    map.map_set(info, "line", map.map_get(stmt, "line"));
+                    map.map_set(info, "column", map.map_get(stmt, "column"));
+                    map.map_set(info, "start", map.map_get(stmt, "start"));
+                    map.map_set(info, "end", map.map_get(stmt, "end"));
+                    if map.map_has(stmt, "name_token") {
+                        map.map_set(info, "name_token", map.map_get(stmt, "name_token"));
                     }
-                    map_set(info, "node", stmt);
-                    map_set(functions, name, info);
-                    map_set(functions_by_key, qkey, info);
-                    map_set(mod_fns, name, info);
-                    list_push_back(declarations, info);
+                    map.map_set(info, "node", stmt);
+                    map.map_set(functions, name, info);
+                    map.map_set(functions_by_key, qkey, info);
+                    map.map_set(mod_fns, name, info);
+                    list.list_push_back(declarations, info);
                 }
             } else {
-                if kind == AST_BINDING && map_get(stmt, "top_level") {
-                    name := map_get(stmt, "name");
+                if kind == ast.AST_BINDING && map.map_get(stmt, "top_level") {
+                    name := map.map_get(stmt, "name");
                     if name != "" {
                         qkey := canonical + "::" + name;
-                        info := map_new();
-                        map_set(info, "kind", "variable");
-                        map_set(info, "name", name);
-                        map_set(info, "qkey", qkey);
-                        map_set(info, "canonical_module", canonical);
-                        map_set(info, "logical_module", logical);
-                        map_set(info, "intrinsic_kind", "none");
-                        map_set(info, "signature", name + " :=");
-                        map_set(info, "doc", map_get(stmt, "doc"));
-                        map_set(info, "line", map_get(stmt, "line"));
-                        map_set(info, "column", map_get(stmt, "column"));
-                        map_set(info, "start", map_get(stmt, "start"));
-                        map_set(info, "end", map_get(stmt, "end"));
-                        if map_has(stmt, "name_token") {
-                            map_set(info, "name_token", map_get(stmt, "name_token"));
+                        info := map.map_new();
+                        map.map_set(info, "kind", "variable");
+                        map.map_set(info, "name", name);
+                        map.map_set(info, "qkey", qkey);
+                        map.map_set(info, "canonical_module", canonical);
+                        map.map_set(info, "logical_module", logical);
+                        map.map_set(info, "intrinsic_kind", "none");
+                        map.map_set(info, "signature", name + " :=");
+                        map.map_set(info, "doc", map.map_get(stmt, "doc"));
+                        map.map_set(info, "line", map.map_get(stmt, "line"));
+                        map.map_set(info, "column", map.map_get(stmt, "column"));
+                        map.map_set(info, "start", map.map_get(stmt, "start"));
+                        map.map_set(info, "end", map.map_get(stmt, "end"));
+                        if map.map_has(stmt, "name_token") {
+                            map.map_set(info, "name_token", map.map_get(stmt, "name_token"));
                         }
-                        map_set(info, "node", stmt);
-                        if !map_has(globals, name) {
-                            map_set(globals, name, info);
+                        map.map_set(info, "node", stmt);
+                        if !map.map_has(globals, name) {
+                            map.map_set(globals, name, info);
                         }
-                        if !map_has(globals_by_key, qkey) {
-                            map_set(globals_by_key, qkey, info);
+                        if !map.map_has(globals_by_key, qkey) {
+                            map.map_set(globals_by_key, qkey, info);
                         }
-                        if !map_has(mod_globals, name) {
-                            map_set(mod_globals, name, info);
+                        if !map.map_has(mod_globals, name) {
+                            map.map_set(mod_globals, name, info);
                         }
-                        list_push_back(declarations, info);
+                        list.list_push_back(declarations, info);
                     }
                 }
             }
@@ -458,13 +458,13 @@ fn modules_build_decl_index(modules_map, order) {
         }
         i = i + 1;
     }
-    index := map_new();
-    map_set(index, "functions", functions);
-    map_set(index, "globals", globals);
-    map_set(index, "functions_by_key", functions_by_key);
-    map_set(index, "globals_by_key", globals_by_key);
-    map_set(index, "module_exports", module_exports);
-    map_set(index, "declarations", declarations);
+    index := map.map_new();
+    map.map_set(index, "functions", functions);
+    map.map_set(index, "globals", globals);
+    map.map_set(index, "functions_by_key", functions_by_key);
+    map.map_set(index, "globals_by_key", globals_by_key);
+    map.map_set(index, "module_exports", module_exports);
+    map.map_set(index, "declarations", declarations);
     return index;
 }
 
@@ -472,165 +472,165 @@ fn modules_build_decl_index(modules_map, order) {
 fn modules_load(entry_path, sources, options) {
     read_disk := true;
     libs_root := "libs";
-    extra_libs := list_new();
-    pkg_roots := map_new();
+    extra_libs := list.list_new();
+    pkg_roots := map.map_new();
     module_cache := 0;
     display_name := entry_path;
-    if value_is_map(options) {
-        if map_has(options, "read_disk") {
-            read_disk = map_get(options, "read_disk");
+    if value.value_is_map(options) {
+        if map.map_has(options, "read_disk") {
+            read_disk = map.map_get(options, "read_disk");
         }
-        if map_has(options, "libs_root") {
-            libs_root = map_get(options, "libs_root");
+        if map.map_has(options, "libs_root") {
+            libs_root = map.map_get(options, "libs_root");
         }
-        if map_has(options, "extra_libs") {
-            extra_libs = map_get(options, "extra_libs");
+        if map.map_has(options, "extra_libs") {
+            extra_libs = map.map_get(options, "extra_libs");
         }
-        if map_has(options, "pkg_roots") {
-            pkg_roots = map_get(options, "pkg_roots");
+        if map.map_has(options, "pkg_roots") {
+            pkg_roots = map.map_get(options, "pkg_roots");
         }
-        if map_has(options, "module_cache") {
-            module_cache = map_get(options, "module_cache");
+        if map.map_has(options, "module_cache") {
+            module_cache = map.map_get(options, "module_cache");
         }
-        if map_has(options, "display_name") {
-            display_name = map_get(options, "display_name");
+        if map.map_has(options, "display_name") {
+            display_name = map.map_get(options, "display_name");
         }
     }
-    canonical_entry := path_normalize(entry_path);
-    loader := map_new();
-    map_set(loader, "sources", sources);
-    map_set(loader, "read_disk", read_disk);
-    map_set(loader, "libs_root", libs_root);
-    map_set(loader, "extra_libs", extra_libs);
-    map_set(loader, "pkg_roots", pkg_roots);
-    map_set(loader, "module_cache", module_cache);
-    map_set(loader, "cache_hits", 0);
-    map_set(loader, "cache_misses", 0);
-    map_set(loader, "cache_cutoffs", 0);
-    map_set(loader, "visited", map_new());
-    map_set(loader, "modules", map_new());
-    map_set(loader, "order", list_new());
-    map_set(loader, "diagnostics", list_new());
+    canonical_entry := upath.path_normalize(entry_path);
+    loader := map.map_new();
+    map.map_set(loader, "sources", sources);
+    map.map_set(loader, "read_disk", read_disk);
+    map.map_set(loader, "libs_root", libs_root);
+    map.map_set(loader, "extra_libs", extra_libs);
+    map.map_set(loader, "pkg_roots", pkg_roots);
+    map.map_set(loader, "module_cache", module_cache);
+    map.map_set(loader, "cache_hits", 0);
+    map.map_set(loader, "cache_misses", 0);
+    map.map_set(loader, "cache_cutoffs", 0);
+    map.map_set(loader, "visited", map.map_new());
+    map.map_set(loader, "modules", map.map_new());
+    map.map_set(loader, "order", list.list_new());
+    map.map_set(loader, "diagnostics", list.list_new());
 
     modules_visit(loader, canonical_entry, display_name, true, 0);
 
-    modules_map := map_get(loader, "modules");
-    order := map_get(loader, "order");
+    modules_map := map.map_get(loader, "modules");
+    order := map.map_get(loader, "order");
     decl_index := modules_build_decl_index(modules_map, order);
     has_shebang := false;
-    if map_has(modules_map, canonical_entry) {
-        has_shebang = map_get(map_get(modules_map, canonical_entry), "has_shebang");
+    if map.map_has(modules_map, canonical_entry) {
+        has_shebang = map.map_get(map.map_get(modules_map, canonical_entry), "has_shebang");
     }
 
-    program := map_new();
-    map_set(program, "node_kind", AST_PROGRAM);
-    map_set(program, "ast_schema_version", AST_SCHEMA_VERSION);
-    map_set(program, "entry", canonical_entry);
-    map_set(program, "main_source", display_name);
-    map_set(program, "has_shebang", has_shebang);
-    map_set(program, "order", order);
-    map_set(program, "modules", modules_map);
-    map_set(program, "decl_index", decl_index);
+    program := map.map_new();
+    map.map_set(program, "node_kind", ast.AST_PROGRAM);
+    map.map_set(program, "ast_schema_version", ast.AST_SCHEMA_VERSION);
+    map.map_set(program, "entry", canonical_entry);
+    map.map_set(program, "main_source", display_name);
+    map.map_set(program, "has_shebang", has_shebang);
+    map.map_set(program, "order", order);
+    map.map_set(program, "modules", modules_map);
+    map.map_set(program, "decl_index", decl_index);
 
-    diagnostics := map_get(loader, "diagnostics");
-    result := map_new();
-    map_set(result, "ok", !diag_has_errors(diagnostics));
-    map_set(result, "program", program);
-    map_set(result, "diagnostics", diagnostics);
-    map_set(result, "cache_hits", map_get(loader, "cache_hits"));
-    map_set(result, "cache_misses", map_get(loader, "cache_misses"));
-    map_set(result, "cache_cutoffs", map_get(loader, "cache_cutoffs"));
+    diagnostics := map.map_get(loader, "diagnostics");
+    result := map.map_new();
+    map.map_set(result, "ok", !diag.diag_has_errors(diagnostics));
+    map.map_set(result, "program", program);
+    map.map_set(result, "diagnostics", diagnostics);
+    map.map_set(result, "cache_hits", map.map_get(loader, "cache_hits"));
+    map.map_set(result, "cache_misses", map.map_get(loader, "cache_misses"));
+    map.map_set(result, "cache_cutoffs", map.map_get(loader, "cache_cutoffs"));
     return result;
 }
 
 /// Export structured declaration metadata for public library groups (core, util, extra).
 fn modules_export_library_docs(root) {
-    groups := list_of("core", "util", "extra");
-    libs_root := path_join(root, "libs");
-    exported_modules := list_new();
+    groups := list.list_of("core", "util", "extra");
+    libs_root := upath.path_join(root, "libs");
+    exported_modules := list.list_new();
     g := 0;
-    while g < list_length(groups) {
-        group := list_get(groups, g);
-        dir := path_join(libs_root, group);
-        if path_is_directory(dir) {
-            entries := list_sorted_text(directory_list(dir));
+    while g < list.list_length(groups) {
+        group := list.list_get(groups, g);
+        dir := upath.path_join(libs_root, group);
+        if path.path_is_directory(dir) {
+            entries := ulist.list_sorted_text(path.directory_list(dir));
             e := 0;
-            while e < list_length(entries) {
-                name := list_get(entries, e);
-                if text_ends_with(name, ".mini") {
-                    full_path := path_join(dir, name);
+            while e < list.list_length(entries) {
+                name := list.list_get(entries, e);
+                if text.text_ends_with(name, ".mini") {
+                    full_path := upath.path_join(dir, name);
                     source_rel := "libs/" + group + "/" + name;
-                    logical := group + "/" + text_slice(name, 0, text_length(name) - 5);
-                    source_text := file_read(full_path);
-                    lexed := lex_tokenize_result(source_text, source_rel, true);
-                    parsed := parser_parse_file(map_get(lexed, "tokens"), source_rel);
-                    ast_mod := map_get(parsed, "module");
+                    logical := group + "/" + text.text_slice(name, 0, text.text_length(name) - 5);
+                    source_text := file.file_read(full_path);
+                    lexed := lexer.lex_tokenize_result(source_text, source_rel, true);
+                    parsed := parser.parser_parse_file(map.map_get(lexed, "tokens"), source_rel);
+                    ast_mod := map.map_get(parsed, "module");
 
-                    imports_out := list_new();
-                    raw_imports := map_get(ast_mod, "imports");
+                    imports_out := list.list_new();
+                    raw_imports := map.map_get(ast_mod, "imports");
                     imp_i := 0;
-                    while imp_i < list_length(raw_imports) {
-                        imp := list_get(raw_imports, imp_i);
-                        resolved := modules_resolve_import(full_path, map_get(imp, "path"), libs_root);
-                        list_push_back(imports_out, modules_logical_path(resolved, libs_root));
+                    while imp_i < list.list_length(raw_imports) {
+                        imp := list.list_get(raw_imports, imp_i);
+                        resolved := modules_resolve_import(full_path, map.map_get(imp, "path"), libs_root);
+                        list.list_push_back(imports_out, modules_logical_path(resolved, libs_root));
                         imp_i = imp_i + 1;
                     }
 
-                    decls_out := list_new();
-                    body := map_get(ast_mod, "body");
+                    decls_out := list.list_new();
+                    body := map.map_get(ast_mod, "body");
                     b := 0;
-                    while b < list_length(body) {
-                        stmt := list_get(body, b);
-                        kind := map_get(stmt, "node_kind");
-                        if kind == AST_FUNCTION {
-                            decl := map_new();
-                            map_set(decl, "kind", "function");
-                            map_set(decl, "name", map_get(stmt, "name"));
-                            map_set(decl, "parameters", modules_parameter_names(stmt));
-                            map_set(decl, "intrinsic_kind", map_get(stmt, "intrinsic_kind"));
-                            map_set(decl, "signature", modules_function_signature(stmt));
-                            map_set(decl, "doc", map_get(stmt, "doc"));
-                            map_set(decl, "line", map_get(stmt, "line"));
-                            map_set(decl, "column", map_get(stmt, "column"));
-                            map_set(decl, "start", map_get(stmt, "start"));
-                            map_set(decl, "end", map_get(stmt, "end"));
-                            list_push_back(decls_out, decl);
+                    while b < list.list_length(body) {
+                        stmt := list.list_get(body, b);
+                        kind := map.map_get(stmt, "node_kind");
+                        if kind == ast.AST_FUNCTION {
+                            decl := map.map_new();
+                            map.map_set(decl, "kind", "function");
+                            map.map_set(decl, "name", map.map_get(stmt, "name"));
+                            map.map_set(decl, "parameters", modules_parameter_names(stmt));
+                            map.map_set(decl, "intrinsic_kind", map.map_get(stmt, "intrinsic_kind"));
+                            map.map_set(decl, "signature", modules_function_signature(stmt));
+                            map.map_set(decl, "doc", map.map_get(stmt, "doc"));
+                            map.map_set(decl, "line", map.map_get(stmt, "line"));
+                            map.map_set(decl, "column", map.map_get(stmt, "column"));
+                            map.map_set(decl, "start", map.map_get(stmt, "start"));
+                            map.map_set(decl, "end", map.map_get(stmt, "end"));
+                            list.list_push_back(decls_out, decl);
                         } else {
-                            if kind == AST_BINDING && map_get(stmt, "top_level") {
-                                decl := map_new();
-                                map_set(decl, "kind", "variable");
-                                map_set(decl, "name", map_get(stmt, "name"));
-                                map_set(decl, "parameters", list_new());
-                                map_set(decl, "intrinsic_kind", "none");
-                                map_set(decl, "signature", map_get(stmt, "name") + " :=");
-                                map_set(decl, "doc", map_get(stmt, "doc"));
-                                map_set(decl, "line", map_get(stmt, "line"));
-                                map_set(decl, "column", map_get(stmt, "column"));
-                                map_set(decl, "start", map_get(stmt, "start"));
-                                map_set(decl, "end", map_get(stmt, "end"));
-                                list_push_back(decls_out, decl);
+                            if kind == ast.AST_BINDING && map.map_get(stmt, "top_level") {
+                                decl := map.map_new();
+                                map.map_set(decl, "kind", "variable");
+                                map.map_set(decl, "name", map.map_get(stmt, "name"));
+                                map.map_set(decl, "parameters", list.list_new());
+                                map.map_set(decl, "intrinsic_kind", "none");
+                                map.map_set(decl, "signature", map.map_get(stmt, "name") + " :=");
+                                map.map_set(decl, "doc", map.map_get(stmt, "doc"));
+                                map.map_set(decl, "line", map.map_get(stmt, "line"));
+                                map.map_set(decl, "column", map.map_get(stmt, "column"));
+                                map.map_set(decl, "start", map.map_get(stmt, "start"));
+                                map.map_set(decl, "end", map.map_get(stmt, "end"));
+                                list.list_push_back(decls_out, decl);
                             }
                         }
                         b = b + 1;
                     }
 
-                    mod_out := map_new();
-                    map_set(mod_out, "logical_path", logical);
-                    map_set(mod_out, "group", group);
-                    map_set(mod_out, "source_path", source_rel);
-                    map_set(mod_out, "route", "modules/" + logical + ".html");
-                    map_set(mod_out, "doc", map_get(ast_mod, "doc"));
-                    map_set(mod_out, "imports", imports_out);
-                    map_set(mod_out, "declarations", decls_out);
-                    list_push_back(exported_modules, mod_out);
+                    mod_out := map.map_new();
+                    map.map_set(mod_out, "logical_path", logical);
+                    map.map_set(mod_out, "group", group);
+                    map.map_set(mod_out, "source_path", source_rel);
+                    map.map_set(mod_out, "route", "modules/" + logical + ".html");
+                    map.map_set(mod_out, "doc", map.map_get(ast_mod, "doc"));
+                    map.map_set(mod_out, "imports", imports_out);
+                    map.map_set(mod_out, "declarations", decls_out);
+                    list.list_push_back(exported_modules, mod_out);
                 }
                 e = e + 1;
             }
         }
         g = g + 1;
     }
-    out := map_new();
-    map_set(out, "ast_schema_version", AST_SCHEMA_VERSION);
-    map_set(out, "modules", exported_modules);
+    out := map.map_new();
+    map.map_set(out, "ast_schema_version", ast.AST_SCHEMA_VERSION);
+    map.map_set(out, "modules", exported_modules);
     return out;
 }

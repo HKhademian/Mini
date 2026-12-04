@@ -2,24 +2,25 @@
 /// Usage: node dist/release.js OUTPUT [COMPONENT_TAG]
 /// Never creates or publishes tags. Prints nothing on success.
 
-import "core/io";
-import "core/map";
-import "core/value";
-import "core/list";
-import "core/text";
-import "util/path";
-import "core/process";
-import "core/json";
-import "util/result";
-import "util/project";
-import "core/file";
-import "core/hash";
-import "util/process";
+io := import "core/io";
+map := import "core/map";
+val := import "core/value";
+list := import "core/list";
+text := import "core/text";
+upath := import "util/path";
+process := import "core/process";
+json := import "core/json";
+res := import "util/result";
+project := import "util/project";
+fs := import "core/file";
+hash := import "core/hash";
+uprocess := import "util/process";
+fpath := import "core/path";
 
 /// Report a release error and stop.
 fn release_fail(message) {
-    io_write_error(message + "\n");
-    process_exit(1);
+    io.io_write_error(message + "\n");
+    process.process_exit(1);
     return 0;
 }
 
@@ -27,26 +28,26 @@ fn release_fail(message) {
 
 /// Run a command and stop on failure.
 fn release_run(command, args, directory) {
-    result := process_capture(command, args, directory, list_new());
-    if map_get(result, "status") != 0 {
+    result := uprocess.process_capture(command, args, directory, list.list_new());
+    if map.map_get(result, "status") != 0 {
         release_fail(
-            command + " " + list_join(" ", args) + " failed:\n"
-            + text_from_bytes(map_get(result, "stdout")) + text_from_bytes(map_get(result, "stderr"))
+            command + " " + list.list_join(" ", args) + " failed:\n"
+            + text.text_from_bytes(map.map_get(result, "stdout")) + text.text_from_bytes(map.map_get(result, "stderr"))
         );
     }
-    done := result_ok();
-    map_set(done, "stdout", map_get(result, "stdout"));
-    map_set(done, "stderr", map_get(result, "stderr"));
+    done := res.result_ok();
+    map.map_set(done, "stdout", map.map_get(result, "stdout"));
+    map.map_set(done, "stderr", map.map_get(result, "stderr"));
     return done;
 }
 
 /// Run the extracted repository check and keep its output quiet on success.
 fn release_check(check, directory) {
-    result := process_capture("node", list_of(check, "--docs"), directory, list_new());
-    if map_get(result, "status") != 0 {
+    result := uprocess.process_capture("node", list.list_of(check, "--docs"), directory, list.list_new());
+    if map.map_get(result, "status") != 0 {
         release_fail(
-            path_basename(check) + " failed:\n"
-            + text_from_bytes(map_get(result, "stdout")) + text_from_bytes(map_get(result, "stderr"))
+            upath.path_basename(check) + " failed:\n"
+            + text.text_from_bytes(map.map_get(result, "stdout")) + text.text_from_bytes(map.map_get(result, "stderr"))
         );
     }
     return 0;
@@ -54,21 +55,21 @@ fn release_check(check, directory) {
 
 /// Return a one-item text list.
 fn release_text_list1(value) {
-    items := list_new();
-    list_set(items, 0, value);
+    items := list.list_new();
+    list.list_set(items, 0, value);
     return items;
 }
 
 /// Read a JSON file or stop.
 fn release_json(path) {
-    if !path_is_exists(path) {
+    if !fpath.path_is_exists(path) {
         release_fail("cannot read " + path);
     }
-    parsed := json_value(file_read(path));
-    if result_is_fail(parsed) {
+    parsed := json.json_value(fs.file_read(path));
+    if res.result_is_fail(parsed) {
         release_fail("invalid JSON: " + path);
     }
-    return result_get_value(parsed);
+    return res.result_get_value(parsed);
 }
 
 /// Return the tag component registry key, or empty text.
@@ -88,83 +89,83 @@ fn release_component(name) {
 
 /// Select one component from a grouped tag.
 fn release_select(tag, current) {
-    parts := text_split(tag, "-v");
-    if list_length(parts) != 3 {
+    parts := text.text_split(tag, "-v");
+    if list.list_length(parts) != 3 {
         release_fail("invalid component tag: " + tag);
     }
-    component := release_component(list_get(parts, 0));
+    component := release_component(list.list_get(parts, 0));
     if component == "" {
         release_fail("invalid component tag: " + tag);
     }
-    group := list_get(parts, 1);
-    version := list_get(parts, 2);
-    if group != map_get(current, "group") {
+    group := list.list_get(parts, 1);
+    version := list.list_get(parts, 2);
+    if group != map.map_get(current, "group") {
         release_fail("tag must match assigned group version");
     }
-    if value_kind(map_get(current, component)) != "text" || map_get(current, component) != version {
+    if val.value_kind(map.map_get(current, component)) != "text" || map.map_get(current, component) != version {
         release_fail("tag must match assigned " + component + " version");
     }
-    selected := map_new();
-    map_set(selected, "component", component);
-    map_set(selected, "group", group);
-    map_set(selected, "version", version);
+    selected := map.map_new();
+    map.map_set(selected, "component", component);
+    map.map_set(selected, "group", group);
+    map.map_set(selected, "version", version);
     return selected;
 }
 
 /// Return the current compiler source hash.
 fn release_compiler_hash(active) {
-    sources := map_get(active, "sources");
-    parts := list_new();
+    sources := map.map_get(active, "sources");
+    parts := list.list_new();
     position := 0;
-    while position < list_length(sources) {
-        path := list_get(sources, position);
-        list_set(parts, list_length(parts), path + "\n" + file_read(path_join(project_root(), path)));
+    while position < list.list_length(sources) {
+        path := list.list_get(sources, position);
+        list.list_set(parts, list.list_length(parts), path + "\n" + fs.file_read(upath.path_join(project.project_root(), path)));
         position = position + 1;
     }
-    return hash_sha256(list_join("\n", parts));
+    return hash.hash_sha256(list.list_join("\n", parts));
 }
 
 /// Return the Node version from a probe.
 fn release_node_version(root) {
-    args := list_new();
-    list_set(args, 0, "-v");
-    result := process_capture("node", args, root, list_new());
-    return text_chomp(text_from_bytes(map_get(result, "stdout")));
+    args := list.list_new();
+    list.list_set(args, 0, "-v");
+    result := uprocess.process_capture("node", args, root, list.list_new());
+    return text.text_chomp(text.text_from_bytes(map.map_get(result, "stdout")));
 }
 
 /// Package a VS Code extension and return its asset identity.
 fn release_vscode(directory, output, tooling) {
-    current := release_json(path_join(directory, "config/versions.json"));
-    version := map_get(current, "vscode");
-    if !value_is_text(version) {
+    current := release_json(upath.path_join(directory, "config/versions.json"));
+    version := map.map_get(current, "vscode");
+    if !val.value_is_text(version) {
         release_fail("VS Code extension version is unassigned");
     }
-    packager := path_join(tooling, "editors/vscode/node_modules/@vscode/vsce/vsce");
-    bundler := path_join(tooling, "editors/vscode/node_modules/esbuild/bin/esbuild");
-    if !path_is_exists(packager) {
+    packager := upath.path_join(tooling, "editors/vscode/node_modules/@vscode/vsce/vsce");
+    bundler := upath.path_join(tooling, "editors/vscode/node_modules/esbuild/bin/esbuild");
+    if !fpath.path_is_exists(packager) {
         release_fail("install VS Code development dependencies with npm ci in editors/vscode");
     }
-    if !path_is_exists(bundler) {
+    if !fpath.path_is_exists(bundler) {
         release_fail("install the VS Code extension bundler with npm ci in editors/vscode");
     }
-    extension := path_join(tooling, "editors/vscode");
-    directory_create(path_join(extension, "dist"));
-    bundle_args := list_of(
-        path_join(extension, "src/extension.ts"),
+    extension := upath.path_join(tooling, "editors/vscode");
+    fpath.directory_create(upath.path_join(extension, "dist"));
+    bundle_args := list.list_of(
+        upath.path_join(extension, "src/extension.ts"),
         "--bundle",
         "--platform=node",
         "--format=cjs",
         "--external:vscode",
-        "--outfile=" + path_join(extension, "dist/extension.cjs")
+        "--outfile=" + upath.path_join(extension, "dist/extension.cjs")
     );
     release_run(bundler, bundle_args, extension);
-    directory_create(output);
-    file := "mini-" + map_get(current, "group") + "-v" + version + ".vsix";
-    destination := path_join(output, file);
-    if path_is_exists(destination) {
+    fpath.directory_create(output);
+    file := "mini-" + map.map_get(current, "group") + "-v" + version + ".vsix";
+    destination := upath.path_join(output, file);
+    if fpath.path_is_exists(destination) {
         release_fail("VSIX output already exists");
     }
-    package_args := list_of(
+    package_args := list.list_of(
         packager,
         "package",
         "--no-dependencies",
@@ -174,37 +175,37 @@ fn release_vscode(directory, output, tooling) {
         destination
     );
     release_run("node", package_args, extension);
-    asset := map_new();
-    map_set(asset, "file", file);
-    map_set(asset, "sha256", hash_sha256(file_read_bytes(destination)));
+    asset := map.map_new();
+    map.map_set(asset, "file", file);
+    map.map_set(asset, "sha256", hash.hash_sha256(fs.file_read_bytes(destination)));
     return asset;
 }
 
 /// Extract the body of the first release section from CHANGELOG.md.
 fn release_latest_changelog(changelog) {
-    lines := text_split_lines(changelog);
-    selected := list_new();
+    lines := text.text_split_lines(changelog);
+    selected := list.list_new();
     in_section := false;
     position := 0;
-    while position < list_length(lines) {
-        line := list_get(lines, position);
-        if text_starts_with(line, "## ") {
+    while position < list.list_length(lines) {
+        line := list.list_get(lines, position);
+        if text.text_starts_with(line, "## ") {
             if in_section {
-                position = list_length(lines);
+                position = list.list_length(lines);
             } else {
                 in_section = true;
             }
         } else {
             if in_section {
-                list_set(selected, list_length(selected), line);
+                list.list_set(selected, list.list_length(selected), line);
             }
         }
         position = position + 1;
     }
     if !in_section {
-        return text_trim(changelog);
+        return text.text_trim(changelog);
     }
-    return text_trim(list_join("\n", selected));
+    return text.text_trim(list.list_join("\n", selected));
 }
 
 /// Build a human-friendly release title led by the shared group version.
@@ -212,9 +213,9 @@ fn release_title(released, label) {
     if released == 0 {
         return label;
     }
-    component := map_get(released, "component");
-    version := map_get(released, "version");
-    group := map_get(released, "group");
+    component := map.map_get(released, "component");
+    version := map.map_get(released, "version");
+    group := map.map_get(released, "group");
     if component == "mini" {
         return "Mini " + group + " (v" + version + ")";
     }
@@ -235,8 +236,8 @@ fn release_tag_name(name) {
 
 /// Render a collapsible component version table under the shared group.
 fn release_component_table(current) {
-    group := map_get(current, "group");
-    order := list_of(
+    group := map.map_get(current, "group");
+    order := list.list_of(
         "mini",
         "language",
         "ast",
@@ -257,16 +258,16 @@ fn release_component_table(current) {
         "vscode",
         "play"
     );
-    rows := list_new();
+    rows := list.list_new();
     position := 0;
-    while position < list_length(order) {
-        name := list_get(order, position);
-        version := map_get(current, name);
-        if value_is_text(version) {
+    while position < list.list_length(order) {
+        name := list.list_get(order, position);
+        version := map.map_get(current, name);
+        if val.value_is_text(version) {
             tag_name := release_tag_name(name);
-            list_set(
+            list.list_set(
                 rows,
-                list_length(rows),
+                list.list_length(rows),
                 "| `" + tag_name + "` | `v" + version + "` | `" + tag_name + "-v" + group + "-v" + version + "` |"
             );
         }
@@ -274,158 +275,158 @@ fn release_component_table(current) {
     }
     return "<details>\n<summary>Component versions — Group " + group
         + "</summary>\n\n| Component | Version | Tag |\n| --- | --- | --- |\n"
-        + list_join("\n", rows) + "\n\n</details>";
+        + list.list_join("\n", rows) + "\n\n</details>";
 }
 
 /// Write release notes for the packaged release.
 fn release_notes(output, label, commit, current, archive, vsix, changelog) {
-    short_commit := text_slice(commit, 0, 7);
-    repository := process_env("GITHUB_REPOSITORY");
+    short_commit := text.text_slice(commit, 0, 7);
+    repository := process.process_env("GITHUB_REPOSITORY");
     commit_ref := "`" + short_commit + "`";
     history_ref := "CHANGELOG.md";
     if repository != "" {
         commit_ref = "[`" + short_commit + "`](https://github.com/" + repository + "/commit/" + commit + ")";
         history_ref = "[CHANGELOG.md](https://github.com/" + repository + "/blob/" + commit + "/CHANGELOG.md)";
     }
-    header := "> **Group:** `" + map_get(current, "group") + "` · **Tag:** `" + label
+    header := "> **Group:** `" + map.map_get(current, "group") + "` · **Tag:** `" + label
         + "` · **Commit:** " + commit_ref + " · **Bootstrap:** verified fixed point";
     highlights := release_latest_changelog(changelog);
     install := "## Install & Verify\n\n```sh\nsha256sum -c SHA256SUMS\ntar -xzf "
         + archive + "\n./bin/bootstrap && ./bin/mini check\n```";
-    if value_is_map(vsix) {
+    if val.value_is_map(vsix) {
         install = install + "\n\nInstall the bundled VS Code extension:\n\n```sh\ncode --install-extension "
-            + map_get(vsix, "file") + "\n```";
+            + map.map_get(vsix, "file") + "\n```";
     }
     notes := header + "\n\n## Highlights\n\n" + highlights + "\n\n" + install
         + "\n\n" + release_component_table(current) + "\n\nFull history: " + history_ref + "\n";
-    file_write(path_join(output, "RELEASE-NOTES.md"), notes);
+    fs.file_write(upath.path_join(output, "RELEASE-NOTES.md"), notes);
     return 0;
 }
 
 /// Write SHA256SUMS for every current output asset.
 fn release_checksums(output) {
-    assets := directory_list(output);
-    lines := list_new();
+    assets := fpath.directory_list(output);
+    lines := list.list_new();
     position := 0;
-    while position < list_length(assets) {
-        name := list_get(assets, position);
-        list_set(
+    while position < list.list_length(assets) {
+        name := list.list_get(assets, position);
+        list.list_set(
             lines,
-            list_length(lines),
-            hash_sha256(file_read_bytes(path_join(output, name))) + "  " + name + "\n"
+            list.list_length(lines),
+            hash.hash_sha256(fs.file_read_bytes(upath.path_join(output, name))) + "  " + name + "\n"
         );
         position = position + 1;
     }
-    file_write(path_join(output, "SHA256SUMS"), list_join("", lines));
+    fs.file_write(upath.path_join(output, "SHA256SUMS"), list.list_join("", lines));
     return 0;
 }
 
 /// Bootstrap generated tools in an extracted source tree.
 fn release_bootstrap(source) {
-    release_run(path_join(source, "bin/bootstrap"), list_new(), source);
+    release_run(upath.path_join(source, "bin/bootstrap"), list.list_new(), source);
     return 0;
 }
 
 /// Package committed sources and return success.
 fn release_prepare(directory, output, tag) {
-    if !path_is_absolute(output) {
-        output = path_join(directory, output);
+    if !upath.path_is_absolute(output) {
+        output = upath.path_join(directory, output);
     }
     released := 0;
-    status := release_run("git", list_of("status", "--porcelain"), directory);
-    if text_chomp(text_from_bytes(map_get(status, "stdout"))) != "" {
+    status := release_run("git", list.list_of("status", "--porcelain"), directory);
+    if text.text_chomp(text.text_from_bytes(map.map_get(status, "stdout"))) != "" {
         release_fail("release needs a clean checkout");
     }
-    head := release_run("git", list_of("rev-parse", "HEAD"), directory);
-    commit := text_chomp(text_from_bytes(map_get(head, "stdout")));
-    current := release_json(path_join(directory, "config/versions.json"));
-    active := release_json(path_join(directory, "config/compiler.json"));
+    head := release_run("git", list.list_of("rev-parse", "HEAD"), directory);
+    commit := text.text_chomp(text.text_from_bytes(map.map_get(head, "stdout")));
+    current := release_json(upath.path_join(directory, "config/versions.json"));
+    active := release_json(upath.path_join(directory, "config/compiler.json"));
     if tag != "" {
         released = release_select(tag, current);
-        type := release_run("git", list_of("cat-file", "-t", "refs/tags/" + tag), directory);
-        if text_chomp(text_from_bytes(map_get(type, "stdout"))) != "tag" {
+        type := release_run("git", list.list_of("cat-file", "-t", "refs/tags/" + tag), directory);
+        if text.text_chomp(text.text_from_bytes(map.map_get(type, "stdout"))) != "tag" {
             release_fail("release tag must be annotated");
         }
-        tagged := release_run("git", list_of("rev-parse", "refs/tags/" + tag + "^{commit}"), directory);
-        if text_chomp(text_from_bytes(map_get(tagged, "stdout"))) != commit {
+        tagged := release_run("git", list.list_of("rev-parse", "refs/tags/" + tag + "^{commit}"), directory);
+        if text.text_chomp(text.text_from_bytes(map.map_get(tagged, "stdout"))) != commit {
             release_fail("release tag must match the current commit");
         }
     }
-    bootstrap_config := release_json(path_join(directory, "config/bootstrap.json"));
-    available := value_is_map(bootstrap_config);
+    bootstrap_config := release_json(upath.path_join(directory, "config/bootstrap.json"));
+    available := val.value_is_map(bootstrap_config);
     compiler_release := false;
     if released != 0 {
-        component := map_get(released, "component");
+        component := map.map_get(released, "component");
         compiler_release = component == "mini" || component == "language" || component == "ast"
             || component == "compiler" || component == "bootstrap";
     }
     if !available && compiler_release {
         release_fail("this release requires a verified compiler bootstrap");
     }
-    directory_create(output);
-    if list_length(directory_list(output)) != 0 {
+    fpath.directory_create(output);
+    if list.list_length(fpath.directory_list(output)) != 0 {
         release_fail("release output directory must be empty");
     }
-    work := path_temp_directory();
-    source := path_join(work, "source");
-    directory_create(source);
-    tracked := path_join(work, "source.tar");
-    archive_result := release_run("git", list_of("archive", "--format=tar", commit), directory);
-    file_write_bytes(tracked, map_get(archive_result, "stdout"));
-    extract_args := list_of("-xf", tracked, "-C", source);
+    work := fpath.path_temp_directory();
+    source := upath.path_join(work, "source");
+    fpath.directory_create(source);
+    tracked := upath.path_join(work, "source.tar");
+    archive_result := release_run("git", list.list_of("archive", "--format=tar", commit), directory);
+    fs.file_write_bytes(tracked, map.map_get(archive_result, "stdout"));
+    extract_args := list.list_of("-xf", tracked, "-C", source);
     release_run("tar", extract_args, work);
     release_bootstrap(source);
     bootstrap := 0;
     if available {
-        verify_args := list_of(path_join(source, "dist/verify.js"), "--root", source);
+        verify_args := list.list_of(upath.path_join(source, "dist/verify.js"), "--root", source);
         verified := release_run("node", verify_args, source);
-        parsed := json_value(text_from_bytes(map_get(verified, "stdout")));
-        if result_is_ok(parsed) {
-            bootstrap = result_get_value(parsed);
+        parsed := json.json_value(text.text_from_bytes(map.map_get(verified, "stdout")));
+        if res.result_is_ok(parsed) {
+            bootstrap = res.result_get_value(parsed);
         }
     }
-    label := "snapshot-" + text_slice(commit, 0, 12);
+    label := "snapshot-" + text.text_slice(commit, 0, 12);
     if tag != "" {
         label = tag;
     }
     title := release_title(released, label);
     vsix := 0;
-    if released != 0 && (map_get(released, "component") == "vscode" || map_get(released, "component") == "mini") {
+    if released != 0 && (map.map_get(released, "component") == "vscode" || map.map_get(released, "component") == "mini") {
         vsix = release_vscode(source, output, directory);
     }
-    active_copy := map_new();
-    map_set(active_copy, "entry", map_get(active, "entry"));
-    map_set(active_copy, "sources", map_get(active, "sources"));
-    map_set(active_copy, "example", map_get(active, "example"));
-    map_set(active_copy, "hash", release_compiler_hash(active));
-    manifest := map_new();
-    map_set(manifest, "schemaVersion", 2);
-    map_set(manifest, "title", title);
-    map_set(manifest, "tag", tag);
-    map_set(manifest, "commit", commit);
-    map_set(manifest, "group", map_get(current, "group"));
-    map_set(manifest, "componentVersions", current);
-    map_set(manifest, "releasedComponent", released);
-    map_set(manifest, "compiler", active_copy);
-    map_set(manifest, "node", release_node_version(directory));
-    map_set(manifest, "bootstrap", bootstrap);
-    map_set(manifest, "vsix", vsix);
-    if path_is_exists(path_join(source, "RELEASE.json")) {
+    active_copy := map.map_new();
+    map.map_set(active_copy, "entry", map.map_get(active, "entry"));
+    map.map_set(active_copy, "sources", map.map_get(active, "sources"));
+    map.map_set(active_copy, "example", map.map_get(active, "example"));
+    map.map_set(active_copy, "hash", release_compiler_hash(active));
+    manifest := map.map_new();
+    map.map_set(manifest, "schemaVersion", 2);
+    map.map_set(manifest, "title", title);
+    map.map_set(manifest, "tag", tag);
+    map.map_set(manifest, "commit", commit);
+    map.map_set(manifest, "group", map.map_get(current, "group"));
+    map.map_set(manifest, "componentVersions", current);
+    map.map_set(manifest, "releasedComponent", released);
+    map.map_set(manifest, "compiler", active_copy);
+    map.map_set(manifest, "node", release_node_version(directory));
+    map.map_set(manifest, "bootstrap", bootstrap);
+    map.map_set(manifest, "vsix", vsix);
+    if fpath.path_is_exists(upath.path_join(source, "RELEASE.json")) {
         release_fail("RELEASE.json is reserved for packaged metadata");
     }
-    record := json_text(manifest) + "\n";
-    file_write(path_join(source, "RELEASE.json"), record);
+    record := json.json_text(manifest) + "\n";
+    fs.file_write(upath.path_join(source, "RELEASE.json"), record);
     archive := "minilang-" + label + ".tar.gz";
-    staged_archive := path_join(work, archive);
-    pack_args := list_of("-czf", staged_archive, "-C", source, ".");
+    staged_archive := upath.path_join(work, archive);
+    pack_args := list.list_of("-czf", staged_archive, "-C", source, ".");
     release_run("tar", pack_args, work);
-    extracted := path_join(work, "extracted");
-    directory_create(extracted);
-    unpack_args := list_of("-xf", staged_archive, "-C", extracted);
+    extracted := upath.path_join(work, "extracted");
+    fpath.directory_create(extracted);
+    unpack_args := list.list_of("-xf", staged_archive, "-C", extracted);
     release_run("tar", unpack_args, work);
-    release_check(path_join(extracted, "bin/mini-check"), extracted);
-    path_copy(staged_archive, path_join(output, archive));
-    file_write(path_join(output, "manifest.json"), record);
+    release_check(upath.path_join(extracted, "bin/mini-check"), extracted);
+    fpath.path_copy(staged_archive, upath.path_join(output, archive));
+    fs.file_write(upath.path_join(output, "manifest.json"), record);
     release_notes(
         output,
         label,
@@ -433,9 +434,9 @@ fn release_prepare(directory, output, tag) {
         current,
         archive,
         vsix,
-        file_read(path_join(source, "CHANGELOG.md"))
+        fs.file_read(upath.path_join(source, "CHANGELOG.md"))
     );
     release_checksums(output);
-    path_remove(work);
+    fpath.path_remove(work);
     return 0;
 }

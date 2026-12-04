@@ -2,25 +2,26 @@
 /// Usage: node dist/bench.js OUTPUT [FILTER]
 /// Output must not exist; the parent directory is created.
 
-import "core/io";
-import "core/json";
-import "core/map";
-import "core/text";
-import "core/list";
-import "core/file";
-import "util/path";
-import "core/hash";
-import "core/time";
-import "core/process";
-import "util/process";
-import "util/project";
-import "util/result";
-import "./cases";
+io := import "core/io";
+json := import "core/json";
+map := import "core/map";
+text := import "core/text";
+list := import "core/list";
+file := import "core/file";
+upath := import "util/path";
+hash := import "core/hash";
+time := import "core/time";
+process := import "core/process";
+uprocess := import "util/process";
+project := import "util/project";
+res := import "util/result";
+cases := import "./cases";
+fpath := import "core/path";
 
 /// Report a benchmark error and stop.
 fn bench_fail(message) {
-    io_write_error(message + "\n");
-    process_exit(1);
+    io.io_write_error(message + "\n");
+    process.process_exit(1);
     return 0;
 }
 
@@ -39,108 +40,108 @@ fn bench_half(value) {
 
 /// Return the compiler source hash from configuration.
 fn bench_compiler_hash(root) {
-    parsed := json_value(file_read(path_join(root, "config/compiler.json")));
-    if result_is_fail(parsed) {
+    parsed := json.json_value(file.file_read(upath.path_join(root, "config/compiler.json")));
+    if res.result_is_fail(parsed) {
         bench_fail("invalid config/compiler.json");
     }
-    sources := map_get(result_get_value(parsed), "sources");
-    parts := list_new();
+    sources := map.map_get(res.result_get_value(parsed), "sources");
+    parts := list.list_new();
     position := 0;
-    while position < list_length(sources) {
-        path := list_get(sources, position);
-        list_set(parts, list_length(parts), path + "\n" + file_read(path_join(root, path)));
+    while position < list.list_length(sources) {
+        path := list.list_get(sources, position);
+        list.list_set(parts, list.list_length(parts), path + "\n" + file.file_read(upath.path_join(root, path)));
         position = position + 1;
     }
-    return hash_sha256(list_join("\n", parts));
+    return hash.hash_sha256(list.list_join("\n", parts));
 }
 
 /// Return the repository commit, or empty text outside a checkout.
 fn bench_commit(root) {
-    if !path_is_exists(path_join(root, ".git")) {
+    if !fpath.path_is_exists(upath.path_join(root, ".git")) {
         return "";
     }
-    args := list_of("rev-parse", "HEAD");
-    result := process_capture("git", args, root, list_new());
-    return text_chomp(text_from_bytes(map_get(result, "stdout")));
+    args := list.list_of("rev-parse", "HEAD");
+    result := uprocess.process_capture("git", args, root, list.list_new());
+    return text.text_chomp(text.text_from_bytes(map.map_get(result, "stdout")));
 }
 
 /// Remove trailing line-ending characters.
 
 /// Run benchmark cases and return the number of report rows written.
 fn bench_run(root, output, filter) {
-    if path_is_exists(output) {
+    if fpath.path_is_exists(output) {
         bench_fail("benchmark output already exists; choose a new report path");
     }
-    selected := case_load_cases(filter, root);
-    if result_is_fail(selected) {
-        bench_fail(result_get_message(selected));
+    selected := cases.case_load_cases(filter, root);
+    if res.result_is_fail(selected) {
+        bench_fail(res.result_get_message(selected));
     }
-    fixtures := map_get(selected, "fixtures");
-    results := list_new();
+    fixtures := map.map_get(selected, "fixtures");
+    results := list.list_new();
     fixture_index := 0;
-    while fixture_index < list_length(fixtures) {
-        fixture := list_get(fixtures, fixture_index);
-        definition := map_get(fixture, "definition");
-        if map_has(definition, "benchmark") {
-            settings := map_get(definition, "benchmark");
-            warmups := map_get(settings, "warmups");
-            sample_count := map_get(settings, "samples");
-            identity := case_case_identity(fixture, root);
-            scenarios := map_get(definition, "cases");
+    while fixture_index < list.list_length(fixtures) {
+        fixture := list.list_get(fixtures, fixture_index);
+        definition := map.map_get(fixture, "definition");
+        if map.map_has(definition, "benchmark") {
+            settings := map.map_get(definition, "benchmark");
+            warmups := map.map_get(settings, "warmups");
+            sample_count := map.map_get(settings, "samples");
+            identity := cases.case_case_identity(fixture, root);
+            scenarios := map.map_get(definition, "cases");
             scenario_index := 0;
-            while scenario_index < list_length(scenarios) {
-                scenario := list_get(scenarios, scenario_index);
+            while scenario_index < list.list_length(scenarios) {
+                scenario := list.list_get(scenarios, scenario_index);
                 warmup_index := 0;
                 while warmup_index < warmups {
-                    warmed := case_verify_scenario(fixture, scenario, root, "");
-                    if result_is_fail(warmed) {
-                        bench_fail(result_get_message(warmed));
+                    warmed := cases.case_verify_scenario(fixture, scenario, root, "");
+                    if res.result_is_fail(warmed) {
+                        bench_fail(res.result_get_message(warmed));
                     }
                     warmup_index = warmup_index + 1;
                 }
-                samples := list_new();
+                samples := list.list_new();
                 sample_index := 0;
                 while sample_index < sample_count {
-                    started := time_millis();
-                    measured := case_verify_scenario(fixture, scenario, root, "");
-                    if result_is_fail(measured) {
-                        bench_fail(result_get_message(measured));
+                    started := time.time_millis();
+                    measured := cases.case_verify_scenario(fixture, scenario, root, "");
+                    if res.result_is_fail(measured) {
+                        bench_fail(res.result_get_message(measured));
                     }
-                    list_set(samples, list_length(samples), time_millis() - started);
+                    list.list_set(samples, list.list_length(samples), time.time_millis() - started);
                     sample_index = sample_index + 1;
                 }
-                sorted := list_sorted(samples);
-                row := map_new();
-                map_set(row, "id", map_get(definition, "id"));
-                map_set(row, "scenario", map_get(scenario, "name"));
-                map_set(row, "kind", map_get(definition, "kind"));
-                map_set(row, "identity", identity);
-                map_set(row, "warmups", warmups);
-                map_set(row, "milliseconds", samples);
-                map_set(row, "medianMilliseconds", list_get(sorted, bench_half(list_length(sorted))));
-                list_set(results, list_length(results), row);
+                sorted := list.list_sorted(samples);
+                row := map.map_new();
+                map.map_set(row, "id", map.map_get(definition, "id"));
+                map.map_set(row, "scenario", map.map_get(scenario, "name"));
+                map.map_set(row, "kind", map.map_get(definition, "kind"));
+                map.map_set(row, "identity", identity);
+                map.map_set(row, "warmups", warmups);
+                map.map_set(row, "milliseconds", samples);
+                map.map_set(row, "medianMilliseconds", list.list_get(sorted, bench_half(list.list_length(sorted))));
+                list.list_set(results, list.list_length(results), row);
                 scenario_index = scenario_index + 1;
             }
         }
         fixture_index = fixture_index + 1;
     }
-    if list_length(results) == 0 {
+    if list.list_length(results) == 0 {
         bench_fail("no benchmark cases selected");
     }
-    versions_parsed := json_value(file_read(path_join(root, "config/versions.json")));
-    report := map_new();
-    map_set(report, "commit", bench_commit(root));
-    if result_is_ok(versions_parsed) {
-        map_set(report, "versions", result_get_value(versions_parsed));
+    versions_parsed := json.json_value(file.file_read(upath.path_join(root, "config/versions.json")));
+    report := map.map_new();
+    map.map_set(report, "commit", bench_commit(root));
+    if res.result_is_ok(versions_parsed) {
+        map.map_set(report, "versions", res.result_get_value(versions_parsed));
     }
-    map_set(report, "compiler", bench_compiler_hash(root));
-    map_set(
+    map.map_set(report, "compiler", bench_compiler_hash(root));
+    map.map_set(
         report,
         "scope",
         "fresh-process wall time including startup, IO, verification, and compilation for program cases"
     );
-    map_set(report, "results", results);
-    directory_create(path_parent(output));
-    file_write(output, json_text(report) + "\n");
-    return list_length(results);
+    map.map_set(report, "results", results);
+    fpath.directory_create(upath.path_parent(output));
+    file.file_write(output, json.json_text(report) + "\n");
+    return list.list_length(results);
 }

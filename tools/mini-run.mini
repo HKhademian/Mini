@@ -3,32 +3,32 @@
 /// Compiles source -> MiniIR -> MiniCode and executes in-process on MiniVM
 /// with full hosted MiniSTD support (file, path, process) and optional `--gas N`.
 
-import "core/io";
-import "core/list";
-import "core/map";
-import "core/number";
-import "core/process";
-import "core/text";
-import "util/path";
-import "compiler/diagnostic";
-import "compiler/modules";
-import "compiler/project-config";
-import "compiler/check";
-import "compiler/lower";
-import "compiler/opt";
-import "compiler/bytecode";
-import "compiler/vm";
-import "compiler/vm-host-std";
+io := import "core/io";
+list := import "core/list";
+map := import "core/map";
+number := import "core/number";
+process := import "core/process";
+text := import "core/text";
+upath := import "util/path";
+diag := import "compiler/diagnostic";
+modules := import "compiler/modules";
+project_config := import "compiler/project-config";
+check := import "compiler/check";
+lower := import "compiler/lower";
+opt := import "compiler/opt";
+bytecode := import "compiler/bytecode";
+minivm := import "compiler/vm";
+vm_host_std := import "compiler/vm-host-std";
 
 /// Return true if raw is a non-empty unsigned decimal integer string.
 fn run_is_uint(raw) {
-    n := text_length(raw);
+    n := text.text_length(raw);
     if n == 0 {
         return false;
     }
     i := 0;
     while i < n {
-        if text_find("0123456789", text_get(raw, i)) < 0 {
+        if text.text_find("0123456789", text.text_get(raw, i)) < 0 {
             return false;
         }
         i = i + 1;
@@ -41,142 +41,142 @@ fn main(args) {
     gas := -1;
     explicit_stdlib := "";
     project_dir := "";
-    cli_pkg_roots := map_new();
+    cli_pkg_roots := map.map_new();
     source := "";
-    prog_args := list_new();
+    prog_args := list.list_new();
     i := 0;
-    while i < list_length(args) {
-        arg := list_get(args, i);
+    while i < list.list_length(args) {
+        arg := list.list_get(args, i);
         if source == "" && arg == "--gas" {
-            if i + 1 >= list_length(args) || !run_is_uint(list_get(args, i + 1)) {
-                io_write_error("mini-run: --gas requires a non-negative integer\n");
-                process_exit(2);
+            if i + 1 >= list.list_length(args) || !run_is_uint(list.list_get(args, i + 1)) {
+                io.io_write_error("mini-run: --gas requires a non-negative integer\n");
+                process.process_exit(2);
             }
-            gas = number_from_text(list_get(args, i + 1));
+            gas = number.number_from_text(list.list_get(args, i + 1));
             i = i + 1;
-        } else if source == "" && text_starts_with(arg, "--gas=") {
-            raw := text_slice(arg, 6, text_length(arg));
+        } else if source == "" && text.text_starts_with(arg, "--gas=") {
+            raw := text.text_slice(arg, 6, text.text_length(arg));
             if !run_is_uint(raw) {
-                io_write_error("mini-run: --gas requires a non-negative integer\n");
-                process_exit(2);
+                io.io_write_error("mini-run: --gas requires a non-negative integer\n");
+                process.process_exit(2);
             }
-            gas = number_from_text(raw);
-        } else if source == "" && arg == "--stdlib" && i + 1 < list_length(args) {
-            explicit_stdlib = list_get(args, i + 1);
+            gas = number.number_from_text(raw);
+        } else if source == "" && arg == "--stdlib" && i + 1 < list.list_length(args) {
+            explicit_stdlib = list.list_get(args, i + 1);
             i = i + 1;
-        } else if source == "" && arg == "--project" && i + 1 < list_length(args) {
-            project_dir = list_get(args, i + 1);
+        } else if source == "" && arg == "--project" && i + 1 < list.list_length(args) {
+            project_dir = list.list_get(args, i + 1);
             i = i + 1;
-        } else if source == "" && arg == "--pkg" && i + 1 < list_length(args) {
-            parsed_pkg := project_parse_pkg_spec(list_get(args, i + 1));
-            if !map_get(parsed_pkg, "ok") {
-                io_write_error("mini-run: invalid --pkg argument (expected NAME=DIR)\n");
-                process_exit(2);
+        } else if source == "" && arg == "--pkg" && i + 1 < list.list_length(args) {
+            parsed_pkg := project_config.project_parse_pkg_spec(list.list_get(args, i + 1));
+            if !map.map_get(parsed_pkg, "ok") {
+                io.io_write_error("mini-run: invalid --pkg argument (expected NAME=DIR)\n");
+                process.process_exit(2);
             }
-            map_set(cli_pkg_roots, map_get(parsed_pkg, "name"), map_get(parsed_pkg, "dir"));
+            map.map_set(cli_pkg_roots, map.map_get(parsed_pkg, "name"), map.map_get(parsed_pkg, "dir"));
             i = i + 1;
         } else if source == "" {
-            if text_ends_with(arg, ".mini") {
+            if text.text_ends_with(arg, ".mini") {
                 source = arg;
             } else {
-                disc0 := project_discover_dir(project_dir, "");
-                mf0 := project_load_manifest(disc0);
-                if map_get(mf0, "ok") && map_get(mf0, "found") && map_get(mf0, "entry") != "" {
-                    source = map_get(mf0, "entry");
-                    list_push_back(prog_args, arg);
+                disc0 := project_config.project_discover_dir(project_dir, "");
+                mf0 := project_config.project_load_manifest(disc0);
+                if map.map_get(mf0, "ok") && map.map_get(mf0, "found") && map.map_get(mf0, "entry") != "" {
+                    source = map.map_get(mf0, "entry");
+                    list.list_push_back(prog_args, arg);
                 } else {
-                    io_write_error("mini source must use .mini\n");
-                    process_exit(1);
+                    io.io_write_error("mini source must use .mini\n");
+                    process.process_exit(1);
                 }
             }
         } else {
-            list_push_back(prog_args, arg);
+            list.list_push_back(prog_args, arg);
         }
         i = i + 1;
     }
 
-    disc := project_discover_dir(project_dir, source);
-    mf := project_load_manifest(disc);
-    if !map_get(mf, "ok") {
-        io_write_error(map_get(mf, "error") + "\n");
-        process_exit(1);
+    disc := project_config.project_discover_dir(project_dir, source);
+    mf := project_config.project_load_manifest(disc);
+    if !map.map_get(mf, "ok") {
+        io.io_write_error(map.map_get(mf, "error") + "\n");
+        process.process_exit(1);
     }
-    if source == "" && map_get(mf, "found") && map_get(mf, "entry") != "" {
-        source = map_get(mf, "entry");
+    if source == "" && map.map_get(mf, "found") && map.map_get(mf, "entry") != "" {
+        source = map.map_get(mf, "entry");
     }
     if source == "" {
-        io_write_error(
+        io.io_write_error(
             "usage: mini-run [--gas N] [--stdlib DIR] [--project DIR] [--pkg NAME=DIR] [SOURCE.mini] [ARGS...]\n"
         );
-        process_exit(1);
+        process.process_exit(1);
     }
 
-    pkg_roots := map_copy(map_get(mf, "packages"));
-    pkeys := map_keys(cli_pkg_roots);
+    pkg_roots := map.map_copy(map.map_get(mf, "packages"));
+    pkeys := map.map_keys(cli_pkg_roots);
     pk := 0;
-    while pk < list_length(pkeys) {
-        key := list_get(pkeys, pk);
-        map_set(pkg_roots, key, map_get(cli_pkg_roots, key));
+    while pk < list.list_length(pkeys) {
+        key := list.list_get(pkeys, pk);
+        map.map_set(pkg_roots, key, map.map_get(cli_pkg_roots, key));
         pk = pk + 1;
     }
-    opts := map_new();
-    map_set(opts, "read_disk", true);
-    map_set(opts, "libs_root", project_resolve_stdlib(explicit_stdlib));
-    map_set(opts, "extra_libs", map_get(mf, "libs"));
-    map_set(opts, "pkg_roots", pkg_roots);
-    map_set(opts, "display_name", path_basename(source));
-    loaded := modules_load(source, map_new(), opts);
-    diags := list_copy(map_get(loaded, "diagnostics"));
+    opts := map.map_new();
+    map.map_set(opts, "read_disk", true);
+    map.map_set(opts, "libs_root", project_config.project_resolve_stdlib(explicit_stdlib));
+    map.map_set(opts, "extra_libs", map.map_get(mf, "libs"));
+    map.map_set(opts, "pkg_roots", pkg_roots);
+    map.map_set(opts, "display_name", upath.path_basename(source));
+    loaded := modules.modules_load(source, map.map_new(), opts);
+    diags := list.list_copy(map.map_get(loaded, "diagnostics"));
     checked_val := 0;
-    if map_get(loaded, "ok") {
-        check_opts := map_new();
-        map_set(check_opts, "warn", false);
-        checked := check_program(map_get(loaded, "program"), check_opts);
-        checked_val = map_get(checked, "checked");
-        cd := map_get(checked, "diagnostics");
+    if map.map_get(loaded, "ok") {
+        check_opts := map.map_new();
+        map.map_set(check_opts, "warn", false);
+        checked := check.check_program(map.map_get(loaded, "program"), check_opts);
+        checked_val = map.map_get(checked, "checked");
+        cd := map.map_get(checked, "diagnostics");
         j := 0;
-        while j < list_length(cd) {
-            list_push_back(diags, list_get(cd, j));
+        while j < list.list_length(cd) {
+            list.list_push_back(diags, list.list_get(cd, j));
             j = j + 1;
         }
     }
-    if diag_has_errors(diags) {
-        io_write_error(diag_format_all(diags));
-        process_exit(1);
+    if diag.diag_has_errors(diags) {
+        io.io_write_error(diag.diag_format_all(diags));
+        process.process_exit(1);
     }
 
-    lower_opts := map_new();
-    map_set(lower_opts, "reference", false);
-    mir_prog := mir_optimize(lower_program(checked_val, lower_opts));
-    code_mod := minicode_compile(mir_prog);
+    lower_opts := map.map_new();
+    map.map_set(lower_opts, "reference", false);
+    mir_prog := opt.mir_optimize(lower.lower_program(checked_val, lower_opts));
+    code_mod := bytecode.minicode_compile(mir_prog);
 
-    vm_opts := map_new();
-    map_set(vm_opts, "gas", gas);
-    map_set(vm_opts, "trap_errors", true);
-    map_set(vm_opts, "yield_host_calls", true);
-    vm := minivm_init(code_mod, prog_args, vm_opts);
-    script_path := path_normalize(source);
+    vm_opts := map.map_new();
+    map.map_set(vm_opts, "gas", gas);
+    map.map_set(vm_opts, "trap_errors", true);
+    map.map_set(vm_opts, "yield_host_calls", true);
+    vm := minivm.minivm_init(code_mod, prog_args, vm_opts);
+    script_path := upath.path_normalize(source);
 
-    status := minivm_run_until_yield(vm);
+    status := minivm.minivm_run_until_yield(vm);
     while status == "host_call" {
-        hname := map_get(vm, "host_name");
-        hargs := map_get(vm, "host_args");
-        hres := vm_host_std_dispatch(hname, hargs, script_path);
-        if map_get(hres, "ok") != true {
-            io_write_error("mini-run: " + map_get(hres, "error") + "\n");
-            process_exit(1);
+        hname := map.map_get(vm, "host_name");
+        hargs := map.map_get(vm, "host_args");
+        hres := vm_host_std.vm_host_std_dispatch(hname, hargs, script_path);
+        if map.map_get(hres, "ok") != true {
+            io.io_write_error("mini-run: " + map.map_get(hres, "error") + "\n");
+            process.process_exit(1);
         }
-        minivm_resume_host(vm, map_get(hres, "value"));
-        status = minivm_run_until_yield(vm);
+        minivm.minivm_resume_host(vm, map.map_get(hres, "value"));
+        status = minivm.minivm_run_until_yield(vm);
     }
 
     if status == "out_of_gas" {
-        io_write_error("mini-run: " + map_get(vm, "error") + "\n");
-        process_exit(124);
+        io.io_write_error("mini-run: " + map.map_get(vm, "error") + "\n");
+        process.process_exit(124);
     }
     if status != "halted" {
-        io_write_error("mini-run: " + map_get(vm, "error") + "\n");
-        process_exit(1);
+        io.io_write_error("mini-run: " + map.map_get(vm, "error") + "\n");
+        process.process_exit(1);
     }
     return 0;
 }

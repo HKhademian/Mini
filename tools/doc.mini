@@ -3,33 +3,33 @@
 /// Usage:
 ///   mini doc [--json] [MODULE | SYMBOL | FILE.mini]
 
-import "core/io";
-import "util/io";
-import "core/json";
-import "core/list";
-import "core/map";
-import "core/path";
-import "core/process";
-import "core/text";
-import "core/value";
-import "compiler/modules";
-import "tools/doc";
+io := import "core/io";
+uio := import "util/io";
+json := import "core/json";
+list := import "core/list";
+map := import "core/map";
+path := import "core/path";
+process := import "core/process";
+text := import "core/text";
+value := import "core/value";
+modules := import "compiler/modules";
+doc := import "tools/doc";
 
 /// Print CLI usage to stdout and return 0.
 fn doc_cli_usage() {
-    io_write("Usage: mini doc [--json] [MODULE | SYMBOL | FILE.mini]\n");
-    io_write("  mini doc                  List public stdlib modules (core, util, extra)\n");
-    io_write("  mini doc core/list        Show module documentation and declarations\n");
-    io_write("  mini doc list_join        Show one exported symbol's signature and doc block\n");
-    io_write("  mini doc path/to/a.mini   Show documentation extracted from a local .mini file\n");
-    io_write("  mini doc --json [TARGET]  Emit structured JSON metadata\n");
+    io.io_write("Usage: mini doc [--json] [MODULE | SYMBOL | FILE.mini]\n");
+    io.io_write("  mini doc                  List public stdlib modules (core, util, extra)\n");
+    io.io_write("  mini doc core/list        Show module documentation and declarations\n");
+    io.io_write("  mini doc list_join        Show one exported symbol's signature and doc block\n");
+    io.io_write("  mini doc path/to/a.mini   Show documentation extracted from a local .mini file\n");
+    io.io_write("  mini doc --json [TARGET]  Emit structured JSON metadata\n");
     return 0;
 }
 
 /// Print an error and exit with status 1.
 fn doc_cli_fail(message) {
-    io_write_error("mini doc: " + message + "\n");
-    process_exit(1);
+    io.io_write_error("mini doc: " + message + "\n");
+    process.process_exit(1);
     return 1;
 }
 
@@ -38,13 +38,13 @@ fn main(args) {
     as_json := false;
     target := "";
     i := 0;
-    while i < list_length(args) {
-        arg := list_get(args, i);
+    while i < list.list_length(args) {
+        arg := list.list_get(args, i);
         if arg == "--help" || arg == "-h" {
             return doc_cli_usage();
         } else if arg == "--json" {
             as_json = true;
-        } else if text_starts_with(arg, "-") {
+        } else if text.text_starts_with(arg, "-") {
             return doc_cli_fail("unknown option: " + arg);
         } else if target == "" {
             target = arg;
@@ -54,56 +54,56 @@ fn main(args) {
         i = i + 1;
     }
 
-    if target != "" && text_ends_with(target, ".mini") && path_is_file(target) {
-        mod_file := doc_export_file(target);
+    if target != "" && text.text_ends_with(target, ".mini") && path.path_is_file(target) {
+        mod_file := doc.doc_export_file(target);
         if as_json {
-            io_write_line(json_text(mod_file));
+            uio.io_write_line(json.json_text(mod_file));
         } else {
-            io_write(doc_render_module(mod_file));
+            io.io_write(doc.doc_render_module(mod_file));
         }
         return 0;
     }
 
-    root := doc_resolve_root();
-    exported := modules_export_library_docs(root);
+    root := doc.doc_resolve_root();
+    exported := modules.modules_export_library_docs(root);
 
     if target == "" {
         if as_json {
-            io_write_line(json_text(exported));
+            uio.io_write_line(json.json_text(exported));
         } else {
-            io_write(doc_render_index(exported));
+            io.io_write(doc.doc_render_index(exported));
         }
         return 0;
     }
 
-    mod_hit := doc_find_module(exported, target);
-    if value_is_map(mod_hit) {
+    mod_hit := doc.doc_find_module(exported, target);
+    if value.value_is_map(mod_hit) {
         if as_json {
-            io_write_line(json_text(mod_hit));
+            uio.io_write_line(json.json_text(mod_hit));
         } else {
-            io_write(doc_render_module(mod_hit));
+            io.io_write(doc.doc_render_module(mod_hit));
         }
         return 0;
     }
 
-    sym_hit := doc_find_symbol(exported, target);
-    if map_get(sym_hit, "found") {
+    sym_hit := doc.doc_find_symbol(exported, target);
+    if map.map_get(sym_hit, "found") {
         if as_json {
-            sym_out := map_new();
-            map_set(sym_out, "module", map_get(map_get(sym_hit, "module"), "logical_path"));
-            map_set(sym_out, "source_path", map_get(map_get(sym_hit, "module"), "source_path"));
-            map_set(sym_out, "declaration", map_get(sym_hit, "decl"));
-            io_write_line(json_text(sym_out));
+            sym_out := map.map_new();
+            map.map_set(sym_out, "module", map.map_get(map.map_get(sym_hit, "module"), "logical_path"));
+            map.map_set(sym_out, "source_path", map.map_get(map.map_get(sym_hit, "module"), "source_path"));
+            map.map_set(sym_out, "declaration", map.map_get(sym_hit, "decl"));
+            uio.io_write_line(json.json_text(sym_out));
         } else {
-            io_write(doc_render_symbol(map_get(sym_hit, "module"), map_get(sym_hit, "decl")));
+            io.io_write(doc.doc_render_symbol(map.map_get(sym_hit, "module"), map.map_get(sym_hit, "decl")));
         }
         return 0;
     }
 
-    suggestions := doc_suggest_from_list(doc_all_targets(exported), target, 5);
+    suggestions := doc.doc_suggest_from_list(doc.doc_all_targets(exported), target, 5);
     msg := "not found: " + target;
-    if list_length(suggestions) > 0 {
-        msg = msg + " (did you mean: " + list_join(", ", suggestions) + "?)";
+    if list.list_length(suggestions) > 0 {
+        msg = msg + " (did you mean: " + list.list_join(", ", suggestions) + "?)";
     }
     return doc_cli_fail(msg);
 }
