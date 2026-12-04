@@ -243,7 +243,7 @@ test("Stage S5: multi-instance freestanding libminivm with custom C callbacks, g
                 "    if (args.count < 2) return 1;",
                 "    const unsigned char *s = NULL;",
                 "    size_t slen = 0;",
-                "    if (!mini_vm_read_str(args.args[0], &s, &slen) || slen != 4) return 1;",
+                "    if (!mini_vm_read_str(&args.args[0], &s, &slen) || slen != 4) return 1;",
                 "    st->tag_calls += 1;",
                 "    st->last_tag_val = (int)args.args[1].number;",
                 "    *res = mini_vm_num(st->tag_calls);",

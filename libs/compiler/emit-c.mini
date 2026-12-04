@@ -486,7 +486,7 @@ fn emit_c_header_opts(name, export_fns) {
         "void MINI_ID(text_buffer_free)(MINI_ID(text_buffer) *buffer);",
         "MINI_ID(value) MINI_ID(value_text)(MINI_ID(text_buffer) *buffer, size_t offset, size_t length);",
         "MINI_ID(value) MINI_ID(value_text_copy)(MINI_ID(context) *ctx, const unsigned char *bytes, size_t length);",
-        "int MINI_ID(value_text_read)(MINI_ID(value) value, const unsigned char **data, size_t *length);",
+        "int MINI_ID(value_text_read)(const MINI_ID(value) *value, const unsigned char **data, size_t *length);",
         "MINI_ID(value) MINI_ID(context_list_new)(MINI_ID(context) *ctx);",
         "void MINI_ID(context_list_push)(MINI_ID(value) list, MINI_ID(value) item);",
         "MINI_ID(value) MINI_ID(context_map_get)(MINI_ID(value) map, const unsigned char *key, size_t key_len);",
@@ -1238,8 +1238,14 @@ fn emit_c_from_mir(mir_program, header_name, options) {
     emit_c_collect_lines(lines, emit_c_freestanding_core());
     emit_c_collect_lines(lines, emit_c_vec_runtime());
     emit_c_collect_lines(lines, emit_c_value_constructor());
-    emit_c_collect_lines(lines, "static int64_t MINI_ID(ctx_write)(MINI_ID(context) *ctx, int fd, const unsigned char *ptr, size_t len);");
-    emit_c_collect_lines(lines, "static int64_t MINI_ID(ctx_read)(MINI_ID(context) *ctx, int fd, unsigned char *ptr, size_t cap);");
+    emit_c_collect_lines(
+        lines,
+        "static int64_t MINI_ID(ctx_write)(MINI_ID(context) *ctx, int fd, const unsigned char *ptr, size_t len);"
+    );
+    emit_c_collect_lines(
+        lines,
+        "static int64_t MINI_ID(ctx_read)(MINI_ID(context) *ctx, int fd, unsigned char *ptr, size_t cap);"
+    );
     emit_c_collect_lines(lines, "static void MINI_ID(ctx_exit)(MINI_ID(context) *ctx, int code);");
     emit_c_collect_lines(lines, "static int64_t MINI_ID(ctx_clock_ms)(MINI_ID(context) *ctx);");
     emit_c_collect_fragments(lines, emit_c_host_runtime_definitions());
@@ -1264,12 +1270,24 @@ fn emit_c_from_mir(mir_program, header_name, options) {
     emit_c_collect_lines(lines, "    unsigned int utf8_clock;");
     emit_c_collect_lines(lines, global_decls);
     emit_c_collect_lines(lines, "};");
-    emit_c_collect_lines(lines, "static int64_t MINI_ID(ctx_write)(MINI_ID(context) *ctx, int fd, const unsigned char *ptr, size_t len) {");
-    emit_c_collect_lines(lines, "    if (ctx && ctx->host.write) return ctx->host.write(fd, ptr, len, ctx->host.userdata);");
+    emit_c_collect_lines(
+        lines,
+        "static int64_t MINI_ID(ctx_write)(MINI_ID(context) *ctx, int fd, const unsigned char *ptr, size_t len) {"
+    );
+    emit_c_collect_lines(
+        lines,
+        "    if (ctx && ctx->host.write) return ctx->host.write(fd, ptr, len, ctx->host.userdata);"
+    );
     emit_c_collect_lines(lines, "    return mini_host_write(fd, ptr, len);");
     emit_c_collect_lines(lines, "}");
-    emit_c_collect_lines(lines, "static int64_t MINI_ID(ctx_read)(MINI_ID(context) *ctx, int fd, unsigned char *ptr, size_t cap) {");
-    emit_c_collect_lines(lines, "    if (ctx && ctx->host.read) return ctx->host.read(fd, ptr, cap, ctx->host.userdata);");
+    emit_c_collect_lines(
+        lines,
+        "static int64_t MINI_ID(ctx_read)(MINI_ID(context) *ctx, int fd, unsigned char *ptr, size_t cap) {"
+    );
+    emit_c_collect_lines(
+        lines,
+        "    if (ctx && ctx->host.read) return ctx->host.read(fd, ptr, cap, ctx->host.userdata);"
+    );
     emit_c_collect_lines(lines, "    return mini_host_read(fd, ptr, cap);");
     emit_c_collect_lines(lines, "}");
     emit_c_collect_lines(lines, "static void MINI_ID(ctx_exit)(MINI_ID(context) *ctx, int code) {");
@@ -1295,31 +1313,55 @@ fn emit_c_from_mir(mir_program, header_name, options) {
     list_push_back(lines, "");
     emit_c_collect_lines(lines, fn_defs);
 
-    emit_c_collect_lines(lines, "MINI_ID(value) MINI_ID(value_text_copy)(MINI_ID(context) *ctx, const unsigned char *bytes, size_t length) {");
+    emit_c_collect_lines(
+        lines,
+        "MINI_ID(value) MINI_ID(value_text_copy)(MINI_ID(context) *ctx, const unsigned char *bytes, size_t length) {"
+    );
     emit_c_collect_lines(lines, "    if (!ctx) return MINI_ID(text_make_sso)(NULL, 0);");
     emit_c_collect_lines(lines, "    return MINI_ID(value_text_bytes)(&ctx->buffer, bytes, length);");
     emit_c_collect_lines(lines, "}");
-    emit_c_collect_lines(lines, "int MINI_ID(value_text_read)(MINI_ID(value) value, const unsigned char **data, size_t *length) {");
-    emit_c_collect_lines(lines, "    if (value.kind != MINI_ID(kind_text)) return 0;");
-    emit_c_collect_lines(lines, "    return MINI_ID(text_view)(&value.text, data, length);");
+    emit_c_collect_lines(
+        lines,
+        "int MINI_ID(value_text_read)(const MINI_ID(value) *value, const unsigned char **data, size_t *length) {"
+    );
+    emit_c_collect_lines(lines, "    if (!value || value->kind != MINI_ID(kind_text)) return 0;");
+    emit_c_collect_lines(lines, "    return MINI_ID(text_view)(&value->text, data, length);");
     emit_c_collect_lines(lines, "}");
     emit_c_collect_lines(lines, "MINI_ID(value) MINI_ID(context_list_new)(MINI_ID(context) *ctx) {");
     emit_c_collect_lines(lines, "    if (!ctx) return (MINI_ID(value))MINI_VALUE_NUMBER(0);");
     emit_c_collect_lines(lines, "    return MINI_ID(list_new)(ctx);");
     emit_c_collect_lines(lines, "}");
     emit_c_collect_lines(lines, "void MINI_ID(context_list_push)(MINI_ID(value) list, MINI_ID(value) item) {");
-    emit_c_collect_lines(lines, "    if (list.kind == MINI_ID(kind_list) && list.list) MINI_ID(list_push)(list.list, item, 0);");
+    emit_c_collect_lines(
+        lines,
+        "    if (list.kind == MINI_ID(kind_list) && list.list) MINI_ID(list_push)(list.list, item, 0);"
+    );
     emit_c_collect_lines(lines, "}");
-    emit_c_collect_lines(lines, "MINI_ID(value) MINI_ID(context_map_get)(MINI_ID(value) map, const unsigned char *key, size_t key_len) {");
-    emit_c_collect_lines(lines, "    if (map.kind != MINI_ID(kind_map) || !map.map || !key) return (MINI_ID(value))MINI_VALUE_NUMBER(0);");
-    emit_c_collect_lines(lines, "    MINI_ID(text_buffer) tb = { .items = (unsigned char *)(uintptr_t)key, .count = key_len, .capacity = key_len, .item_size = 1, .arena = NULL };");
-    emit_c_collect_lines(lines, "    MINI_ID(value) kv = key_len <= 14u ? MINI_ID(text_make_sso)(key, key_len) : (MINI_ID(value))MINI_VALUE_TEXT(&tb, 0, key_len);");
+    emit_c_collect_lines(
+        lines,
+        "MINI_ID(value) MINI_ID(context_map_get)(MINI_ID(value) map, const unsigned char *key, size_t key_len) {"
+    );
+    emit_c_collect_lines(
+        lines,
+        "    if (map.kind != MINI_ID(kind_map) || !map.map || !key) return (MINI_ID(value))MINI_VALUE_NUMBER(0);"
+    );
+    emit_c_collect_lines(
+        lines,
+        "    MINI_ID(text_buffer) tb = { .items = (unsigned char *)(uintptr_t)key, .count = key_len, .capacity = key_len, .item_size = 1, .arena = NULL };"
+    );
+    emit_c_collect_lines(
+        lines,
+        "    MINI_ID(value) kv = key_len <= 14u ? MINI_ID(text_make_sso)(key, key_len) : (MINI_ID(value))MINI_VALUE_TEXT(&tb, 0, key_len);"
+    );
     emit_c_collect_lines(lines, "    return MINI_ID(map_get_value)(map, kv);");
     emit_c_collect_lines(lines, "}");
     emit_c_collect_lines(lines, "MINI_ID(context) *MINI_ID(context_new)(const MINI_ID(host_ops) *host) {");
     emit_c_collect_lines(lines, "    MINI_ID(context) *ctx = NULL;");
     emit_c_collect_lines(lines, "    if (host && host->mem_grow) {");
-    emit_c_collect_lines(lines, "        ctx = (MINI_ID(context) *)host->mem_grow(sizeof(MINI_ID(context)), host->userdata);");
+    emit_c_collect_lines(
+        lines,
+        "        ctx = (MINI_ID(context) *)host->mem_grow(sizeof(MINI_ID(context)), host->userdata);"
+    );
     emit_c_collect_lines(lines, "    } else {");
     emit_c_collect_lines(lines, "#if defined(MINI_FREESTANDING)");
     emit_c_collect_lines(lines, "        ctx = (MINI_ID(context) *)mini_host_mem_grow(sizeof(MINI_ID(context)));");
@@ -1339,9 +1381,15 @@ fn emit_c_from_mir(mir_program, header_name, options) {
     emit_c_collect_lines(lines, "    ctx->maps.arena = ctx->arena_ptr;");
     emit_c_collect_lines(lines, "    return ctx;");
     emit_c_collect_lines(lines, "}");
-    emit_c_collect_lines(lines, "void MINI_ID(context_set_host)(MINI_ID(context) *ctx, const MINI_ID(host_ops) *host) {");
+    emit_c_collect_lines(
+        lines,
+        "void MINI_ID(context_set_host)(MINI_ID(context) *ctx, const MINI_ID(host_ops) *host) {"
+    );
     emit_c_collect_lines(lines, "    if (!ctx) return;");
-    emit_c_collect_lines(lines, "    if (host) { ctx->host = *host; } else { MINI_ID(memset)(&ctx->host, 0, sizeof(ctx->host)); }");
+    emit_c_collect_lines(
+        lines,
+        "    if (host) { ctx->host = *host; } else { MINI_ID(memset)(&ctx->host, 0, sizeof(ctx->host)); }"
+    );
     emit_c_collect_lines(lines, "    ctx->arena.mem_grow = ctx->host.mem_grow;");
     emit_c_collect_lines(lines, "    ctx->arena.exit_fn = ctx->host.exit;");
     emit_c_collect_lines(lines, "    ctx->arena.userdata = ctx->host.userdata;");
@@ -1377,14 +1425,29 @@ fn emit_c_from_mir(mir_program, header_name, options) {
     emit_c_collect_lines(lines, "int MINI_ID(context_init)(MINI_ID(context) *ctx, int argc, char **argv) {");
     emit_c_collect_lines(lines, "    if (!ctx) return 1;");
     emit_c_collect_lines(lines, "    const char *script = argc > 0 && argv && argv[0] ? argv[0] : \"\";");
-    emit_c_collect_lines(lines, "    size_t script_offset = ctx->buffer.count, script_length = MINI_ID(strlen)(script);");
-    emit_c_collect_lines(lines, "    if (MINI_ID(text_buffer_append)(&ctx->buffer, (const unsigned char *)script, script_length) != 0) return 1;");
-    emit_c_collect_lines(lines, "    ctx->script_path = MINI_ID(value_text)(&ctx->buffer, script_offset, script_length);");
+    emit_c_collect_lines(
+        lines,
+        "    size_t script_offset = ctx->buffer.count, script_length = MINI_ID(strlen)(script);"
+    );
+    emit_c_collect_lines(
+        lines,
+        "    if (MINI_ID(text_buffer_append)(&ctx->buffer, (const unsigned char *)script, script_length) != 0) return 1;"
+    );
+    emit_c_collect_lines(
+        lines,
+        "    ctx->script_path = MINI_ID(value_text)(&ctx->buffer, script_offset, script_length);"
+    );
     emit_c_collect_lines(lines, "    ctx->arguments = MINI_ID(list_new)(ctx);");
     emit_c_collect_lines(lines, "    for (int argument = 1; argument < argc; ++argument) {");
     emit_c_collect_lines(lines, "        size_t offset = ctx->buffer.count, length = MINI_ID(strlen)(argv[argument]);");
-    emit_c_collect_lines(lines, "        if (MINI_ID(text_buffer_append)(&ctx->buffer, (const unsigned char *)argv[argument], length) != 0) return 1;");
-    emit_c_collect_lines(lines, "        MINI_ID(list_push)(ctx->arguments.list, MINI_ID(value_text)(&ctx->buffer, offset, length), 0);");
+    emit_c_collect_lines(
+        lines,
+        "        if (MINI_ID(text_buffer_append)(&ctx->buffer, (const unsigned char *)argv[argument], length) != 0) return 1;"
+    );
+    emit_c_collect_lines(
+        lines,
+        "        MINI_ID(list_push)(ctx->arguments.list, MINI_ID(value_text)(&ctx->buffer, offset, length), 0);"
+    );
     emit_c_collect_lines(lines, "    }");
     emit_c_collect_lines(lines, init_calls);
     emit_c_collect_lines(lines, "    return 0;");
@@ -1443,7 +1506,10 @@ fn emit_c_from_mir(mir_program, header_name, options) {
         lines,
         "    (void)MINI_ID(io_write); (void)MINI_ID(io_write_error); (void)MINI_ID(io_write_ctx); (void)MINI_ID(utf8_count_cps); (void)MINI_ID(text_scalar_length); (void)MINI_ID(text_make_sso); (void)MINI_ID(text_view); (void)MINI_ID(text_is_ascii); (void)MINI_ID(text_eq); (void)MINI_ID(value_text_bytes); (void)MINI_ID(map_new); (void)MINI_ID(map_set_value); (void)MINI_ID(map_get_value); (void)MINI_ID(map_has_value); (void)MINI_ID(map_delete_value); (void)MINI_ID(map_keys_value);"
     );
-    emit_c_collect_lines(lines, "    if (MINI_ID(context_init)(&context, argc, argv) != 0) { status = 1; goto cleanup; }");
+    emit_c_collect_lines(
+        lines,
+        "    if (MINI_ID(context_init)(&context, argc, argv) != 0) { status = 1; goto cleanup; }"
+    );
     emit_c_collect_lines(lines, "#if !defined(MINI_FREESTANDING)");
     emit_c_collect_lines(lines, "    if (fflush(stdout) != 0) { status = 1; }");
     emit_c_collect_lines(lines, "#endif");

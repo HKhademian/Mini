@@ -192,7 +192,7 @@ static inline MINI_ID(value) mini_vm_str(mini_vm *vm, const char *s) {
     return MINI_ID(value_text_copy)(vm ? vm->ctx : NULL, (const unsigned char *)s, mini_vm_cstrlen(s));
 }
 
-static inline int mini_vm_read_str(MINI_ID(value) v, const unsigned char **data, size_t *len) {
+static inline int mini_vm_read_str(const MINI_ID(value) *v, const unsigned char **data, size_t *len) {
     return MINI_ID(value_text_read)(v, data, len);
 }
 
@@ -204,7 +204,7 @@ static inline mini_vm_status mini_vm_parse_status(MINI_ID(value) map) {
     MINI_ID(value) st_val = MINI_ID(context_map_get)(map, (const unsigned char *)"status", 6);
     const unsigned char *sdata = NULL;
     size_t slen = 0;
-    if (MINI_ID(value_text_read)(st_val, &sdata, &slen) && slen == 10 &&
+    if (MINI_ID(value_text_read)(&st_val, &sdata, &slen) && slen == 10 &&
         mini_vm_bytes_eq(sdata, "out_of_gas", 10)) {
         return MINI_VM_OUT_OF_GAS;
     }
