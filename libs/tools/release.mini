@@ -77,9 +77,10 @@ fn release_component(name) {
         return "language";
     }
     if name == "mini" || name == "ast" || name == "compiler" || name == "bootstrap"
-        || name == "std" || name == "check" || name == "format" || name == "verify"
+        || name == "std" || name == "vm" || name == "check" || name == "format" || name == "verify"
         || name == "release" || name == "test" || name == "bench" || name == "cli"
-        || name == "lsp" || name == "vscode" {
+        || name == "lsp" || name == "document" || name == "help" || name == "vscode"
+        || name == "play" {
         return name;
     }
     return "";
@@ -206,7 +207,7 @@ fn release_latest_changelog(changelog) {
     return text_trim(list_join("\n", selected));
 }
 
-/// Build a human-friendly release title.
+/// Build a human-friendly release title led by the shared group version.
 fn release_title(released, label) {
     if released == 0 {
         return label;
@@ -215,21 +216,38 @@ fn release_title(released, label) {
     version := map_get(released, "version");
     group := map_get(released, "group");
     if component == "mini" {
-        return "Mini " + version + " (group " + group + ")";
+        return "Mini " + group + " (v" + version + ")";
     }
-    return "Mini " + component + " " + version + " (group " + group + ")";
+    tag_name := component;
+    if component == "language" {
+        tag_name = "lang";
+    }
+    return "Mini " + group + " — " + tag_name + " v" + version;
 }
 
-/// Render a collapsible component version table.
+/// Return the tag prefix for a registry component key.
+fn release_tag_name(name) {
+    if name == "language" {
+        return "lang";
+    }
+    return name;
+}
+
+/// Render a collapsible component version table under the shared group.
 fn release_component_table(current) {
+    group := map_get(current, "group");
     order := list_of(
         "mini",
         "language",
         "ast",
+        "std",
         "compiler",
         "bootstrap",
+        "vm",
         "cli",
         "lsp",
+        "document",
+        "help",
         "format",
         "check",
         "test",
@@ -237,7 +255,7 @@ fn release_component_table(current) {
         "bench",
         "release",
         "vscode",
-        "std"
+        "play"
     );
     rows := list_new();
     position := 0;
@@ -245,12 +263,17 @@ fn release_component_table(current) {
         name := list_get(order, position);
         version := map_get(current, name);
         if value_is_text(version) {
-            list_set(rows, list_length(rows), "| `" + name + "` | `" + version + "` |");
+            tag_name := release_tag_name(name);
+            list_set(
+                rows,
+                list_length(rows),
+                "| `" + tag_name + "` | `v" + version + "` | `" + tag_name + "-v" + group + "-v" + version + "` |"
+            );
         }
         position = position + 1;
     }
-    return "<details>\n<summary>Component versions (group " + map_get(current, "group")
-        + ")</summary>\n\n| Component | Version |\n| --- | --- |\n"
+    return "<details>\n<summary>Component versions — Group " + group
+        + "</summary>\n\n| Component | Version | Tag |\n| --- | --- | --- |\n"
         + list_join("\n", rows) + "\n\n</details>";
 }
 
@@ -264,7 +287,7 @@ fn release_notes(output, label, commit, current, archive, vsix, changelog) {
         commit_ref = "[`" + short_commit + "`](https://github.com/" + repository + "/commit/" + commit + ")";
         history_ref = "[CHANGELOG.md](https://github.com/" + repository + "/blob/" + commit + "/CHANGELOG.md)";
     }
-    header := "> **Tag:** `" + label + "` · **Group:** `" + map_get(current, "group")
+    header := "> **Group:** `" + map_get(current, "group") + "` · **Tag:** `" + label
         + "` · **Commit:** " + commit_ref + " · **Bootstrap:** verified fixed point";
     highlights := release_latest_changelog(changelog);
     install := "## Install & Verify\n\n```sh\nsha256sum -c SHA256SUMS\ntar -xzf "

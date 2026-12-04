@@ -1,6 +1,8 @@
 # Changes
 
-## mini 0.4.0-alpha.1 / group 0.7.0
+## mini 0.4.0-alpha.2 / group 0.7.0
+
+- **Unified Group `0.7.0` Versioning Across All Components** — Every language, runtime, stdlib, editor, and tooling stream (`mini`, `lang`, `ast`, `std`, `compiler`, `bootstrap`, `vm`, `cli`, `lsp`, `document`, `help`, `format`, `check`, `test`, `verify`, `bench`, `release`, `vscode`, `play`) now shares the single `0.7.0` group baseline with independent component sub-versions, consistent `--version` output on every `bin/mini*` command, and `mini versions` / `mini --version --all`.
 
 - **Staged Compiler, MiniIR & Portable VM** — Self-hosted v2 pipeline (`compiler 0.6.0-alpha.1`, `bootstrap 0.4.0-alpha.1`, `ast 0.2.0-alpha.1`) with MiniIR lowering and optimization passes, `MICO` v2 bytecode with debug line tables and superinstructions, and a 3-tier execution engine (`mini-run`, `mini-run-ir`, `mini-run-vm`).
 - **Freestanding C11 Embedding (`libminivm`)** — Zero-global, multi-instance C11 VM library (`embed/minivm.h`) with custom host callbacks, SSO/SWAR text operations, demand-driven runtime emission, and strict GCC/Clang `_FORTIFY_SOURCE=3` compliance.

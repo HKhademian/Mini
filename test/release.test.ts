@@ -137,7 +137,7 @@ test('mini distribution releases bundle the VS Code VSIX and concise release not
     assert.equal(built.status, 0, built.stderr);
     assert.equal(built.stdout, 'Release prepared.\n');
     const manifest = JSON.parse(readFileSync(join(output, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.title, `Mini ${current.mini} (group ${current.group})`);
+    assert.equal(manifest.title, `Mini ${current.group} (v${current.mini})`);
     assert.ok(manifest.vsix, 'mini distribution release should bundle VSIX');
     const vsixFile = `mini-${current.group}-v${current.vscode}.vsix`;
     assert.equal(manifest.vsix.file, vsixFile);

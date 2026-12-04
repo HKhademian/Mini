@@ -55,44 +55,41 @@ publication. Bootstrap promotion is recorded separately in
 increments:
 
 ```text
-mini-v0.7.0-v0.4.0-alpha.1
+mini-v0.7.0-v0.4.0-alpha.2
 lang-v0.7.0-v0.6.0-alpha.1
 ast-v0.7.0-v0.2.0-alpha.1
+std-v0.7.0-v0.1.0-alpha.1
 compiler-v0.7.0-v0.6.0-alpha.1
 bootstrap-v0.7.0-v0.4.0-alpha.1
+vm-v0.7.0-v0.1.0-alpha.1
 cli-v0.7.0-v0.2.0-alpha.1
-check-v0.7.0-v0.1.0-alpha.14
-format-v0.7.0-v0.1.0-alpha.10
 lsp-v0.7.0-v0.2.0-alpha.1
+document-v0.7.0-v0.1.0-alpha.1
+help-v0.7.0-v0.1.0-alpha.1
+format-v0.7.0-v0.1.0-alpha.10
+check-v0.7.0-v0.1.0-alpha.14
 test-v0.7.0-v0.1.0-alpha.11
 verify-v0.7.0-v0.1.0-alpha.11
 bench-v0.7.0-v0.1.0-alpha.7
-release-v0.7.0-v0.1.0-alpha.9
+release-v0.7.0-v0.1.0-alpha.10
 vscode-v0.7.0-v0.3.10
+play-v0.7.0-v0.1.0-alpha.1
 ```
 
 `mini` versions the complete distribution; `cli` versions its dispatcher.
 `lang` identifies the language/specification contract. `ast` versions the
-target-neutral AST schema and `Program` inspection contract. `compiler` versions the
-active generated compiler; the retired handwritten compiler has no product
-stream. `bootstrap` versions the promoted generated fixed point.
-`mini-compile` and `minic` share the compiler version.
-Each other tool keeps the stream named by its tag.
+target-neutral AST schema and `Program` inspection contract. `std` versions
+the public standard library modules (`core/*`, `util/*`, `extra/*`).
+`compiler` versions the active generated compiler (`mini-compile` and `minic`);
+`bootstrap` versions the promoted generated fixed point. `vm` versions the
+portable MiniVM runtime (`mini-run`, `mini-run-ir`, `mini-run-vm`, `mini repl`,
+and `libminivm`). `document` versions `mini doc` / `mini-document`; `help`
+versions `mini help` / `mini-help`; `play` versions the browser playground in
+`site/`. Each other tool keeps the stream named by its tag.
 
-Std remains unassigned/unavailable. Future first-release examples under the
-current group, to use only after implementation and verification:
-
-```text
-std-v0.7.0-v0.1.0-alpha.1
-document-v0.7.0-v0.1.0-alpha.1
-help-v0.7.0-v0.1.0-alpha.1
-play-v0.7.0-v0.1.0-alpha.1
-```
-
-Only std is already registered as an unassigned stream. Register other
-future streams with their first implementation. See [tooling](tooling.md) for
-scope and commands. The browser playground is implemented in `site/`; its `play`
-product stream and version remain unassigned.
+Run `./bin/mini --version --all` (or `./bin/mini versions`) to print the shared
+group version and every component identity together, or `<tool> --version` for
+any individual CLI binary.
 
 ## Compatibility evidence
 

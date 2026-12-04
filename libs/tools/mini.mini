@@ -3,6 +3,7 @@ import "core/io";
 import "core/text";
 import "core/list";
 import "core/number";
+import "core/value";
 import "core/path";
 import "util/path";
 import "core/process";
@@ -82,19 +83,71 @@ fn mini_versions(root) {
 /// Return a release tag for a product key.
 fn mini_tag(root, component) {
     current := mini_versions(root);
-    return component + "-v" + map_get(current, "group") + "-v" + map_get(current, component);
+    prefix := component;
+    if component == "language" {
+        prefix = "lang";
+    }
+    return prefix + "-v" + map_get(current, "group") + "-v" + map_get(current, component);
+}
+
+/// Print the shared group version and every assigned component version.
+fn mini_print_all_versions(root) {
+    current := mini_versions(root);
+    group := map_get(current, "group");
+    io_write_line("group " + group);
+    order := list_of(
+        "mini",
+        "language",
+        "ast",
+        "std",
+        "compiler",
+        "bootstrap",
+        "vm",
+        "cli",
+        "lsp",
+        "document",
+        "help",
+        "format",
+        "check",
+        "test",
+        "verify",
+        "bench",
+        "release",
+        "vscode",
+        "play"
+    );
+    i := 0;
+    while i < list_length(order) {
+        name := list_get(order, i);
+        version := map_get(current, name);
+        if value_is_text(version) {
+            prefix := name;
+            if name == "language" {
+                prefix = "lang";
+            }
+            io_write_line(prefix + "-v" + group + "-v" + version);
+        }
+        i = i + 1;
+    }
+    return 0;
 }
 
 /// Return the product key for a command.
 fn mini_component(command) {
     if command == "check" || command == "format" || command == "verify" || command == "release"
-        || command == "test" || command == "bench" || command == "lsp" {
+        || command == "test" || command == "bench" || command == "lsp" || command == "help" {
         return command;
+    }
+    if command == "doc" || command == "document" {
+        return "document";
     }
     if command == "compile" || command == "minic" {
         return "compiler";
     }
-    if command == "run" {
+    if command == "run" || command == "run-ir" || command == "run-vm" || command == "repl" {
+        return "vm";
+    }
+    if command == "new" || command == "build" {
         return "cli";
     }
     return "";
@@ -431,8 +484,14 @@ fn mini_run(executable, args, root) {
             return mini_help();
         }
         if list_get(args, 0) == "--version" {
+            if list_length(args) == 2 && list_get(args, 1) == "--all" {
+                return mini_print_all_versions(root);
+            }
             io_write(mini_tag(root, "mini") + "\n" + mini_tag(root, "cli") + "\n");
             return 0;
+        }
+        if list_get(args, 0) == "versions" {
+            return mini_print_all_versions(root);
         }
         command = list_get(args, 0);
         rest = mini_rest(args, 1);
