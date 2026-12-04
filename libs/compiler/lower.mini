@@ -64,61 +64,33 @@ fn lower_kind_hint(node) {
     return "dyn";
 }
 
+/// Build the small lookup map for non-uniform host symbol names.
+fn host_special_names() {
+    special := map.new();
+    map.set(special, "core/display::join", "value_join");
+    map.set(special, "core/display::to_text", "value_to_text");
+    map.set(special, "core/display::list_to_text", "list_to_text");
+    map.set(special, "core/display::text_to_text", "text_to_text");
+    map.set(special, "util/merge::values", "value_merge");
+    return special;
+}
+
+HOST_SPECIAL_NAMES := host_special_names();
+CORE_MODULE_PREFIX := "core/";
+CORE_MODULE_PREFIX_LEN := 5;
+
 /// Map a (logical_module, member_name) intrinsic to its canonical flat host symbol.
 fn lower_host_target_name(logical_module, name) {
-    if logical_module == "core/io" && !text.starts_with(name, "io_") {
-        return "io_" + name;
+    key := logical_module + "::" + name;
+    if map.has(HOST_SPECIAL_NAMES, key) {
+        return map.get(HOST_SPECIAL_NAMES, key);
     }
-    if logical_module == "core/list" && !text.starts_with(name, "list_") {
-        return "list_" + name;
-    }
-    if logical_module == "core/map" && !text.starts_with(name, "map_") {
-        return "map_" + name;
-    }
-    if logical_module == "core/text" && !text.starts_with(name, "text_") {
-        return "text_" + name;
-    }
-    if logical_module == "core/number" && !text.starts_with(name, "number_") {
-        return "number_" + name;
-    }
-    if logical_module == "core/value" && !text.starts_with(name, "value_") {
-        return "value_" + name;
-    }
-    if logical_module == "core/file" && !text.starts_with(name, "file_") {
-        return "file_" + name;
-    }
-    if logical_module == "core/path" {
-        if text.starts_with(name, "directory_") || text.starts_with(name, "path_") {
-            return name;
+    if text.starts_with(logical_module, CORE_MODULE_PREFIX) {
+        mod_name := text.slice(logical_module, CORE_MODULE_PREFIX_LEN, text.length(logical_module));
+        prefix := text.replace(mod_name, "/", "_") + "_";
+        if !text.starts_with(name, prefix) && !text.starts_with(name, "directory_") {
+            return prefix + name;
         }
-        return "path_" + name;
-    }
-    if logical_module == "core/process" && !text.starts_with(name, "process_") {
-        return "process_" + name;
-    }
-    if logical_module == "core/hash" && !text.starts_with(name, "hash_") {
-        return "hash_" + name;
-    }
-    if logical_module == "core/time" && !text.starts_with(name, "time_") {
-        return "time_" + name;
-    }
-    if logical_module == "core/json" && !text.starts_with(name, "json_") {
-        return "json_" + name;
-    }
-    if logical_module == "core/host" && !text.starts_with(name, "host_") {
-        return "host_" + name;
-    }
-    if logical_module == "core/display" {
-        if name == "join" {
-            return "value_join";
-        }
-        if name == "to_text" {
-            return "value_to_text";
-        }
-        return name;
-    }
-    if logical_module == "util/merge" && name == "values" {
-        return "value_merge";
     }
     return name;
 }
@@ -181,12 +153,41 @@ fn lower_hoist_temp(fn_ctx, expr, out_stmts) {
     return mir.mir_local(slot);
 }
 
+/// Return whether an AST expression is a pure literal constant with no side effects or reads.
+fn lower_is_pure_literal(expr) {
+    if expr == 0 || !value.is_map(expr) {
+        return false;
+    }
+    kind := map.get(expr, "node_kind");
+    if kind == ast.AST_LITERAL {
+        return true;
+    }
+    if kind == ast.AST_UNARY {
+        operand := map.get(expr, "operand");
+        return operand != 0 && value.is_map(operand) && map.get(operand, "node_kind") == ast.AST_LITERAL;
+    }
+    return false;
+}
+
 /// Walk an AST expression during reachability discovery.
 fn lower_mark_expr(reach, node) {
     if node == 0 || !value.is_map(node) {
         return 0;
     }
     kind := map.get(node, "node_kind");
+    if kind == ast.AST_NAME {
+        cur_mod := map.get(reach, "current_module");
+        if cur_mod != "" {
+            map.set(map.get(reach, "used_globals"), cur_mod + "::" + map.get(node, "name"), true);
+        }
+        return 0;
+    }
+    if kind == ast.AST_MEMBER {
+        if map.has(node, "resolved_qkey") {
+            map.set(map.get(reach, "used_globals"), map.get(node, "resolved_qkey"), true);
+        }
+        return 0;
+    }
     if kind == ast.AST_GROUP {
         lower_mark_expr(reach, map.get(node, "expression"));
         return 0;
@@ -245,6 +246,10 @@ fn lower_mark_stmt(reach, stmt) {
         return 0;
     }
     if kind == ast.AST_ASSIGNMENT {
+        cur_mod := map.get(reach, "current_module");
+        if cur_mod != "" {
+            map.set(map.get(reach, "used_globals"), cur_mod + "::" + map.get(stmt, "name"), true);
+        }
         lower_mark_expr(reach, map.get(stmt, "value"));
         return 0;
     }
@@ -305,7 +310,10 @@ fn lower_mark_function_key(reach, qkey) {
     node := map.get(fn_info, "node");
     body := map.get(node, "body");
     if body != 0 {
+        prev_mod := map.get(reach, "current_module");
+        map.set(reach, "current_module", map.get(fn_info, "canonical_module"));
         lower_mark_stmt(reach, body);
+        map.set(reach, "current_module", prev_mod);
     }
     return 0;
 }
@@ -680,47 +688,7 @@ fn lower_program(checked, options) {
     order := map.get(program, "order");
     entry_module := map.get(program, "entry");
 
-    // 1. Collect depth-0 global descriptors in deterministic module order, keyed per module.
-    globals := list.new();
-    global_ids := map.new();
-    global_ids_by_key := map.new();
-    m := 0;
-    while m < list.length(order) {
-        canonical := list.get(order, m);
-        rec := map.get(modules_map, canonical);
-        logical := map.get(rec, "logical_path");
-        body := map.get(map.get(rec, "ast"), "body");
-        s := 0;
-        while s < list.length(body) {
-            stmt := list.get(body, s);
-            if map.get(stmt, "node_kind") == ast.AST_BINDING && map.get(stmt, "top_level") {
-                gname := map.get(stmt, "name");
-                qkey := canonical + "::" + gname;
-                if !map.has(global_ids_by_key, qkey) {
-                    gid := list.length(globals);
-                    emit_name := gname;
-                    if map.has(global_ids, gname) {
-                        emit_name = lower_mangle_name(logical, gname);
-                    } else {
-                        map.set(global_ids, gname, gid);
-                    }
-                    g := map.new();
-                    map.set(g, "id", gid);
-                    map.set(g, "name", emit_name);
-                    map.set(g, "source_name", gname);
-                    map.set(g, "file_order", m);
-                    map.set(g, "canonical_module", canonical);
-                    map.set(g, "needs_init_guard", false);
-                    list.push_back(globals, g);
-                    map.set(global_ids_by_key, qkey, gid);
-                }
-            }
-            s = s + 1;
-        }
-        m = m + 1;
-    }
-
-    // 2. Reachability pass starting from top-level init statements and Play host hooks.
+    // 1. Reachability pass starting from top-level init statements and Play host hooks.
     reach := map.new();
     map.set(reach, "functions_by_key", functions_by_key);
     map.set(reach, "reference", reference_mode);
@@ -728,18 +696,25 @@ fn lower_program(checked, options) {
     map.set(reach, "reachable", map.new());
     map.set(reach, "host_set", map.new());
     map.set(reach, "host_calls", list.new());
+    map.set(reach, "used_globals", map.new());
+    map.set(reach, "current_module", "");
 
-    m = 0;
+    m := 0;
     while m < list.length(order) {
         canonical := list.get(order, m);
         rec := map.get(modules_map, canonical);
         body := map.get(map.get(rec, "ast"), "body");
+        map.set(reach, "current_module", canonical);
         s := 0;
         while s < list.length(body) {
             stmt := list.get(body, s);
             kind := map.get(stmt, "node_kind");
             if kind != ast.AST_FUNCTION && kind != ast.AST_IMPORT {
-                lower_mark_stmt(reach, stmt);
+                is_unused_const := canonical != entry_module && kind == ast.AST_BINDING
+                    && map.get(stmt, "top_level") && lower_is_pure_literal(map.get(stmt, "initializer"));
+                if !is_unused_const {
+                    lower_mark_stmt(reach, stmt);
+                }
             }
             s = s + 1;
         }
@@ -887,6 +862,50 @@ fn lower_program(checked, options) {
         d_i = d_i + 1;
     }
 
+    // 2. Collect reachable depth-0 global descriptors in deterministic module order.
+    used_globals := map.get(reach, "used_globals");
+    globals := list.new();
+    global_ids := map.new();
+    global_ids_by_key := map.new();
+    m = 0;
+    while m < list.length(order) {
+        canonical := list.get(order, m);
+        rec := map.get(modules_map, canonical);
+        logical := map.get(rec, "logical_path");
+        body := map.get(map.get(rec, "ast"), "body");
+        s := 0;
+        while s < list.length(body) {
+            stmt := list.get(body, s);
+            if map.get(stmt, "node_kind") == ast.AST_BINDING && map.get(stmt, "top_level") {
+                gname := map.get(stmt, "name");
+                qkey := canonical + "::" + gname;
+                keep_global := canonical == entry_module || keep_all
+                    || !lower_is_pure_literal(map.get(stmt, "initializer"))
+                    || map.has(used_globals, qkey);
+                if keep_global && !map.has(global_ids_by_key, qkey) {
+                    gid := list.length(globals);
+                    emit_name := gname;
+                    if map.has(global_ids, gname) {
+                        emit_name = lower_mangle_name(logical, gname);
+                    } else {
+                        map.set(global_ids, gname, gid);
+                    }
+                    g := map.new();
+                    map.set(g, "id", gid);
+                    map.set(g, "name", emit_name);
+                    map.set(g, "source_name", gname);
+                    map.set(g, "file_order", m);
+                    map.set(g, "canonical_module", canonical);
+                    map.set(g, "needs_init_guard", false);
+                    list.push_back(globals, g);
+                    map.set(global_ids_by_key, qkey, gid);
+                }
+            }
+            s = s + 1;
+        }
+        m = m + 1;
+    }
+
     // 3. Lower reachable functions in deterministic declaration order.
     ctx := map.new();
     map.set(ctx, "functions_by_key", functions_by_key);
@@ -933,7 +952,11 @@ fn lower_program(checked, options) {
             stmt := list.get(body, s);
             kind := map.get(stmt, "node_kind");
             if kind != ast.AST_FUNCTION && kind != ast.AST_IMPORT {
-                lower_stmt(ctx, fn_ctx, stmt, init_stmts, true);
+                skip_const := kind == ast.AST_BINDING && map.get(stmt, "top_level")
+                    && !map.has(global_ids_by_key, canonical + "::" + map.get(stmt, "name"));
+                if !skip_const {
+                    lower_stmt(ctx, fn_ctx, stmt, init_stmts, true);
+                }
             }
             s = s + 1;
         }

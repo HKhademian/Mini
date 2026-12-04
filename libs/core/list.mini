@@ -87,14 +87,7 @@ val := import "core/value";
 
 /// Return whether a list contains one text value.
 fn has_text(items, value) {
-    position := 0;
-    while position < length(items) {
-        if get(items, position) == value {
-            return true;
-        }
-        position = position + 1;
-    }
-    return false;
+    return contains(items, value);
 }
 
 /// Reverse a list into a new list.
@@ -108,23 +101,76 @@ fn reverse(items) {
     return result;
 }
 
-/// Sort a list into a new list using pairwise comparison.
-fn sorted(items) {
-    result := copy(items);
-    position := 0;
-    while position < length(result) {
-        cursor := position + 1;
-        while cursor < length(result) {
-            if get(result, cursor) < get(result, position) {
-                hold := get(result, position);
-                set(result, position, get(result, cursor));
-                set(result, cursor, hold);
-            }
-            cursor = cursor + 1;
+/// Merge two sorted runs [left_start..mid) and [mid..right_end) into dst using numeric < or text compare.
+fn merge_run(src, dst, left_start, mid, right_end, is_text_mode) {
+    i := left_start;
+    j := mid;
+    k := left_start;
+    while i < mid && j < right_end {
+        left_val := get(src, i);
+        right_val := get(src, j);
+        take_left := false;
+        if is_text_mode {
+            take_left = text_compare(left_val, right_val) <= 0;
+        } else {
+            take_left = !(right_val < left_val);
         }
-        position = position + 1;
+        if take_left {
+            set(dst, k, left_val);
+            i = i + 1;
+        } else {
+            set(dst, k, right_val);
+            j = j + 1;
+        }
+        k = k + 1;
     }
-    return result;
+    while i < mid {
+        set(dst, k, get(src, i));
+        i = i + 1;
+        k = k + 1;
+    }
+    while j < right_end {
+        set(dst, k, get(src, j));
+        j = j + 1;
+        k = k + 1;
+    }
+    return 0;
+}
+
+/// Bottom-up O(n log n) merge sort shared by sorted() and sorted_text().
+fn merge_sort(items, is_text_mode) {
+    src := copy(items);
+    size := length(src);
+    if size < 2 {
+        return src;
+    }
+    dst := copy(src);
+    width := 1;
+    while width < size {
+        start := 0;
+        while start < size {
+            mid := start + width;
+            if mid > size {
+                mid = size;
+            }
+            end := start + width + width;
+            if end > size {
+                end = size;
+            }
+            merge_run(src, dst, start, mid, end, is_text_mode);
+            start = end;
+        }
+        hold := src;
+        src = dst;
+        dst = hold;
+        width = width + width;
+    }
+    return src;
+}
+
+/// Sort a list into a new list in O(n log n) time.
+fn sorted(items) {
+    return merge_sort(items, false);
 }
 
 /// Return whether a list contains a value by equality.
@@ -301,21 +347,7 @@ fn text_compare(left, right) {
     return 0;
 }
 
-/// Sort a list of text values lexicographically into a new list (portable across JS, C11, and MiniVM).
+/// Sort a list of text values lexicographically into a new list in O(n log n) time.
 fn sorted_text(items) {
-    result := copy(items);
-    position := 0;
-    while position < length(result) {
-        cursor := position + 1;
-        while cursor < length(result) {
-            if text_compare(get(result, cursor), get(result, position)) < 0 {
-                hold := get(result, position);
-                set(result, position, get(result, cursor));
-                set(result, cursor, hold);
-            }
-            cursor = cursor + 1;
-        }
-        position = position + 1;
-    }
-    return result;
+    return merge_sort(items, true);
 }

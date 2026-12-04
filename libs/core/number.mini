@@ -4,6 +4,12 @@ list := import "core/list";
 str := import "core/text";
 val := import "core/value";
 
+MAX_SAFE_INT := 9007199254740991;
+MIN_SAFE_INT := -9007199254740991;
+DECIMAL_BASE := 10;
+DECIMAL_MAX_DIGIT := 9;
+DECIMAL_DIGITS := "0123456789";
+
 /// Total numeric addition: non-number operands return 0.
 #intrinsic fn add(a, b) {
     if !val.is_number(a) || !val.is_number(b) {
@@ -42,7 +48,73 @@ val := import "core/value";
     return b;
 }
 
-/// Total numeric multiply by repeated addition.
+/// Multiply non-negative integers in O(log right) additions using binary doubling.
+fn mul_nonneg(left, right) {
+    if left == 0 || right == 0 {
+        return 0;
+    }
+    bits := list.new();
+    multiples := list.new();
+    bit := 1;
+    scaled := left;
+    while bit <= right {
+        list.push_back(bits, bit);
+        list.push_back(multiples, scaled);
+        if bit <= right - bit {
+            bit = bit + bit;
+            scaled = scaled + scaled;
+        } else {
+            bit = right + 1;
+        }
+    }
+    result := 0;
+    rem := right;
+    i := list.length(bits) - 1;
+    while i >= 0 && rem > 0 {
+        b := list.get(bits, i);
+        if rem >= b {
+            result = result + list.get(multiples, i);
+            rem = rem - b;
+        }
+        i = i - 1;
+    }
+    return result;
+}
+
+/// Divide non-negative integers in O(log left) steps, returning [quotient, remainder].
+fn divmod_nonneg(left, right) {
+    if left < right {
+        return list.of(0, left);
+    }
+    bits := list.new();
+    multiples := list.new();
+    bit := 1;
+    scaled := right;
+    while scaled <= left {
+        list.push_back(bits, bit);
+        list.push_back(multiples, scaled);
+        if scaled <= left - scaled {
+            bit = bit + bit;
+            scaled = scaled + scaled;
+        } else {
+            scaled = left + 1;
+        }
+    }
+    quotient := 0;
+    rem := left;
+    i := list.length(bits) - 1;
+    while i >= 0 && rem >= right {
+        m := list.get(multiples, i);
+        if rem >= m {
+            rem = rem - m;
+            quotient = quotient + list.get(bits, i);
+        }
+        i = i - 1;
+    }
+    return list.of(quotient, rem);
+}
+
+/// Total numeric multiply in O(log |b|) steps.
 #intrinsic fn mul(a, b) {
     if !val.is_number(a) || !val.is_number(b) {
         return 0;
@@ -58,18 +130,14 @@ val := import "core/value";
         right = 0 - right;
         negative = !negative;
     }
-    result := 0;
-    while right > 0 {
-        result = result + left;
-        right = right - 1;
-    }
+    result := mul_nonneg(left, right);
     if negative {
         return 0 - result;
     }
     return result;
 }
 
-/// Total numeric division truncated toward zero.
+/// Total numeric division truncated toward zero in O(log |a|) steps.
 #intrinsic fn div(a, b) {
     if !val.is_number(a) || !val.is_number(b) || b == 0 {
         return 0;
@@ -85,18 +153,14 @@ val := import "core/value";
         right = 0 - right;
         negative = !negative;
     }
-    result := 0;
-    while left >= right {
-        left = left - right;
-        result = result + 1;
-    }
+    result := list.get(divmod_nonneg(left, right), 0);
     if negative {
         return 0 - result;
     }
     return result;
 }
 
-/// Total numeric remainder with the dividend's sign.
+/// Total numeric remainder with the dividend's sign in O(log |a|) steps.
 #intrinsic fn mod(a, b) {
     if !val.is_number(a) || !val.is_number(b) || b == 0 {
         return 0;
@@ -109,13 +173,11 @@ val := import "core/value";
     if right < 0 {
         right = 0 - right;
     }
-    while left >= right {
-        left = left - right;
-    }
+    rem := list.get(divmod_nonneg(left, right), 1);
     if a < 0 {
-        return 0 - left;
+        return 0 - rem;
     }
-    return left;
+    return rem;
 }
 
 /// Total numeric floor.
@@ -139,16 +201,38 @@ val := import "core/value";
     return whole;
 }
 
-/// Total numeric power for non-negative integer exponents.
+/// Total numeric power for non-negative integer exponents in O(log b) steps.
 #intrinsic fn pow(a, b) {
     if !val.is_number(a) || !val.is_number(b) || b < 0 || floor(b) != b {
         return 0;
     }
+    if b == 0 {
+        return 1;
+    }
+    bits := list.new();
+    squares := list.new();
+    bit := 1;
+    sq := a;
+    while bit <= b {
+        list.push_back(bits, bit);
+        list.push_back(squares, sq);
+        if bit <= b - bit {
+            bit = bit + bit;
+            sq = mul(sq, sq);
+        } else {
+            bit = b + 1;
+        }
+    }
     result := 1;
-    exponent := b;
-    while exponent > 0 {
-        result = mul(result, a);
-        exponent = exponent - 1;
+    rem := b;
+    i := list.length(bits) - 1;
+    while i >= 0 && rem > 0 {
+        step := list.get(bits, i);
+        if rem >= step {
+            result = mul(result, list.get(squares, i));
+            rem = rem - step;
+        }
+        i = i - 1;
     }
     return result;
 }
@@ -169,13 +253,14 @@ val := import "core/value";
     }
     result := 0;
     position := start;
-    while position < str.length(text) {
-        digit := str.find("0123456789", str.get(text, position));
+    size := str.length(text);
+    while position < size {
+        digit := str.find(DECIMAL_DIGITS, str.get(text, position));
         if digit < 0 {
             return 0;
         }
-        result = result + mul(result, 9) + digit;
-        if result > 9007199254740991 {
+        result = mul(result, DECIMAL_BASE) + digit;
+        if result > MAX_SAFE_INT {
             return 0;
         }
         position = position + 1;
@@ -191,7 +276,7 @@ val := import "core/value";
     if !val.is_number(value) {
         return "";
     }
-    if value > 9007199254740991 || value < -9007199254740991 {
+    if value > MAX_SAFE_INT || value < MIN_SAFE_INT {
         return "";
     }
     if value == 0 {
@@ -201,28 +286,30 @@ val := import "core/value";
     if negative {
         value = 0 - value;
     }
-    powers := list.new();
-    list.set(powers, 0, 1);
-    next := 10;
+    powers := list.of(1);
+    next := DECIMAL_BASE;
     while next <= value {
-        list.set(powers, list.length(powers), next);
-        next = mul(next, 10);
+        list.push_back(powers, next);
+        if next <= div(MAX_SAFE_INT, DECIMAL_BASE) {
+            next = mul(next, DECIMAL_BASE);
+        } else {
+            next = value + 1;
+        }
     }
-    digits := "0123456789";
-    output := "";
+    parts := list.new();
+    if negative {
+        list.push_back(parts, "-");
+    }
     position := list.length(powers) - 1;
     while position >= 0 {
         power := list.get(powers, position);
         digit := 0;
-        while digit < 9 && value >= mul(power, digit + 1) {
+        while digit < DECIMAL_MAX_DIGIT && value >= mul(power, digit + 1) {
             digit = digit + 1;
         }
-        output = output + str.get(digits, digit);
+        list.push_back(parts, str.get(DECIMAL_DIGITS, digit));
         value = value - mul(power, digit);
         position = position - 1;
     }
-    if negative {
-        return "-" + output;
-    }
-    return output;
+    return list.join("", parts);
 }

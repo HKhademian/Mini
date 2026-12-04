@@ -78,11 +78,16 @@ let MIR_CHECK_BOOL;
 let $init_36 = false;
 let MIR_CALL;
 let $init_37 = false;
-let js_host_functions;
+let HOST_SPECIAL_NAMES;
 let $init_38 = false;
-let js_host_modules;
+let CORE_MODULE_PREFIX;
 let $init_39 = false;
-let reference_mode;
+let CORE_MODULE_PREFIX_LEN;
+let $init_40 = false;
+let js_host_functions;
+let $init_41 = false;
+let js_host_modules;
+let $init_42 = false;
 function map_new() {
   return Object.create(null);
 }
@@ -702,6 +707,30 @@ function trim(text = 0) {
         end = (end - 1);
     }
     return text_slice(text, start, end);
+}
+function replace(source = 0, needle = 0, replacement = 0) {
+    let $sc3$3 = true;
+    if ((!core_value__is_text(source))) {
+    } else {
+        $sc3$3 = (!core_value__is_text(needle));
+    }
+    let $sc4$4 = true;
+    if ($sc3$3) {
+    } else {
+        $sc4$4 = (!core_value__is_text(replacement));
+    }
+    let $sc5$5 = true;
+    if ($sc4$4) {
+    } else {
+        $sc5$5 = (needle === "");
+    }
+    if ($sc5$5) {
+        if (core_value__is_text(source)) {
+            return source;
+        }
+        return "";
+    }
+    return list_join(replacement, text_split(source, needle));
 }
 function push_back(items = 0, value = 0) {
     if (is_list(items)) {
@@ -3700,131 +3729,45 @@ function lower_kind_hint(node = 0) {
     }
     return "dyn";
 }
+function host_special_names() {
+    let special = map_new();
+    map_set(special, "core/display::join", "value_join");
+    map_set(special, "core/display::to_text", "value_to_text");
+    map_set(special, "core/display::list_to_text", "list_to_text");
+    map_set(special, "core/display::text_to_text", "text_to_text");
+    map_set(special, "util/merge::values", "value_merge");
+    return special;
+}
 function lower_host_target_name(logical_module = 0, name = 0) {
-    let $sc2$2 = false;
-    if ((logical_module === "core/io")) {
-        $sc2$2 = (!starts_with(name, "io_"));
+    let key = ((logical_module + "::") + name);
+    if ($mini_bool(map_has($mini_global($init_38, HOST_SPECIAL_NAMES, "HOST_SPECIAL_NAMES"), key))) {
+        return map_get($mini_global($init_38, HOST_SPECIAL_NAMES, "HOST_SPECIAL_NAMES"), key);
     }
-    if ($sc2$2) {
-        return ("io_" + name);
-    }
-    let $sc3$3 = false;
-    if ((logical_module === "core/list")) {
-        $sc3$3 = (!starts_with(name, "list_"));
-    }
-    if ($sc3$3) {
-        return ("list_" + name);
-    }
-    let $sc4$4 = false;
-    if ((logical_module === "core/map")) {
-        $sc4$4 = (!starts_with(name, "map_"));
-    }
-    if ($sc4$4) {
-        return ("map_" + name);
-    }
-    let $sc5$5 = false;
-    if ((logical_module === "core/text")) {
-        $sc5$5 = (!starts_with(name, "text_"));
-    }
-    if ($sc5$5) {
-        return ("text_" + name);
-    }
-    let $sc6$6 = false;
-    if ((logical_module === "core/number")) {
-        $sc6$6 = (!starts_with(name, "number_"));
-    }
-    if ($sc6$6) {
-        return ("number_" + name);
-    }
-    let $sc7$7 = false;
-    if ((logical_module === "core/value")) {
-        $sc7$7 = (!starts_with(name, "value_"));
-    }
-    if ($sc7$7) {
-        return ("value_" + name);
-    }
-    let $sc8$8 = false;
-    if ((logical_module === "core/file")) {
-        $sc8$8 = (!starts_with(name, "file_"));
-    }
-    if ($sc8$8) {
-        return ("file_" + name);
-    }
-    if ((logical_module === "core/path")) {
-        let $sc9$9 = true;
-        if (starts_with(name, "directory_")) {
-        } else {
-            $sc9$9 = starts_with(name, "path_");
+    if (starts_with(logical_module, $mini_global($init_39, CORE_MODULE_PREFIX, "CORE_MODULE_PREFIX"))) {
+        let $t3$3 = $mini_global($init_40, CORE_MODULE_PREFIX_LEN, "CORE_MODULE_PREFIX_LEN");
+        let mod_name = text_slice(logical_module, $t3$3, text_length(logical_module));
+        let prefix = (replace(mod_name, "/", "_") + "_");
+        let $sc6$6 = false;
+        if ((!starts_with(name, prefix))) {
+            $sc6$6 = (!starts_with(name, "directory_"));
         }
-        if ($sc9$9) {
-            return name;
+        if ($sc6$6) {
+            return (prefix + name);
         }
-        return ("path_" + name);
-    }
-    let $sc10$10 = false;
-    if ((logical_module === "core/process")) {
-        $sc10$10 = (!starts_with(name, "process_"));
-    }
-    if ($sc10$10) {
-        return ("process_" + name);
-    }
-    let $sc11$11 = false;
-    if ((logical_module === "core/hash")) {
-        $sc11$11 = (!starts_with(name, "hash_"));
-    }
-    if ($sc11$11) {
-        return ("hash_" + name);
-    }
-    let $sc12$12 = false;
-    if ((logical_module === "core/time")) {
-        $sc12$12 = (!starts_with(name, "time_"));
-    }
-    if ($sc12$12) {
-        return ("time_" + name);
-    }
-    let $sc13$13 = false;
-    if ((logical_module === "core/json")) {
-        $sc13$13 = (!starts_with(name, "json_"));
-    }
-    if ($sc13$13) {
-        return ("json_" + name);
-    }
-    let $sc14$14 = false;
-    if ((logical_module === "core/host")) {
-        $sc14$14 = (!starts_with(name, "host_"));
-    }
-    if ($sc14$14) {
-        return ("host_" + name);
-    }
-    if ((logical_module === "core/display")) {
-        if ((name === "join")) {
-            return "value_join";
-        }
-        if ((name === "to_text")) {
-            return "value_to_text";
-        }
-        return name;
-    }
-    let $sc15$15 = false;
-    if ((logical_module === "util/merge")) {
-        $sc15$15 = (name === "values");
-    }
-    if ($sc15$15) {
-        return "value_merge";
     }
     return name;
 }
 function lower_host_key(logical_module = 0, name = 0) {
     return ((logical_module + "::") + name);
 }
-function lower_is_host_function(fn_info = 0, reference_mode$1 = 0, host_overrides = 0) {
+function lower_is_host_function(fn_info = 0, reference_mode = 0, host_overrides = 0) {
     let ikind = map_get(fn_info, "intrinsic_kind");
     if ((ikind === "hard")) {
         return true;
     }
     let $sc4$4 = false;
     if ((ikind === "soft")) {
-        $sc4$4 = (!$mini_bool(reference_mode$1));
+        $sc4$4 = (!$mini_bool(reference_mode));
     }
     let $sc5$5 = false;
     if ($sc4$4) {
@@ -3886,6 +3829,34 @@ function lower_hoist_temp(fn_ctx = 0, expr = 0, out_stmts = 0) {
     push_back(out_stmts, mir_decl_local(slot, list_get(map_get(fn_ctx, "local_names"), slot), expr));
     return mir_local(slot);
 }
+function lower_is_pure_literal(expr = 0) {
+    let $sc1$1 = true;
+    if ((expr === 0)) {
+    } else {
+        $sc1$1 = (!is_map(expr));
+    }
+    if ($sc1$1) {
+        return false;
+    }
+    let kind = map_get(expr, "node_kind");
+    if ((kind === $mini_global($init_14, AST_LITERAL, "AST_LITERAL"))) {
+        return true;
+    }
+    if ((kind === $mini_global($init_19, AST_UNARY, "AST_UNARY"))) {
+        let operand = map_get(expr, "operand");
+        let $sc4$4 = false;
+        if ((operand !== 0)) {
+            $sc4$4 = is_map(operand);
+        }
+        let $sc5$5 = false;
+        if ($sc4$4) {
+            let $t6$6 = map_get(operand, "node_kind");
+            $sc5$5 = ($t6$6 === $mini_global($init_14, AST_LITERAL, "AST_LITERAL"));
+        }
+        return $sc5$5;
+    }
+    return false;
+}
 function lower_mark_expr(reach = 0, node = 0) {
     let $sc2$2 = true;
     if ((node === 0)) {
@@ -3896,6 +3867,22 @@ function lower_mark_expr(reach = 0, node = 0) {
         return 0;
     }
     let kind = map_get(node, "node_kind");
+    if ((kind === $mini_global($init_15, AST_NAME, "AST_NAME"))) {
+        let cur_mod = map_get(reach, "current_module");
+        if ((cur_mod !== "")) {
+            let $t6$6 = map_get(reach, "used_globals");
+            let $t5$5 = (cur_mod + "::");
+            map_set($t6$6, ($t5$5 + map_get(node, "name")), true);
+        }
+        return 0;
+    }
+    if ((kind === $mini_global($init_16, AST_MEMBER, "AST_MEMBER"))) {
+        if ($mini_bool(map_has(node, "resolved_qkey"))) {
+            let $t7$7 = map_get(reach, "used_globals");
+            map_set($t7$7, map_get(node, "resolved_qkey"), true);
+        }
+        return 0;
+    }
     if ((kind === $mini_global($init_21, AST_GROUP, "AST_GROUP"))) {
         lower_mark_expr(reach, map_get(node, "expression"));
         return 0;
@@ -3908,16 +3895,16 @@ function lower_mark_expr(reach = 0, node = 0) {
         let chain = list_new();
         let cur = node;
         for (;;) {
-            let $sc6$6 = false;
+            let $sc10$10 = false;
             if ((cur !== 0)) {
-                $sc6$6 = is_map(cur);
+                $sc10$10 = is_map(cur);
             }
-            let $sc7$7 = false;
-            if ($sc6$6) {
-                let $t8$8 = map_get(cur, "node_kind");
-                $sc7$7 = ($t8$8 === $mini_global($init_20, AST_BINARY, "AST_BINARY"));
+            let $sc11$11 = false;
+            if ($sc10$10) {
+                let $t12$12 = map_get(cur, "node_kind");
+                $sc11$11 = ($t12$12 === $mini_global($init_20, AST_BINARY, "AST_BINARY"));
             }
-            if (!($sc7$7)) break;
+            if (!($sc11$11)) break;
             push_back(chain, cur);
             cur = map_get(cur, "left");
         }
@@ -3967,6 +3954,12 @@ function lower_mark_stmt(reach = 0, stmt = 0) {
         return 0;
     }
     if ((kind === $mini_global($init_12, AST_ASSIGNMENT, "AST_ASSIGNMENT"))) {
+        let cur_mod = map_get(reach, "current_module");
+        if ((cur_mod !== "")) {
+            let $t8$8 = map_get(reach, "used_globals");
+            let $t7$7 = (cur_mod + "::");
+            map_set($t8$8, ($t7$7 + map_get(stmt, "name")), true);
+        }
         lower_mark_expr(reach, map_get(stmt, "value"));
         return 0;
     }
@@ -4026,7 +4019,10 @@ function lower_mark_function_key(reach = 0, qkey = 0) {
     let node = map_get(fn_info, "node");
     let body = map_get(node, "body");
     if ((body !== 0)) {
+        let prev_mod = map_get(reach, "current_module");
+        map_set(reach, "current_module", map_get(fn_info, "canonical_module"));
         lower_mark_stmt(reach, body);
+        map_set(reach, "current_module", prev_mod);
     }
     return 0;
 }
@@ -4414,13 +4410,13 @@ function lower_function(ctx = 0, fn_info = 0) {
     return out;
 }
 function lower_program(checked = 0, options = 0) {
-    let reference_mode$2 = false;
+    let reference_mode = false;
     let host_overrides = map_new();
     let keep_all = false;
     let export_fns = list_new();
     if (is_map(options)) {
         if ($mini_bool(map_has(options, "reference"))) {
-            reference_mode$2 = map_get(options, "reference");
+            reference_mode = map_get(options, "reference");
         }
         let $sc6$6 = false;
         if ($mini_bool(map_has(options, "host_overrides"))) {
@@ -4446,92 +4442,67 @@ function lower_program(checked = 0, options = 0) {
     let modules_map = map_get(program, "modules");
     let order = map_get(program, "order");
     let entry_module = map_get(program, "entry");
-    let globals = list_new();
-    let global_ids = map_new();
-    let global_ids_by_key = map_new();
+    let reach = map_new();
+    map_set(reach, "functions_by_key", functions_by_key);
+    map_set(reach, "reference", reference_mode);
+    map_set(reach, "host_overrides", host_overrides);
+    map_set(reach, "reachable", map_new());
+    map_set(reach, "host_set", map_new());
+    map_set(reach, "host_calls", list_new());
+    map_set(reach, "used_globals", map_new());
+    map_set(reach, "current_module", "");
     let m = 0;
     while ((m < (order).length)) {
         let canonical = list_get(order, m);
         let rec = map_get(modules_map, canonical);
-        let logical = map_get(rec, "logical_path");
         let body = map_get(map_get(rec, "ast"), "body");
+        map_set(reach, "current_module", canonical);
         let s = 0;
         while ((s < (body).length)) {
             let stmt = list_get(body, s);
-            let $t24$24 = map_get(stmt, "node_kind");
-            let $sc25$25 = false;
-            if (($t24$24 === $mini_global($init_11, AST_BINDING, "AST_BINDING"))) {
-                $sc25$25 = $mini_bool(map_get(stmt, "top_level"));
+            let kind = map_get(stmt, "node_kind");
+            let $sc22$22 = false;
+            if ((kind !== $mini_global($init_7, AST_FUNCTION, "AST_FUNCTION"))) {
+                $sc22$22 = (kind !== $mini_global($init_5, AST_IMPORT, "AST_IMPORT"));
             }
-            if ($sc25$25) {
-                let gname = map_get(stmt, "name");
-                let qkey = ((canonical + "::") + gname);
-                if ((!$mini_bool(map_has(global_ids_by_key, qkey)))) {
-                    let gid = (globals).length;
-                    let emit_name = gname;
-                    if ($mini_bool(map_has(global_ids, gname))) {
-                        emit_name = lower_mangle_name(logical, gname);
-                    } else {
-                        map_set(global_ids, gname, gid);
-                    }
-                    let g = map_new();
-                    map_set(g, "id", gid);
-                    map_set(g, "name", emit_name);
-                    map_set(g, "source_name", gname);
-                    map_set(g, "file_order", m);
-                    map_set(g, "canonical_module", canonical);
-                    map_set(g, "needs_init_guard", false);
-                    push_back(globals, g);
-                    map_set(global_ids_by_key, qkey, gid);
+            if ($sc22$22) {
+                let $sc23$23 = false;
+                if ((canonical !== entry_module)) {
+                    $sc23$23 = (kind === $mini_global($init_11, AST_BINDING, "AST_BINDING"));
+                }
+                let $sc24$24 = false;
+                if ($sc23$23) {
+                    $sc24$24 = $mini_bool(map_get(stmt, "top_level"));
+                }
+                let $sc25$25 = false;
+                if ($sc24$24) {
+                    $sc25$25 = lower_is_pure_literal(map_get(stmt, "initializer"));
+                }
+                let is_unused_const = $sc25$25;
+                if ((!is_unused_const)) {
+                    lower_mark_stmt(reach, stmt);
                 }
             }
             s = (s + 1);
         }
         m = (m + 1);
     }
-    let reach = map_new();
-    map_set(reach, "functions_by_key", functions_by_key);
-    map_set(reach, "reference", reference_mode$2);
-    map_set(reach, "host_overrides", host_overrides);
-    map_set(reach, "reachable", map_new());
-    map_set(reach, "host_set", map_new());
-    map_set(reach, "host_calls", list_new());
-    m = 0;
-    while ((m < (order).length)) {
-        let canonical$32 = list_get(order, m);
-        let rec$33 = map_get(modules_map, canonical$32);
-        let body$34 = map_get(map_get(rec$33, "ast"), "body");
-        let s$35 = 0;
-        while ((s$35 < (body$34).length)) {
-            let stmt$36 = list_get(body$34, s$35);
-            let kind = map_get(stmt$36, "node_kind");
-            let $sc38$38 = false;
-            if ((kind !== $mini_global($init_7, AST_FUNCTION, "AST_FUNCTION"))) {
-                $sc38$38 = (kind !== $mini_global($init_5, AST_IMPORT, "AST_IMPORT"));
-            }
-            if ($sc38$38) {
-                lower_mark_stmt(reach, stmt$36);
-            }
-            s$35 = (s$35 + 1);
-        }
-        m = (m + 1);
-    }
     let entry_rec = map_get(modules_map, entry_module);
-    let $sc40$40 = false;
+    let $sc28$28 = false;
     if ((entry_rec !== 0)) {
-        $sc40$40 = is_map(entry_rec);
+        $sc28$28 = is_map(entry_rec);
     }
-    if ($sc40$40) {
+    if ($sc28$28) {
         let entry_body = map_get(map_get(entry_rec, "ast"), "body");
         let entry_has_exec = false;
         let e_i = 0;
         while ((e_i < (entry_body).length)) {
             let ekind = map_get(list_get(entry_body, e_i), "node_kind");
-            let $sc45$45 = false;
+            let $sc33$33 = false;
             if ((ekind !== $mini_global($init_7, AST_FUNCTION, "AST_FUNCTION"))) {
-                $sc45$45 = (ekind !== $mini_global($init_5, AST_IMPORT, "AST_IMPORT"));
+                $sc33$33 = (ekind !== $mini_global($init_5, AST_IMPORT, "AST_IMPORT"));
             }
-            if ($sc45$45) {
+            if ($sc33$33) {
                 entry_has_exec = true;
             }
             e_i = (e_i + 1);
@@ -4540,10 +4511,10 @@ function lower_program(checked = 0, options = 0) {
             e_i = 0;
             while ((e_i < (entry_body).length)) {
                 let estmt = list_get(entry_body, e_i);
-                let $t47$47 = map_get(estmt, "node_kind");
-                if (($t47$47 === $mini_global($init_7, AST_FUNCTION, "AST_FUNCTION"))) {
-                    let $t48$48 = (entry_module + "::");
-                    lower_mark_function_key(reach, ($t48$48 + map_get(estmt, "name")));
+                let $t35$35 = map_get(estmt, "node_kind");
+                if (($t35$35 === $mini_global($init_7, AST_FUNCTION, "AST_FUNCTION"))) {
+                    let $t36$36 = (entry_module + "::");
+                    lower_mark_function_key(reach, ($t36$36 + map_get(estmt, "name")));
                 }
                 e_i = (e_i + 1);
             }
@@ -4561,11 +4532,11 @@ function lower_program(checked = 0, options = 0) {
             let d_ef = 0;
             while ((d_ef < (all_decls_pre).length)) {
                 let decl_ef = list_get(all_decls_pre, d_ef);
-                let $sc55$55 = false;
+                let $sc43$43 = false;
                 if ((map_get(decl_ef, "kind") === "function")) {
-                    $sc55$55 = (map_get(decl_ef, "name") === ef_name);
+                    $sc43$43 = (map_get(decl_ef, "name") === ef_name);
                 }
-                if ($sc55$55) {
+                if ($sc43$43) {
                     lower_mark_function_key(reach, map_get(decl_ef, "qkey"));
                 }
                 d_ef = (d_ef + 1);
@@ -4591,14 +4562,14 @@ function lower_program(checked = 0, options = 0) {
     while ((d_h < (all_decls_pre).length)) {
         let d = list_get(all_decls_pre, d_h);
         if ((map_get(d, "kind") === "function")) {
-            let $t63$63 = (map_get(d, "logical_module") + "::");
-            let lkey = ($t63$63 + map_get(d, "name"));
-            let $sc65$65 = true;
+            let $t51$51 = (map_get(d, "logical_module") + "::");
+            let lkey = ($t51$51 + map_get(d, "name"));
+            let $sc53$53 = true;
             if ($mini_bool(map_has(play_mod_hooks, lkey))) {
             } else {
-                $sc65$65 = $mini_bool(map_has(play_hook_set, map_get(d, "name")));
+                $sc53$53 = $mini_bool(map_has(play_hook_set, map_get(d, "name")));
             }
-            if ($sc65$65) {
+            if ($sc53$53) {
                 lower_mark_function_key(reach, map_get(d, "qkey"));
             }
         }
@@ -4608,18 +4579,18 @@ function lower_program(checked = 0, options = 0) {
         let all_decls = map_get(decl_index, "declarations");
         let d_i = 0;
         while ((d_i < (all_decls).length)) {
-            let d$68 = list_get(all_decls, d_i);
-            if ((map_get(d$68, "kind") === "function")) {
-                lower_mark_function_key(reach, map_get(d$68, "qkey"));
+            let d$56 = list_get(all_decls, d_i);
+            if ((map_get(d$56, "kind") === "function")) {
+                lower_mark_function_key(reach, map_get(d$56, "qkey"));
             }
             d_i = (d_i + 1);
         }
     }
-    let all_decls$69 = map_get(decl_index, "declarations");
+    let all_decls$57 = map_get(decl_index, "declarations");
     let fn_name_counts = map_new();
-    let d_i$71 = 0;
-    while ((d_i$71 < (all_decls$69).length)) {
-        let decl = list_get(all_decls$69, d_i$71);
+    let d_i$59 = 0;
+    while ((d_i$59 < (all_decls$57).length)) {
+        let decl = list_get(all_decls$57, d_i$59);
         if ((map_get(decl, "kind") === "function")) {
             let fname = map_get(decl, "name");
             if ($mini_bool(map_has(fn_name_counts, fname))) {
@@ -4628,44 +4599,108 @@ function lower_program(checked = 0, options = 0) {
                 map_set(fn_name_counts, fname, 1);
             }
         }
-        d_i$71 = (d_i$71 + 1);
+        d_i$59 = (d_i$59 + 1);
     }
     let fn_mir_names = map_new();
-    d_i$71 = 0;
-    while ((d_i$71 < (all_decls$69).length)) {
-        let decl$75 = list_get(all_decls$69, d_i$71);
-        if ((map_get(decl$75, "kind") === "function")) {
-            let fname$76 = map_get(decl$75, "name");
-            let qkey$77 = map_get(decl$75, "qkey");
-            let canon = map_get(decl$75, "canonical_module");
-            let logical$79 = map_get(decl$75, "logical_module");
-            let lkey$80 = ((logical$79 + "::") + fname$76);
-            if ($mini_bool(map_has(play_mod_hooks, lkey$80))) {
-                map_set(fn_mir_names, qkey$77, map_get(play_mod_hooks, lkey$80));
+    d_i$59 = 0;
+    while ((d_i$59 < (all_decls$57).length)) {
+        let decl$63 = list_get(all_decls$57, d_i$59);
+        if ((map_get(decl$63, "kind") === "function")) {
+            let fname$64 = map_get(decl$63, "name");
+            let qkey = map_get(decl$63, "qkey");
+            let canon = map_get(decl$63, "canonical_module");
+            let logical = map_get(decl$63, "logical_module");
+            let lkey$68 = ((logical + "::") + fname$64);
+            if ($mini_bool(map_has(play_mod_hooks, lkey$68))) {
+                map_set(fn_mir_names, qkey, map_get(play_mod_hooks, lkey$68));
             } else {
-                let $sc81$81 = true;
-                if ((map_get(fn_name_counts, fname$76) === 1)) {
+                let $sc69$69 = true;
+                if ((map_get(fn_name_counts, fname$64) === 1)) {
                 } else {
-                    $sc81$81 = (canon === entry_module);
+                    $sc69$69 = (canon === entry_module);
                 }
-                let $sc82$82 = true;
-                if ($sc81$81) {
+                let $sc70$70 = true;
+                if ($sc69$69) {
                 } else {
-                    $sc82$82 = $mini_bool(map_has(export_set, fname$76));
+                    $sc70$70 = $mini_bool(map_has(export_set, fname$64));
                 }
-                let $sc83$83 = true;
-                if ($sc82$82) {
+                let $sc71$71 = true;
+                if ($sc70$70) {
                 } else {
-                    $sc83$83 = $mini_bool(map_has(play_hook_set, fname$76));
+                    $sc71$71 = $mini_bool(map_has(play_hook_set, fname$64));
                 }
-                if ($sc83$83) {
-                    map_set(fn_mir_names, qkey$77, fname$76);
+                if ($sc71$71) {
+                    map_set(fn_mir_names, qkey, fname$64);
                 } else {
-                    map_set(fn_mir_names, qkey$77, lower_mangle_name(logical$79, fname$76));
+                    map_set(fn_mir_names, qkey, lower_mangle_name(logical, fname$64));
                 }
             }
         }
-        d_i$71 = (d_i$71 + 1);
+        d_i$59 = (d_i$59 + 1);
+    }
+    let used_globals = map_get(reach, "used_globals");
+    let globals = list_new();
+    let global_ids = map_new();
+    let global_ids_by_key = map_new();
+    m = 0;
+    while ((m < (order).length)) {
+        let canonical$76 = list_get(order, m);
+        let rec$77 = map_get(modules_map, canonical$76);
+        let logical$78 = map_get(rec$77, "logical_path");
+        let body$79 = map_get(map_get(rec$77, "ast"), "body");
+        let s$80 = 0;
+        while ((s$80 < (body$79).length)) {
+            let stmt$81 = list_get(body$79, s$80);
+            let $t82$82 = map_get(stmt$81, "node_kind");
+            let $sc83$83 = false;
+            if (($t82$82 === $mini_global($init_11, AST_BINDING, "AST_BINDING"))) {
+                $sc83$83 = $mini_bool(map_get(stmt$81, "top_level"));
+            }
+            if ($sc83$83) {
+                let gname = map_get(stmt$81, "name");
+                let qkey$85 = ((canonical$76 + "::") + gname);
+                let $sc86$86 = true;
+                if ((canonical$76 === entry_module)) {
+                } else {
+                    $sc86$86 = keep_all;
+                }
+                let $sc87$87 = true;
+                if ($sc86$86) {
+                } else {
+                    $sc87$87 = (!lower_is_pure_literal(map_get(stmt$81, "initializer")));
+                }
+                let $sc88$88 = true;
+                if ($sc87$87) {
+                } else {
+                    $sc88$88 = $mini_bool(map_has(used_globals, qkey$85));
+                }
+                let keep_global = $sc88$88;
+                let $sc90$90 = false;
+                if (keep_global) {
+                    $sc90$90 = (!$mini_bool(map_has(global_ids_by_key, qkey$85)));
+                }
+                if ($sc90$90) {
+                    let gid = (globals).length;
+                    let emit_name = gname;
+                    if ($mini_bool(map_has(global_ids, gname))) {
+                        emit_name = lower_mangle_name(logical$78, gname);
+                    } else {
+                        map_set(global_ids, gname, gid);
+                    }
+                    let g = map_new();
+                    map_set(g, "id", gid);
+                    map_set(g, "name", emit_name);
+                    map_set(g, "source_name", gname);
+                    map_set(g, "file_order", m);
+                    map_set(g, "canonical_module", canonical$76);
+                    map_set(g, "needs_init_guard", false);
+                    push_back(globals, g);
+                    map_set(global_ids_by_key, qkey$85, gid);
+                }
+            }
+            s$80 = (s$80 + 1);
+        }
+        m = (m + 1);
     }
     let ctx = map_new();
     map_set(ctx, "functions_by_key", functions_by_key);
@@ -4674,60 +4709,72 @@ function lower_program(checked = 0, options = 0) {
     map_set(ctx, "global_ids", global_ids);
     map_set(ctx, "global_ids_by_key", global_ids_by_key);
     map_set(ctx, "initialized_globals", map_new());
-    map_set(ctx, "reference", reference_mode$2);
+    map_set(ctx, "reference", reference_mode);
     map_set(ctx, "host_overrides", host_overrides);
     let mir_functions = list_new();
     let reachable_map = map_get(reach, "reachable");
     let emitted_fns = map_new();
-    d_i$71 = 0;
-    while ((d_i$71 < (all_decls$69).length)) {
-        let decl$88 = list_get(all_decls$69, d_i$71);
-        if ((map_get(decl$88, "kind") === "function")) {
-            let qkey$89 = map_get(decl$88, "qkey");
-            let $sc90$90 = false;
-            if ($mini_bool(map_has(reachable_map, qkey$89))) {
-                $sc90$90 = (!$mini_bool(map_has(emitted_fns, qkey$89)));
+    d_i$59 = 0;
+    while ((d_i$59 < (all_decls$57).length)) {
+        let decl$98 = list_get(all_decls$57, d_i$59);
+        if ((map_get(decl$98, "kind") === "function")) {
+            let qkey$99 = map_get(decl$98, "qkey");
+            let $sc100$100 = false;
+            if ($mini_bool(map_has(reachable_map, qkey$99))) {
+                $sc100$100 = (!$mini_bool(map_has(emitted_fns, qkey$99)));
             }
-            if ($sc90$90) {
-                map_set(emitted_fns, qkey$89, true);
-                push_back(mir_functions, lower_function(ctx, map_get(functions_by_key, qkey$89)));
+            if ($sc100$100) {
+                map_set(emitted_fns, qkey$99, true);
+                push_back(mir_functions, lower_function(ctx, map_get(functions_by_key, qkey$99)));
             }
         }
-        d_i$71 = (d_i$71 + 1);
+        d_i$59 = (d_i$59 + 1);
     }
     let init_order = list_new();
     m = 0;
     while ((m < (order).length)) {
-        let canonical$92 = list_get(order, m);
-        let rec$93 = map_get(modules_map, canonical$92);
-        let body$94 = map_get(map_get(rec$93, "ast"), "body");
+        let canonical$102 = list_get(order, m);
+        let rec$103 = map_get(modules_map, canonical$102);
+        let body$104 = map_get(map_get(rec$103, "ast"), "body");
         let fn_ctx = map_new();
         map_set(fn_ctx, "local_count", 0);
         map_set(fn_ctx, "local_names", list_new());
         map_set(fn_ctx, "locals", map_new());
         map_set(fn_ctx, "is_init", true);
-        map_set(fn_ctx, "current_module", canonical$92);
+        map_set(fn_ctx, "current_module", canonical$102);
         let init_stmts = list_new();
-        let s$97 = 0;
-        while ((s$97 < (body$94).length)) {
-            let stmt$98 = list_get(body$94, s$97);
-            let kind$99 = map_get(stmt$98, "node_kind");
-            let $sc100$100 = false;
-            if ((kind$99 !== $mini_global($init_7, AST_FUNCTION, "AST_FUNCTION"))) {
-                $sc100$100 = (kind$99 !== $mini_global($init_5, AST_IMPORT, "AST_IMPORT"));
+        let s$107 = 0;
+        while ((s$107 < (body$104).length)) {
+            let stmt$108 = list_get(body$104, s$107);
+            let kind$109 = map_get(stmt$108, "node_kind");
+            let $sc110$110 = false;
+            if ((kind$109 !== $mini_global($init_7, AST_FUNCTION, "AST_FUNCTION"))) {
+                $sc110$110 = (kind$109 !== $mini_global($init_5, AST_IMPORT, "AST_IMPORT"));
             }
-            if ($sc100$100) {
-                lower_stmt(ctx, fn_ctx, stmt$98, init_stmts, true);
+            if ($sc110$110) {
+                let $sc111$111 = false;
+                if ((kind$109 === $mini_global($init_11, AST_BINDING, "AST_BINDING"))) {
+                    $sc111$111 = $mini_bool(map_get(stmt$108, "top_level"));
+                }
+                let $sc112$112 = false;
+                if ($sc111$111) {
+                    let $t113$113 = (canonical$102 + "::");
+                    $sc112$112 = (!$mini_bool(map_has(global_ids_by_key, ($t113$113 + map_get(stmt$108, "name")))));
+                }
+                let skip_const = $sc112$112;
+                if ((!skip_const)) {
+                    lower_stmt(ctx, fn_ctx, stmt$108, init_stmts, true);
+                }
             }
-            s$97 = (s$97 + 1);
+            s$107 = (s$107 + 1);
         }
         if (((init_stmts).length > 0)) {
             let init_name = ("$file_init_" + number_to_text(m));
             push_back(init_stmts, mir_return(mir_const("number", "0")));
             let init_fn = map_new();
             map_set(init_fn, "name", init_name);
-            map_set(init_fn, "canonical_module", canonical$92);
-            map_set(init_fn, "logical_module", map_get(rec$93, "logical_path"));
+            map_set(init_fn, "canonical_module", canonical$102);
+            map_set(init_fn, "logical_module", map_get(rec$103, "logical_path"));
             map_set(init_fn, "intrinsic_kind", "none");
             map_set(init_fn, "params", list_new());
             map_set(init_fn, "param_count", 0);
@@ -4757,28 +4804,28 @@ function emit_js_host_function_add(name = 0, definition = 0, keep_reference = 0,
     map_set(entry, "definition", definition);
     map_set(entry, "keep_reference", keep_reference);
     map_set(entry, "lowering", lowering);
-    map_set($mini_global($init_38, js_host_functions, "js_host_functions"), name, entry);
+    map_set($mini_global($init_41, js_host_functions, "js_host_functions"), name, entry);
     return 0;
 }
 function emit_js_host_bind_module(logical_module = 0, name = 0) {
-    map_set($mini_global($init_39, js_host_modules, "js_host_modules"), name, logical_module);
+    map_set($mini_global($init_42, js_host_modules, "js_host_modules"), name, logical_module);
     return 0;
 }
 function emit_js_host_overrides(ref_mode = 0) {
     let out = map_new();
-    let names = map_keys($mini_global($init_38, js_host_functions, "js_host_functions"));
+    let names = map_keys($mini_global($init_41, js_host_functions, "js_host_functions"));
     let i = 0;
     while ((i < (names).length)) {
         let name = list_get(names, i);
-        let entry = map_get($mini_global($init_38, js_host_functions, "js_host_functions"), name);
+        let entry = map_get($mini_global($init_41, js_host_functions, "js_host_functions"), name);
         let $sc6$6 = true;
         if ((!$mini_bool(ref_mode))) {
         } else {
             $sc6$6 = $mini_bool(map_get(entry, "keep_reference"));
         }
         if ($sc6$6) {
-            if ($mini_bool(map_has($mini_global($init_39, js_host_modules, "js_host_modules"), name))) {
-                map_set(out, ((map_get($mini_global($init_39, js_host_modules, "js_host_modules"), name) + "::") + name), true);
+            if ($mini_bool(map_has($mini_global($init_42, js_host_modules, "js_host_modules"), name))) {
+                map_set(out, ((map_get($mini_global($init_42, js_host_modules, "js_host_modules"), name) + "::") + name), true);
             } else {
                 map_set(out, name, true);
             }
@@ -4788,10 +4835,10 @@ function emit_js_host_overrides(ref_mode = 0) {
     return out;
 }
 function emit_js_host_lowering(logical_module = 0, name = 0, ref_mode = 0) {
-    if ((!$mini_bool(map_has($mini_global($init_38, js_host_functions, "js_host_functions"), name)))) {
+    if ((!$mini_bool(map_has($mini_global($init_41, js_host_functions, "js_host_functions"), name)))) {
         return "";
     }
-    let entry = map_get($mini_global($init_38, js_host_functions, "js_host_functions"), name);
+    let entry = map_get($mini_global($init_41, js_host_functions, "js_host_functions"), name);
     let $sc4$4 = false;
     if ($mini_bool(ref_mode)) {
         $sc4$4 = (!$mini_bool(map_get(entry, "keep_reference")));
@@ -4870,10 +4917,10 @@ function emit_js_bind_all_modules() {
     return 0;
 }
 function emit_js_host_function(logical_module = 0, name = 0, ref_mode = 0) {
-    if ((!$mini_bool(map_has($mini_global($init_38, js_host_functions, "js_host_functions"), name)))) {
+    if ((!$mini_bool(map_has($mini_global($init_41, js_host_functions, "js_host_functions"), name)))) {
         return list_new();
     }
-    let entry = map_get($mini_global($init_38, js_host_functions, "js_host_functions"), name);
+    let entry = map_get($mini_global($init_41, js_host_functions, "js_host_functions"), name);
     let $sc4$4 = false;
     if ($mini_bool(ref_mode)) {
         $sc4$4 = (!$mini_bool(map_get(entry, "keep_reference")));
@@ -5820,12 +5867,20 @@ function $file_init_20() {
     $init_37 = true;
     return 0;
 }
+function $file_init_21() {
+    HOST_SPECIAL_NAMES = host_special_names();
+    $init_38 = true;
+    CORE_MODULE_PREFIX = "core/";
+    $init_39 = true;
+    CORE_MODULE_PREFIX_LEN = 5;
+    $init_40 = true;
+    return 0;
+}
 function $file_init_22() {
     js_host_functions = map_new();
-    $init_38 = true;
+    $init_41 = true;
     js_host_modules = map_new();
-    $init_39 = true;
-    reference_mode = false;
+    $init_42 = true;
     return 0;
 }
 function $file_init_23() {
@@ -5947,6 +6002,7 @@ function $mini_main() {
     $file_init_13();
     $file_init_14();
     $file_init_20();
+    $file_init_21();
     $file_init_22();
     $file_init_23();
     $file_init_24();

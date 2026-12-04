@@ -6,6 +6,21 @@ num := import "core/number";
 str := import "core/text";
 val := import "core/value";
 
+JSON_HEX_DIGITS := 4;
+JSON_HEX_BASE := 16;
+JSON_HEX_LOWER := "0123456789abcdef";
+JSON_HEX_UPPER := "0123456789ABCDEF";
+JSON_DECIMAL_DIGITS := "0123456789";
+JSON_ASCII_BS := 8;
+JSON_ASCII_FF := 12;
+JSON_ASCII_CTRL_MAX := 32;
+JSON_SURROGATE_HIGH_MIN := 55296;
+JSON_SURROGATE_HIGH_MAX := 56319;
+JSON_SURROGATE_LOW_MIN := 56320;
+JSON_SURROGATE_LOW_MAX := 57343;
+JSON_SURROGATE_SHIFT := 1024;
+JSON_ASTRAL_BASE := 65536;
+
 /// Build a JSON parse result with the public two-field contract.
 fn result(ok, value) {
     result := map.new();
@@ -54,36 +69,83 @@ fn take(state, expected) {
 
 /// Return the numeric value of a hexadecimal digit.
 fn hex_value(character) {
-    digit := str.find("0123456789abcdef", character);
+    digit := str.find(JSON_HEX_LOWER, character);
     if digit >= 0 {
         return digit;
     }
-    digit = str.find("0123456789ABCDEF", character);
-    return digit;
+    return str.find(JSON_HEX_UPPER, character);
 }
 
 /// Parse four hexadecimal digits.
 fn hex4(state) {
     value := 0;
     count := 0;
-    while count < 4 {
+    while count < JSON_HEX_DIGITS {
         digit := hex_value(peek(state));
         if digit < 0 {
             fail(state);
             return 0;
         }
-        value = num.mul(value, 16) + digit;
+        value = num.mul(value, JSON_HEX_BASE) + digit;
         map.set(state, "position", map.get(state, "position") + 1);
         count = count + 1;
     }
     return value;
 }
 
+/// Decode a \uXXXX escape sequence (combining UTF-16 surrogate pairs when present).
+fn decode_unicode_escape(state) {
+    code := hex4(state);
+    if code >= JSON_SURROGATE_HIGH_MIN && code <= JSON_SURROGATE_HIGH_MAX && peek(state) == "\\"
+        && str.get(map.get(state, "text"), map.get(state, "position") + 1) == "u" {
+        map.set(state, "position", map.get(state, "position") + 2);
+        low := hex4(state);
+        if low >= JSON_SURROGATE_LOW_MIN && low <= JSON_SURROGATE_LOW_MAX {
+            code = JSON_ASTRAL_BASE + num.mul(code - JSON_SURROGATE_HIGH_MIN, JSON_SURROGATE_SHIFT)
+                + (low - JSON_SURROGATE_LOW_MIN);
+        } else {
+            fail(state);
+        }
+    }
+    return str.from_code(code);
+}
+
+/// Decode one escape character following a backslash inside a JSON string.
+fn decode_escape(state) {
+    escaped := peek(state);
+    map.set(state, "position", map.get(state, "position") + 1);
+    if escaped == "\"" || escaped == "\\" || escaped == "/" {
+        return escaped;
+    }
+    if escaped == "b" {
+        return str.from_code(JSON_ASCII_BS);
+    }
+    if escaped == "f" {
+        return str.from_code(JSON_ASCII_FF);
+    }
+    if escaped == "n" {
+        return "\n";
+    }
+    if escaped == "r" {
+        return "\r";
+    }
+    if escaped == "t" {
+        return "\t";
+    }
+    if escaped == "u" {
+        return decode_unicode_escape(state);
+    }
+    fail(state);
+    return "";
+}
+
 /// Parse one JSON string and return its decoded text.
 fn string(state) {
     take(state, "\"");
     parts := list.new();
-    while map.get(state, "ok") && map.get(state, "position") < str.length(map.get(state, "text")) {
+    text := map.get(state, "text");
+    size := str.length(text);
+    while map.get(state, "ok") && map.get(state, "position") < size {
         character := peek(state);
         if character == "\"" {
             map.set(state, "position", map.get(state, "position") + 1);
@@ -91,59 +153,9 @@ fn string(state) {
         }
         if character == "\\" {
             map.set(state, "position", map.get(state, "position") + 1);
-            escaped := peek(state);
-            map.set(state, "position", map.get(state, "position") + 1);
-            if escaped == "\"" {
-                list.set(parts, list.length(parts), "\"");
-            } else {
-                if escaped == "\\" {
-                    list.set(parts, list.length(parts), "\\");
-                } else {
-                    if escaped == "/" {
-                        list.set(parts, list.length(parts), "/");
-                    } else {
-                        if escaped == "b" {
-                            list.set(parts, list.length(parts), str.from_code(8));
-                        } else {
-                            if escaped == "f" {
-                                list.set(parts, list.length(parts), str.from_code(12));
-                            } else {
-                                if escaped == "n" {
-                                    list.set(parts, list.length(parts), "\n");
-                                } else {
-                                    if escaped == "r" {
-                                        list.set(parts, list.length(parts), "\r");
-                                    } else {
-                                        if escaped == "t" {
-                                            list.set(parts, list.length(parts), "\t");
-                                        } else {
-                                            if escaped == "u" {
-                                                code := hex4(state);
-                                                if code >= 55296 && code <= 56319 && peek(state) == "\\"
-                                                    && str.get(map.get(state, "text"), map.get(state, "position") + 1)
-                                                    == "u" {
-                                                    map.set(state, "position", map.get(state, "position") + 2);
-                                                    low := hex4(state);
-                                                    if low >= 56320 && low <= 57343 {
-                                                        code = 65536 + num.mul(code - 55296, 1024) + (low - 56320);
-                                                    } else {
-                                                        fail(state);
-                                                    }
-                                                }
-                                                list.set(parts, list.length(parts), str.from_code(code));
-                                            } else {
-                                                fail(state);
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            list.push_back(parts, decode_escape(state));
         } else {
-            list.set(parts, list.length(parts), character);
+            list.push_back(parts, character);
             map.set(state, "position", map.get(state, "position") + 1);
         }
     }
@@ -157,11 +169,11 @@ fn number(state) {
     if peek(state) == "-" {
         map.set(state, "position", map.get(state, "position") + 1);
     }
-    if str.find("0123456789", peek(state)) < 0 {
+    if str.find(JSON_DECIMAL_DIGITS, peek(state)) < 0 {
         fail(state);
         return 0;
     }
-    while str.find("0123456789", peek(state)) >= 0 {
+    while str.find(JSON_DECIMAL_DIGITS, peek(state)) >= 0 {
         map.set(state, "position", map.get(state, "position") + 1);
     }
     if peek(state) == "." || peek(state) == "e" || peek(state) == "E" {
@@ -171,39 +183,9 @@ fn number(state) {
     return num.from_text(str.slice(map.get(state, "text"), start, map.get(state, "position")));
 }
 
-/// Compare JSON object keys by Unicode scalar values.
-fn key_before(left, right) {
-    position := 0;
-    left_size := str.length(left);
-    right_size := str.length(right);
-    while position < left_size && position < right_size {
-        left_code := str.to_code(left, position);
-        right_code := str.to_code(right, position);
-        if left_code != right_code {
-            return left_code < right_code;
-        }
-        position = position + 1;
-    }
-    return left_size < right_size;
-}
-
 /// Return JSON keys sorted by Unicode scalar values.
 fn sorted_keys(keys) {
-    result := list.copy(keys);
-    position := 0;
-    while position < list.length(result) {
-        cursor := position + 1;
-        while cursor < list.length(result) {
-            if key_before(list.get(result, cursor), list.get(result, position)) {
-                hold := list.get(result, position);
-                list.set(result, position, list.get(result, cursor));
-                list.set(result, cursor, hold);
-            }
-            cursor = cursor + 1;
-        }
-        position = position + 1;
-    }
-    return result;
+    return list.sorted_text(keys);
 }
 
 /// Parse one JSON array.
@@ -262,6 +244,17 @@ fn object(state) {
     return result;
 }
 
+/// Consume keyword at the current position if it matches in O(len(keyword)) time.
+fn match_keyword(state, keyword) {
+    pos := map.get(state, "position");
+    size := str.length(keyword);
+    if str.slice(map.get(state, "text"), pos, pos + size) == keyword {
+        map.set(state, "position", pos + size);
+        return true;
+    }
+    return false;
+}
+
 /// Parse one JSON value.
 fn parse_node(state) {
     skip(state);
@@ -275,40 +268,16 @@ fn parse_node(state) {
     if character == "{" {
         return object(state);
     }
-    if character == "-" || str.find("0123456789", character) >= 0 {
+    if character == "-" || str.find(JSON_DECIMAL_DIGITS, character) >= 0 {
         return number(state);
     }
-    if str.starts_with(
-        str.slice(
-            map.get(state, "text"),
-            map.get(state, "position"),
-            str.length(map.get(state, "text"))
-        ),
-        "true"
-    ) {
-        map.set(state, "position", map.get(state, "position") + 4);
+    if match_keyword(state, "true") {
         return true;
     }
-    if str.starts_with(
-        str.slice(
-            map.get(state, "text"),
-            map.get(state, "position"),
-            str.length(map.get(state, "text"))
-        ),
-        "false"
-    ) {
-        map.set(state, "position", map.get(state, "position") + 5);
+    if match_keyword(state, "false") {
         return false;
     }
-    if str.starts_with(
-        str.slice(
-            map.get(state, "text"),
-            map.get(state, "position"),
-            str.length(map.get(state, "text"))
-        ),
-        "null"
-    ) {
-        map.set(state, "position", map.get(state, "position") + 4);
+    if match_keyword(state, "null") {
         return 0;
     }
     fail(state);
@@ -336,57 +305,47 @@ fn parse_node(state) {
     return result(true, value);
 }
 
+/// Escape a single Unicode scalar for inclusion inside a JSON string literal.
+fn escape_char(character) {
+    if character == "\"" {
+        return "\\\"";
+    }
+    if character == "\\" {
+        return "\\\\";
+    }
+    if character == "\n" {
+        return "\\n";
+    }
+    if character == "\r" {
+        return "\\r";
+    }
+    if character == "\t" {
+        return "\\t";
+    }
+    code := str.to_code(character, 0);
+    if code == JSON_ASCII_BS {
+        return "\\b";
+    }
+    if code == JSON_ASCII_FF {
+        return "\\f";
+    }
+    if code < JSON_ASCII_CTRL_MAX {
+        return "\\u00" + str.get(JSON_HEX_LOWER, num.div(code, JSON_HEX_BASE))
+            + str.get(JSON_HEX_LOWER, num.mod(code, JSON_HEX_BASE));
+    }
+    return character;
+}
+
 /// Escape one JSON string.
 fn escape(text) {
     parts := list.of("\"");
     position := 0;
-    while position < str.length(text) {
-        character := str.get(text, position);
-        if character == "\"" {
-            list.set(parts, list.length(parts), "\\\"");
-        } else {
-            if character == "\\" {
-                list.set(parts, list.length(parts), "\\\\");
-            } else {
-                if str.to_code(character, 0) == 8 {
-                    list.set(parts, list.length(parts), "\\b");
-                } else {
-                    if str.to_code(character, 0) == 12 {
-                        list.set(parts, list.length(parts), "\\f");
-                    } else {
-                        if character == "\n" {
-                            list.set(parts, list.length(parts), "\\n");
-                        } else {
-                            if character == "\r" {
-                                list.set(parts, list.length(parts), "\\r");
-                            } else {
-                                if character == "\t" {
-                                    list.set(parts, list.length(parts), "\\t");
-                                } else {
-                                    if str.to_code(character, 0) < 32 {
-                                        code := str.to_code(character, 0);
-                                        digits := "0123456789abcdef";
-                                        list.set(
-                                            parts,
-                                            list.length(parts),
-                                            "\\u00" + str.get(digits, num.div(code, 16)) + str.get(
-                                                digits,
-                                                num.mod(code, 16)
-                                            )
-                                        );
-                                    } else {
-                                        list.set(parts, list.length(parts), character);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    size := str.length(text);
+    while position < size {
+        list.push_back(parts, escape_char(str.get(text, position)));
         position = position + 1;
     }
-    list.set(parts, list.length(parts), "\"");
+    list.push_back(parts, "\"");
     return list.join("", parts);
 }
 
