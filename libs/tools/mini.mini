@@ -29,9 +29,44 @@ fn mini_compiler(root) {
     return map_get(result_get_value(parsed), "entry");
 }
 
+/// Return the sibling native binary directory when running as a native C11 CLI executable, else "".
+fn mini_native_bin_dir() {
+    script := process_script_path();
+    if text_ends_with(script, ".js") {
+        return "";
+    }
+    exec_path := process_exec_path();
+    if exec_path == "" {
+        return "";
+    }
+    exec_dir := path_parent(path_normalize(exec_path));
+    if path_is_file(path_join(exec_dir, "compile")) {
+        return exec_dir;
+    }
+    return "";
+}
+
+/// Spawn a native sibling binary in the caller's current working directory.
+fn mini_spawn_native(bin_path, args) {
+    options := map_new();
+    map_set(options, "command", bin_path);
+    map_set(options, "arguments", args);
+    map_set(options, "mode", "inherit");
+    return map_get(process_spawn(options), "status");
+}
+
 /// Return the version registry.
 fn mini_versions(root) {
     path := path_join(root, "config/versions.json");
+    if !path_is_exists(path) {
+        native_dir := mini_native_bin_dir();
+        if native_dir != "" {
+            alt := path_join(path_parent(native_dir), "config/versions.json");
+            if path_is_exists(alt) {
+                path = alt;
+            }
+        }
+    }
     if !path_is_exists(path) {
         io_write_error("cannot read " + path + "\n");
         process_exit(1);
@@ -114,7 +149,11 @@ fn mini_run_project_tests(root, args) {
         return 0;
     }
     entries := directory_list("test");
-    compiler := path_join(root, mini_compiler(root));
+    native_dir := mini_native_bin_dir();
+    compiler := "";
+    if native_dir == "" {
+        compiler = path_join(root, mini_compiler(root));
+    }
     passed := 0;
     total := 0;
     i := 0;
@@ -123,7 +162,12 @@ fn mini_run_project_tests(root, args) {
         if text_ends_with(entry, ".test.mini") && (filter == "" || text_find(entry, filter) >= 0) {
             total = total + 1;
             test_path := path_join("test", entry);
-            status := mini_spawn_cwd(root, "dist/run.js", list_of(compiler, test_path));
+            status := 0;
+            if native_dir != "" {
+                status = mini_spawn_native(path_join(native_dir, "mini-eval"), list_of(test_path));
+            } else {
+                status = mini_spawn_cwd(root, "dist/run.js", list_of(compiler, test_path));
+            }
             if status == 0 {
                 passed = passed + 1;
             } else {
@@ -164,7 +208,11 @@ fn mini_help() {
 
 /// Run a selected command and return its status.
 fn mini_command(root, command, args) {
+    native_dir := mini_native_bin_dir();
     if command == "new" {
+        if native_dir != "" {
+            return mini_spawn_native(path_join(native_dir, "new"), args);
+        }
         return mini_spawn_cwd(root, "dist/new.js", args);
     }
     if command == "build" {
@@ -174,6 +222,9 @@ fn mini_command(root, command, args) {
         return mini_spawn(root, "dist/ci.js", args);
     }
     if command == "check" {
+        if native_dir != "" {
+            return mini_spawn_native(path_join(native_dir, "check-source"), args);
+        }
         if list_length(args) == 0 && mini_is_external_project() {
             return mini_spawn_cwd(root, "dist/check-source.js", args);
         }
@@ -183,9 +234,15 @@ fn mini_command(root, command, args) {
         return mini_spawn_cwd(root, "dist/check-source.js", args);
     }
     if command == "format" {
+        if native_dir != "" {
+            return mini_spawn_native(path_join(native_dir, "format"), args);
+        }
         return mini_spawn_cwd(root, "dist/format.js", args);
     }
     if command == "run" {
+        if native_dir != "" {
+            return mini_spawn_native(path_join(native_dir, "mini-eval"), args);
+        }
         run_args := list_of(path_join(root, mini_compiler(root)));
         position := 0;
         while position < list_length(args) {
@@ -195,10 +252,13 @@ fn mini_command(root, command, args) {
         return mini_spawn_cwd(root, "dist/run.js", run_args);
     }
     if command == "repl" {
+        if native_dir != "" {
+            return mini_spawn_native(path_join(native_dir, "repl"), args);
+        }
         return mini_spawn_cwd(root, "dist/repl.js", args);
     }
     if command == "test" {
-        if mini_is_external_project() {
+        if native_dir != "" || mini_is_external_project() {
             return mini_run_project_tests(root, args);
         }
         return mini_spawn(root, "dist/test.js", args);
@@ -221,10 +281,16 @@ fn mini_command(root, command, args) {
             || list_get(args, 0) == "--dump-ir" || list_get(args, 0) == "--dump-ir=pre-opt"
             || list_get(args, 0) == "--dump-ir=post-opt" || list_get(args, 0) == "--dump-code"
             || list_get(args, 0) == "--export-docs") {
+            if native_dir != "" {
+                return mini_spawn_native(path_join(native_dir, "compile"), args);
+            }
             return mini_spawn_cwd(root, mini_compiler(root), args);
         }
         if list_length(args) > 0 && list_get(args, 0) == "--tokens" {
             token_args := list_of("tokens", list_get(args, 1));
+            if native_dir != "" {
+                return mini_spawn_native(path_join(native_dir, "compile"), token_args);
+            }
             return mini_spawn_cwd(root, mini_compiler(root), token_args);
         }
         target := "js";
@@ -304,7 +370,12 @@ fn mini_command(root, command, args) {
         }
         list_push_back(compile_args, source);
         list_push_back(compile_args, output);
-        status := mini_spawn_cwd(root, mini_compiler(root), compile_args);
+        status := 0;
+        if native_dir != "" {
+            status = mini_spawn_native(path_join(native_dir, "compile"), compile_args);
+        } else {
+            status = mini_spawn_cwd(root, mini_compiler(root), compile_args);
+        }
         if status == 0 && target == "js" && text_starts_with(file_read(source), "#!") {
             chmod_args := list_of("755", output);
             process_capture("chmod", chmod_args, "", list_new());

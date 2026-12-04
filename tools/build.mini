@@ -1,18 +1,36 @@
 #!/usr/bin/env node
 import "core/io";
 import "core/list";
+import "util/path";
 import "util/project";
 import "tools/build";
 import "core/process";
 
 /// Parse arguments and build or check generated artifacts.
 fn main(args) {
-    if list_length(args) > 1 || (list_length(args) == 1 && list_get(args, 0) != "--check") {
-        io_write_error("usage: dist/build.js [--check]\n");
-        process_exit(1);
+    if list_length(args) == 0 {
+        build_run(project_root(), false);
+        return 0;
     }
-    check := list_length(args) == 1;
-    build_run(project_root(), check);
+    first := list_get(args, 0);
+    if list_length(args) == 1 && first == "--check" {
+        build_run(project_root(), true);
+        return 0;
+    }
+    if first == "--native" {
+        root := project_root();
+        out_dir := path_join(root, "dist/native");
+        if list_length(args) == 3 && list_get(args, 1) == "--out" {
+            out_dir = list_get(args, 2);
+        } else if list_length(args) != 1 {
+            io_write_error("usage: dist/build.js [--check | --native [--out DIR]]\n");
+            process_exit(1);
+        }
+        build_native(root, out_dir);
+        return 0;
+    }
+    io_write_error("usage: dist/build.js [--check | --native [--out DIR]]\n");
+    process_exit(1);
     return 0;
 }
 

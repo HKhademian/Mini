@@ -131,6 +131,63 @@ fn build_check(root) {
     return 0;
 }
 
+/// Compile one Mini CLI tool into a native -O3 C11 executable at out_bin.
+fn build_native_tool(root, compiler, source, out_bin) {
+    work := path_temp_directory();
+    c_path := path_join(work, "tool.c");
+    compile_args := list_of(compiler, "--target", "c", path_join(root, source), c_path);
+    compiled := process_capture("node", compile_args, root, list_new());
+    if map_get(compiled, "status") != 0 {
+        path_remove(work);
+        build_fail(source + " C emission failed:\n" + text_from_bytes(map_get(compiled, "stderr")));
+    }
+    cc_args := list_of("-std=c11", "-O3", c_path, "-o", out_bin);
+    built := process_capture("cc", cc_args, root, list_new());
+    if map_get(built, "status") != 0 {
+        path_remove(work);
+        build_fail(source + " C build failed:\n" + text_from_bytes(map_get(built, "stderr")));
+    }
+    path_remove(work);
+    return 0;
+}
+
+/// Build a self-contained zero-Node native CLI bundle in out_dir (bin/, libs/, config/).
+fn build_native(root, out_dir) {
+    compiler := build_compiler(root);
+    bin_dir := path_join(out_dir, "bin");
+    config_dir := path_join(out_dir, "config");
+    libs_dst := path_join(out_dir, "libs");
+    directory_create(bin_dir);
+    directory_create(config_dir);
+    if path_is_exists(libs_dst) {
+        path_remove(libs_dst);
+    }
+    path_copy(path_join(root, "libs"), libs_dst);
+    file_write(path_join(config_dir, "versions.json"), file_read(path_join(root, "config/versions.json")));
+
+    specs := list_of(
+        list_of("tools/compiler.mini", "compile"),
+        list_of("tools/check-source.mini", "check-source"),
+        list_of("tools/format.mini", "format"),
+        list_of("tools/repl.mini", "repl"),
+        list_of("tools/new.mini", "new"),
+        list_of("tools/minivm.mini", "minivm"),
+        list_of("tools/mini-eval.mini", "mini-eval"),
+        list_of("tools/lang-server.mini", "mini-lang-server"),
+        list_of("tools/mini.mini", "mini")
+    );
+    i := 0;
+    while i < list_length(specs) {
+        spec := list_get(specs, i);
+        src := list_get(spec, 0);
+        name := list_get(spec, 1);
+        build_native_tool(root, compiler, src, path_join(bin_dir, name));
+        i = i + 1;
+    }
+    io_write("Native CLI built in " + out_dir + "/bin/mini\n");
+    return 0;
+}
+
 /// Run the build or check mode.
 fn build_run(root, check) {
     if check {
