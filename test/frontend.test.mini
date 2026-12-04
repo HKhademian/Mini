@@ -1,10 +1,9 @@
 /// Verify pure library-first compiler frontend: MiniLex, MiniAST, MiniModules, MiniCheck.
 
-io := import "core/io";
 list := import "core/list";
 map := import "core/map";
-process := import "core/process";
 text := import "core/text";
+assert := import "util/assert";
 ast := import "mini/compiler/ast";
 diag := import "mini/compiler/diagnostic";
 lexer := import "mini/compiler/lexer";
@@ -12,31 +11,14 @@ parser := import "mini/compiler/parser";
 modules := import "mini/compiler/modules";
 check := import "mini/compiler/check";
 
-fn fail_test(message) {
-    io.write_error("FAIL: " + message + "\n");
-    process.exit(1);
-    return 0;
-}
-
-fn assert_true(cond, message) {
-    if !cond {
-        fail_test(message);
-    }
-    return 0;
-}
-
-fn assert_eq(actual, expected, message) {
-    if actual != expected {
-        fail_test(message + " (got '" + actual + "', expected '" + expected + "')");
-    }
-    return 0;
-}
-
 fn main() {
     // 1. Pure non-exiting lexer collects multiple diagnostics without crashing.
     bad_lex := lexer.lex_tokenize_result("x := @;\ny := $;\n", "bad.mini", false);
-    assert_true(!map.get(bad_lex, "ok"), "bad lex should fail");
-    assert_true(list.length(map.get(bad_lex, "diagnostics")) == 2, "lexer collects both bad characters");
+    assert.ok(!map.get(bad_lex, "ok"), "bad lex should fail");
+    assert.ok(
+        list.length(map.get(bad_lex, "diagnostics")) == 2,
+        "lexer collects both bad characters"
+    );
 
     // 2. Pure in-memory module loading with zero disk access (browser/LSP VFS).
     sources := map.new();
@@ -56,23 +38,23 @@ fn main() {
     map.set(opts, "display_name", "main.mini");
 
     loaded := modules.modules_load("app/main.mini", sources, opts);
-    assert_true(map.get(loaded, "ok"), "in-memory modules_load succeeds");
+    assert.ok(map.get(loaded, "ok"), "in-memory modules_load succeeds");
     program := map.get(loaded, "program");
     order := map.get(program, "order");
-    assert_true(list.length(order) == 2, "two modules in postorder");
-    assert_eq(list.get(order, 0), "libs/demo/math.mini", "dependency comes first");
-    assert_eq(list.get(order, 1), "app/main.mini", "entry comes second");
+    assert.ok(list.length(order) == 2, "two modules in postorder");
+    assert.eq(list.get(order, 0), "libs/demo/math.mini", "dependency comes first");
+    assert.eq(list.get(order, 1), "app/main.mini", "entry comes second");
 
     decl_index := map.get(program, "decl_index");
     fns := map.get(decl_index, "functions_by_key");
     demo_add_info := map.get(fns, "libs/demo/math.mini::demo_add");
     demo_hard_info := map.get(fns, "libs/demo/math.mini::demo_hard");
     run_info := map.get(fns, "app/main.mini::run");
-    assert_eq(map.get(demo_add_info, "intrinsic_kind"), "soft", "soft intrinsic kind");
-    assert_eq(map.get(demo_hard_info, "intrinsic_kind"), "hard", "hard intrinsic kind");
-    assert_eq(map.get(run_info, "intrinsic_kind"), "none", "ordinary fn kind");
-    assert_eq(map.get(demo_add_info, "logical_module"), "demo/math", "logical module path");
-    assert_eq(
+    assert.eq(map.get(demo_add_info, "intrinsic_kind"), "soft", "soft intrinsic kind");
+    assert.eq(map.get(demo_hard_info, "intrinsic_kind"), "hard", "hard intrinsic kind");
+    assert.eq(map.get(run_info, "intrinsic_kind"), "none", "ordinary fn kind");
+    assert.eq(map.get(demo_add_info, "logical_module"), "demo/math", "logical module path");
+    assert.eq(
         list.get(map.get(demo_add_info, "doc"), 0),
         "Math helpers.",
         "attached doc prose"
@@ -80,19 +62,19 @@ fn main() {
 
     // 3. Semantic checker & symbol/definition/hover queries.
     checked_res := check.check_program(program, map.new());
-    assert_true(map.get(checked_res, "ok"), "valid program checks cleanly");
+    assert.ok(map.get(checked_res, "ok"), "valid program checks cleanly");
     checked := map.get(checked_res, "checked");
     main_symbols := check.check_symbols(checked, "app/main.mini");
-    assert_true(list.length(main_symbols) == 2, "two top-level symbols in app/main.mini");
+    assert.ok(list.length(main_symbols) == 2, "two top-level symbols in app/main.mini");
 
     main_src := map.get(sources, "app/main.mini");
     call_offset := text.find(main_src, "demo_add(v");
     def := check.check_definition_at(checked, "app/main.mini", call_offset);
-    assert_true(def != 0, "definition resolves across modules");
-    assert_eq(map.get(def, "canonical_module"), "libs/demo/math.mini", "definition module");
+    assert.ok(def != 0, "definition resolves across modules");
+    assert.eq(map.get(def, "canonical_module"), "libs/demo/math.mini", "definition module");
     hover := check.check_hover_at(checked, "app/main.mini", call_offset);
-    assert_true(hover != 0, "hover resolves across modules");
-    assert_eq(map.get(hover, "signature"), "#intrinsic fn demo_add(a, b)", "hover signature");
+    assert.ok(hover != 0, "hover resolves across modules");
+    assert.eq(map.get(hover, "signature"), "#intrinsic fn demo_add(a, b)", "hover signature");
 
     // 4. Multi-diagnostics & condition parentheses warning.
     err_sources := map.new();
@@ -102,23 +84,31 @@ fn main() {
         "if (true) {\n    x := 1 + \"a\";\n    y := !1;\n}\n"
     );
     err_loaded := modules.modules_load("err.mini", err_sources, opts);
-    assert_true(map.get(err_loaded, "ok"), "syntax parses cleanly");
+    assert.ok(map.get(err_loaded, "ok"), "syntax parses cleanly");
     err_checked := check.check_program(map.get(err_loaded, "program"), map.new());
-    assert_true(!map.get(err_checked, "ok"), "checker catches semantic errors");
+    assert.ok(!map.get(err_checked, "ok"), "checker catches semantic errors");
     diags := map.get(err_checked, "diagnostics");
-    assert_true(list.length(diags) == 3, "checker collects 1 warning + 2 errors in one pass");
-    assert_eq(map.get(list.get(diags, 0), "severity"), diag.DIAG_WARNING, "first diagnostic is warning");
-    assert_eq(
+    assert.ok(list.length(diags) == 3, "checker collects 1 warning + 2 errors in one pass");
+    assert.eq(
+        map.get(list.get(diags, 0), "severity"),
+        diag.DIAG_WARNING,
+        "first diagnostic is warning"
+    );
+    assert.eq(
         map.get(list.get(diags, 0), "message"),
         "unnecessary condition parentheses",
         "paren warning"
     );
-    assert_eq(
+    assert.eq(
         map.get(list.get(diags, 1), "message"),
         "+ needs two numbers or two texts",
         "mixed plus error"
     );
-    assert_eq(map.get(list.get(diags, 2), "message"), "! needs a boolean", "boolean not error");
+    assert.eq(
+        map.get(list.get(diags, 2), "message"),
+        "! needs a boolean",
+        "boolean not error"
+    );
 
     // 5. Function length, symbol count, and undocumented lint warnings.
     lint_sources := map.new();
@@ -128,28 +118,34 @@ fn main() {
         "fn big(a) {\n    x := a + 1;\n    y := x + 2;\n    z := y + 3;\n    return z;\n}\n"
     );
     lint_loaded := modules.modules_load("lint.mini", lint_sources, opts);
-    assert_true(map.get(lint_loaded, "ok"), "lint source loads");
+    assert.ok(map.get(lint_loaded, "ok"), "lint source loads");
     lint_opts := map.new();
     map.set(lint_opts, "warn", true);
     map.set(lint_opts, "max_fn_lines", 3);
     map.set(lint_opts, "max_fn_symbols", 10);
     map.set(lint_opts, "warn_undocumented", true);
     lint_checked := check.check_program(map.get(lint_loaded, "program"), lint_opts);
-    assert_true(map.get(lint_checked, "ok"), "lint warnings do not fail semantic check");
+    assert.ok(map.get(lint_checked, "ok"), "lint warnings do not fail semantic check");
     lint_diags := map.get(lint_checked, "diagnostics");
-    assert_true(list.length(lint_diags) == 3, "emits undocumented, line-length, and symbol-count warnings");
-    assert_eq(
+    assert.ok(
+        list.length(lint_diags) == 3,
+        "emits undocumented, line-length, and symbol-count warnings"
+    );
+    assert.eq(
         map.get(list.get(lint_diags, 0), "message"),
         "function 'big' is missing a /// doc comment",
         "undocumented warning"
     );
-    assert_eq(
+    assert.eq(
         map.get(list.get(lint_diags, 1), "message"),
         "function 'big' is too long (6 lines, max 3)",
         "line threshold warning"
     );
-    assert_true(
-        text.starts_with(map.get(list.get(lint_diags, 2), "message"), "function 'big' is too complex ("),
+    assert.ok(
+        text.starts_with(
+            map.get(list.get(lint_diags, 2), "message"),
+            "function 'big' is too complex ("
+        ),
         "symbol threshold warning"
     );
 
@@ -160,7 +156,7 @@ fn main() {
     map.set(off_opts, "max_fn_symbols", 0);
     map.set(off_opts, "warn_undocumented", false);
     off_checked := check.check_program(map.get(lint_loaded, "program"), off_opts);
-    assert_true(
+    assert.ok(
         list.length(map.get(off_checked, "diagnostics")) == 0,
         "zero thresholds disable lint warnings"
     );

@@ -1,10 +1,9 @@
 /// Verify Stage 3 MiniIR lowering, Selective ANF, validation, and .mir serialization.
 
-io := import "core/io";
 list := import "core/list";
 map := import "core/map";
-process := import "core/process";
 text := import "core/text";
+assert := import "util/assert";
 modules := import "mini/compiler/modules";
 check := import "mini/compiler/check";
 mir := import "mini/compiler/mir";
@@ -12,19 +11,6 @@ lower := import "mini/compiler/lower";
 opt := import "mini/compiler/opt";
 bytecode := import "mini/vm/bytecode";
 vm := import "mini/vm/vm";
-
-fn fail_test(msg) {
-    io.write_error("FAIL: " + msg + "\n");
-    process.exit(1);
-    return 0;
-}
-
-fn assert_true(cond, msg) {
-    if !cond {
-        fail_test(msg);
-    }
-    return 0;
-}
 
 fn main() {
     sources := map.new();
@@ -43,9 +29,9 @@ fn main() {
     map.set(opts, "libs_root", "libs");
     map.set(opts, "display_name", "app.mini");
     loaded := modules.modules_load("app.mini", sources, opts);
-    assert_true(map.get(loaded, "ok"), "modules_load ok");
+    assert.ok(map.get(loaded, "ok"), "modules_load ok");
     checked := check.check_program(map.get(loaded, "program"), map.new());
-    assert_true(map.get(checked, "ok"), "check_program ok");
+    assert.ok(map.get(checked, "ok"), "check_program ok");
 
     // 1. Lower with soft override enabled -> demo_soft is host call, unused_dead pruned.
     overrides := map.new();
@@ -55,11 +41,11 @@ fn main() {
     map.set(lopts, "host_overrides", overrides);
     ir := lower.lower_program(map.get(checked, "checked"), lopts);
     val := mir.mir_validate(ir);
-    assert_true(map.get(val, "ok"), "mir_validate ok");
+    assert.ok(map.get(val, "ok"), "mir_validate ok");
 
     // Block-scoped local_only must NOT appear in globals (only g and res).
     globals := map.get(ir, "globals");
-    assert_true(list.length(globals) == 2, "only depth-0 globals in globals list");
+    assert.ok(list.length(globals) == 2, "only depth-0 globals in globals list");
 
     // Dead function unused_dead must be pruned; demo_soft is host so not in functions.
     fns := map.get(ir, "functions");
@@ -80,14 +66,14 @@ fn main() {
         }
         i = i + 1;
     }
-    assert_true(!has_dead, "dead function pruned");
-    assert_true(!has_soft, "soft override omitted when host override active");
-    assert_true(has_check_loop, "reachable function kept");
+    assert.ok(!has_dead, "dead function pruned");
+    assert.ok(!has_soft, "soft override omitted when host override active");
+    assert.ok(has_check_loop, "reachable function kept");
 
     // 2. Lower with --reference -> demo_soft Mini body IS included.
     map.set(lopts, "reference", true);
     ir_ref := lower.lower_program(map.get(checked, "checked"), lopts);
-    assert_true(map.get(mir.mir_validate(ir_ref), "ok"), "reference mir_validate ok");
+    assert.ok(map.get(mir.mir_validate(ir_ref), "ok"), "reference mir_validate ok");
     ref_fns := map.get(ir_ref, "functions");
     has_soft_ref := false;
     i = 0;
@@ -97,19 +83,19 @@ fn main() {
         }
         i = i + 1;
     }
-    assert_true(has_soft_ref, "reference mode lowers soft intrinsic Mini body");
+    assert.ok(has_soft_ref, "reference mode lowers soft intrinsic Mini body");
 
     // 3. Round-trip .mir serialization & readable mir_format.
     serialized := mir.mir_serialize(ir);
     deser := mir.mir_deserialize(serialized);
-    assert_true(map.get(deser, "ok"), "mir_deserialize ok");
-    assert_true(
+    assert.ok(map.get(deser, "ok"), "mir_deserialize ok");
+    assert.ok(
         mir.mir_serialize(map.get(deser, "program")) == serialized,
         "round-trip serialization deterministic"
     );
     formatted := mir.mir_format(ir);
-    assert_true(text.find(formatted, "fn check_loop(n)") >= 0, "mir_format renders function");
-    assert_true(text.find(formatted, "break_unless") >= 0, "mir_format renders while prelude");
+    assert.ok(text.find(formatted, "fn check_loop(n)") >= 0, "mir_format renders function");
+    assert.ok(text.find(formatted, "break_unless") >= 0, "mir_format renders while prelude");
 
     // 4. Stage S2: MiniIR semantic optimizer (constant folding, DCE, dead-branch, temp folding).
     opt_sources := map.new();
@@ -119,17 +105,17 @@ fn main() {
         "fn calc(x) {\n    a := 10 + 20 - 5;\n    s := \"hi\" + \" \" + \"mini\";\n    if false {\n        return 999;\n    }\n    if true {\n        while false {\n            a = a + 1;\n        }\n        return a + x;\n    }\n    dead := 1234;\n    return dead;\n}\nres := calc(17);\n"
     );
     opt_loaded := modules.modules_load("opt_case.mini", opt_sources, opts);
-    assert_true(map.get(opt_loaded, "ok"), "opt_case load ok");
+    assert.ok(map.get(opt_loaded, "ok"), "opt_case load ok");
     opt_checked := check.check_program(map.get(opt_loaded, "program"), map.new());
     opt_pre := lower.lower_program(map.get(opt_checked, "checked"), map.new());
     opt_post := opt.mir_optimize(opt_pre);
-    assert_true(map.get(mir.mir_validate(opt_post), "ok"), "mir_optimize output validates");
+    assert.ok(map.get(mir.mir_validate(opt_post), "ok"), "mir_optimize output validates");
     opt_fmt := mir.mir_format(opt_post);
-    assert_true(text.find(opt_fmt, "25") >= 0, "10 + 20 - 5 folded to 25");
-    assert_true(text.find(opt_fmt, "\"hi mini\"") >= 0, "constant text folded");
-    assert_true(text.find(opt_fmt, "999") < 0, "dead if-false branch pruned");
-    assert_true(text.find(opt_fmt, "1234") < 0, "post-return dead code pruned");
-    assert_true(text.find(opt_fmt, "while") < 0, "dead while-false loop pruned");
+    assert.ok(text.find(opt_fmt, "25") >= 0, "10 + 20 - 5 folded to 25");
+    assert.ok(text.find(opt_fmt, "\"hi mini\"") >= 0, "constant text folded");
+    assert.ok(text.find(opt_fmt, "999") < 0, "dead if-false branch pruned");
+    assert.ok(text.find(opt_fmt, "1234") < 0, "post-return dead code pruned");
+    assert.ok(text.find(opt_fmt, "while") < 0, "dead while-false loop pruned");
 
     // 5. Differential execution parity (pre-opt vs post-opt) including side-effecting call order f(a(), b()).
     eval_sources := map.new();
@@ -139,7 +125,7 @@ fn main() {
         "log := \"\";\nfn step(tag, val) {\n    log = log + tag;\n    return val;\n}\nfn combine(x, y) {\n    return x + y;\n}\nr := combine(step(\"A\", 10), step(\"B\", 32));\n"
     );
     eval_loaded := modules.modules_load("eval_order.mini", eval_sources, opts);
-    assert_true(map.get(eval_loaded, "ok"), "eval_order load ok");
+    assert.ok(map.get(eval_loaded, "ok"), "eval_order load ok");
     eval_checked := check.check_program(map.get(eval_loaded, "program"), map.new());
     eval_pre := lower.lower_program(map.get(eval_checked, "checked"), map.new());
     eval_post := opt.mir_optimize(eval_pre);
@@ -147,9 +133,12 @@ fn main() {
     vm.minivm_run_budgeted(vm_pre, -1, 0);
     vm_post := vm.minivm_init(bytecode.minicode_compile(eval_post), list.new(), map.new());
     vm.minivm_run_budgeted(vm_post, -1, 0);
-    assert_true(list.get(map.get(vm_pre, "globals"), 0) == "AB", "pre-opt eval order AB");
-    assert_true(list.get(map.get(vm_post, "globals"), 0) == "AB", "post-opt eval order preserved AB");
-    assert_true(list.get(map.get(vm_post, "globals"), 1) == 42, "post-opt result preserved 42");
+    assert.ok(list.get(map.get(vm_pre, "globals"), 0) == "AB", "pre-opt eval order AB");
+    assert.ok(
+        list.get(map.get(vm_post, "globals"), 0) == "AB",
+        "post-opt eval order preserved AB"
+    );
+    assert.ok(list.get(map.get(vm_post, "globals"), 1) == 42, "post-opt result preserved 42");
 
     // 6. Faulting non-boolean condition (if 1) must NOT be folded away.
     fault_sources := map.new();
@@ -159,8 +148,9 @@ fn main() {
     fault_opt := opt.mir_optimize(lower.lower_program(map.get(fault_checked, "checked"), map.new()));
     trap_opts := map.new();
     map.set(trap_opts, "trap_errors", true);
-    fault_res := vm.minivm_run_with_options(bytecode.minicode_compile(fault_opt), list.new(), trap_opts);
-    assert_true(
+    fault_res := vm.minivm_run_with_options(bytecode.minicode_compile(fault_opt), list.new(),
+        trap_opts);
+    assert.ok(
         map.get(fault_res, "ok") == false && map.get(fault_res, "reason") == "error",
         "if 1 fault preserved"
     );
@@ -174,18 +164,24 @@ fn main() {
         "c := import \"core/consts\";\nDERIVED := c.BASE + 2;\nmut_val := 1;\nfn get_pair() {\n    mut_val = mut_val + 1;\n    return c.KEY_X + \":\" + \"ok\";\n}\nfn get_derived() {\n    return DERIVED;\n}\nout_s := get_pair();\nout_n := get_derived();\n"
     );
     cg_loaded := modules.modules_load("cg.mini", cg_sources, opts);
-    assert_true(map.get(cg_loaded, "ok"), "cg load ok");
+    assert.ok(map.get(cg_loaded, "ok"), "cg load ok");
     cg_checked := check.check_program(map.get(cg_loaded, "program"), map.new());
     cg_opt := opt.mir_optimize(lower.lower_program(map.get(cg_checked, "checked"), map.new()));
-    assert_true(map.get(mir.mir_validate(cg_opt), "ok"), "cg opt validates");
+    assert.ok(map.get(mir.mir_validate(cg_opt), "ok"), "cg opt validates");
     // KEY_X, BASE, and DERIVED must all be folded away; only mut_val, out_s, out_n remain.
-    assert_true(list.length(map.get(cg_opt, "globals")) == 3, "constant globals compacted");
-    assert_true(map.get(map.get(cg_opt, "opt_stats"), "globals_folded") >= 3, "globals_folded tracked");
+    assert.ok(list.length(map.get(cg_opt, "globals")) == 3, "constant globals compacted");
+    assert.ok(
+        map.get(map.get(cg_opt, "opt_stats"), "globals_folded") >= 3,
+        "globals_folded tracked"
+    );
     cg_vm := vm.minivm_init(bytecode.minicode_compile(cg_opt), list.new(), map.new());
     vm.minivm_run_budgeted(cg_vm, -1, 0);
-    assert_true(list.get(map.get(cg_vm, "globals"), 0) == 2, "mutable global preserved");
-    assert_true(list.get(map.get(cg_vm, "globals"), 1) == "x:ok", "folded string constant works");
-    assert_true(list.get(map.get(cg_vm, "globals"), 2) == 42, "chained derived constant works");
+    assert.ok(list.get(map.get(cg_vm, "globals"), 0) == 2, "mutable global preserved");
+    assert.ok(
+        list.get(map.get(cg_vm, "globals"), 1) == "x:ok",
+        "folded string constant works"
+    );
+    assert.ok(list.get(map.get(cg_vm, "globals"), 2) == 42, "chained derived constant works");
 
     // Pre-init read of a constant global must NOT be folded (must still fault at runtime).
     pre_sources := map.new();
@@ -198,7 +194,7 @@ fn main() {
     pre_checked := check.check_program(map.get(pre_loaded, "program"), map.new());
     pre_opt := opt.mir_optimize(lower.lower_program(map.get(pre_checked, "checked"), map.new()));
     pre_res := vm.minivm_run_with_options(bytecode.minicode_compile(pre_opt), list.new(), trap_opts);
-    assert_true(
+    assert.ok(
         map.get(pre_res, "ok") == false && map.get(pre_res, "reason") == "error",
         "pre-init read still faults"
     );
@@ -216,11 +212,11 @@ fn main() {
         "map := import \"core/map\";\nK := \"v\";\nfn get_v(m) {\n    return map.get(m, K);\n}\nfn set_v(m, x) {\n    map.set(m, K, x);\n    return m;\n}\n#inline fn build_and_bump(a, b) {\n    m := map.new();\n    t := a + b;\n    set_v(m, t);\n    return get_v(m) + 1;\n}\nfn sum_to(n) {\n    if n <= 1 {\n        return 1;\n    }\n    return n + sum_to(n - 1);\n}\nfn side_boom(log_box) {\n    map.set(log_box, \"hit\", true);\n    return true;\n}\nlog_box := map.new();\nshort_ok := false && side_boom(log_box);\nans := build_and_bump(20, 21);\ns5 := sum_to(5);\n"
     );
     inl_loaded := modules.modules_load("inl.mini", inl_sources, opts);
-    assert_true(map.get(inl_loaded, "ok"), "inl load ok");
+    assert.ok(map.get(inl_loaded, "ok"), "inl load ok");
     inl_checked := check.check_program(map.get(inl_loaded, "program"), map.new());
     inl_opt := opt.mir_optimize(lower.lower_program(map.get(inl_checked, "checked"), map.new()));
-    assert_true(map.get(mir.mir_validate(inl_opt), "ok"), "inl opt validates");
-    assert_true(
+    assert.ok(map.get(mir.mir_validate(inl_opt), "ok"), "inl opt validates");
+    assert.ok(
         map.get(map.get(inl_opt, "opt_stats"), "calls_inlined") >= 3,
         "implicit + #inline calls inlined"
     );
@@ -242,16 +238,19 @@ fn main() {
         }
         i = i + 1;
     }
-    assert_true(!has_get_v, "inlined tiny leaf fn pruned");
-    assert_true(!has_build, "inlined #inline fn pruned");
-    assert_true(has_sum, "recursive fn preserved");
+    assert.ok(!has_get_v, "inlined tiny leaf fn pruned");
+    assert.ok(!has_build, "inlined #inline fn pruned");
+    assert.ok(has_sum, "recursive fn preserved");
     inl_vm := vm.minivm_init(bytecode.minicode_compile(inl_opt), list.new(), map.new());
     vm.minivm_run_budgeted(inl_vm, -1, 0);
     inl_g := map.get(inl_vm, "globals");
-    assert_true(!map.has(list.get(inl_g, 0), "hit"), "short-circuit && did not evaluate inlined RHS");
-    assert_true(list.get(inl_g, 1) == false, "short_ok is false");
-    assert_true(list.get(inl_g, 2) == 42, "inlined #inline result is 42");
-    assert_true(list.get(inl_g, 3) == 15, "recursive sum_to(5) is 15");
+    assert.ok(
+        !map.has(list.get(inl_g, 0), "hit"),
+        "short-circuit && did not evaluate inlined RHS"
+    );
+    assert.ok(list.get(inl_g, 1) == false, "short_ok is false");
+    assert.ok(list.get(inl_g, 2) == 42, "inlined #inline result is 42");
+    assert.ok(list.get(inl_g, 3) == 15, "recursive sum_to(5) is 15");
     return 0;
 }
 

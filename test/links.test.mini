@@ -1,36 +1,19 @@
 /// Verify canonical mini:// URI parsing, slugging, resolution, and relative URLs.
 
-io := import "core/io";
 list := import "core/list";
 map := import "core/map";
 path := import "core/path";
-process := import "core/process";
+assert := import "util/assert";
 links := import "mini/tools/links";
 project := import "mini/project/repo";
 
-fn assert_true(condition, message) {
-    if !condition {
-        io.write_error("FAIL: " + message + "\n");
-        process.exit(1);
-    }
-    return 0;
-}
-
-fn assert_equal(actual, expected, message) {
-    if actual != expected {
-        io.write_error("FAIL: " + message + " (got '" + actual + "', expected '" + expected + "')\n");
-        process.exit(1);
-    }
-    return 0;
-}
-
 fn main() {
-    assert_equal(
+    assert.eq(
         links.links_slugify("Accepted form: `#intrinsic` declarations"),
         "accepted-form-intrinsic-declarations",
         "slugify inline code"
     );
-    assert_equal(
+    assert.eq(
         links.links_slugify("Stage 0 — Baseline Benchmark & Metrics Snapshot (Before v2)"),
         "stage-0--baseline-benchmark--metrics-snapshot-before-v2",
         "slugify punctuation spacing"
@@ -38,29 +21,54 @@ fn main() {
 
     md := "# Title\n\n## Section\n\n```mini\n# not a heading\n```\n\n## Section\n";
     headings := links.links_extract_headings(md);
-    assert_true(list.length(headings) == 3, "three headings outside fence");
-    assert_equal(map.get(list.get(headings, 1), "slug"), "section", "first duplicate slug");
-    assert_equal(map.get(list.get(headings, 2), "slug"), "section-1", "second duplicate slug");
+    assert.ok(list.length(headings) == 3, "three headings outside fence");
+    assert.eq(map.get(list.get(headings, 1), "slug"), "section", "first duplicate slug");
+    assert.eq(map.get(list.get(headings, 2), "slug"), "section-1", "second duplicate slug");
 
     p1 := links.links_parse_uri("mini://docs/language#bindings");
-    assert_true(map.get(p1, "ok"), "canonical docs heading parses");
-    assert_equal(map.get(p1, "canonical"), "mini://docs/language#bindings", "canonical preserved");
-    assert_equal(map.get(p1, "namespace"), "docs", "namespace");
-    assert_equal(map.get(p1, "path"), "language", "path");
-    assert_equal(map.get(p1, "fragment"), "bindings", "fragment");
+    assert.ok(map.get(p1, "ok"), "canonical docs heading parses");
+    assert.eq(map.get(p1, "canonical"), "mini://docs/language#bindings", "canonical preserved");
+    assert.eq(map.get(p1, "namespace"), "docs", "namespace");
+    assert.eq(map.get(p1, "path"), "language", "path");
+    assert.eq(map.get(p1, "fragment"), "bindings", "fragment");
 
     p2 := links.links_parse_uri("mini:/play/fibonacci");
-    assert_true(map.get(p2, "ok"), "alternate single-slash form parses");
-    assert_equal(map.get(p2, "canonical"), "mini://play/fibonacci", "alternate normalized to canonical");
+    assert.ok(map.get(p2, "ok"), "alternate single-slash form parses");
+    assert.eq(
+        map.get(p2, "canonical"),
+        "mini://play/fibonacci",
+        "alternate normalized to canonical"
+    );
 
-    assert_true(!map.get(links.links_parse_uri("mini://"), "ok"), "empty URI rejected");
-    assert_true(!map.get(links.links_parse_uri("mini:docs/language"), "ok"), "missing slash rejected");
-    assert_true(!map.get(links.links_parse_uri("mini://docs/../README"), "ok"), "dotdot traversal rejected");
-    assert_true(!map.get(links.links_parse_uri("mini://docs/./language"), "ok"), "dot segment rejected");
-    assert_true(!map.get(links.links_parse_uri("mini://docs/%2e%2e/README"), "ok"), "encoded traversal rejected");
-    assert_true(!map.get(links.links_parse_uri("mini://docs/language#a#b"), "ok"), "double hash rejected");
-    assert_true(!map.get(links.links_parse_uri("mini://docs/language#"), "ok"), "empty fragment rejected");
-    assert_true(!map.get(links.links_parse_uri("mini://docs/language/"), "ok"), "trailing slash rejected");
+    assert.ok(!map.get(links.links_parse_uri("mini://"), "ok"), "empty URI rejected");
+    assert.ok(
+        !map.get(links.links_parse_uri("mini:docs/language"), "ok"),
+        "missing slash rejected"
+    );
+    assert.ok(
+        !map.get(links.links_parse_uri("mini://docs/../README"), "ok"),
+        "dotdot traversal rejected"
+    );
+    assert.ok(
+        !map.get(links.links_parse_uri("mini://docs/./language"), "ok"),
+        "dot segment rejected"
+    );
+    assert.ok(
+        !map.get(links.links_parse_uri("mini://docs/%2e%2e/README"), "ok"),
+        "encoded traversal rejected"
+    );
+    assert.ok(
+        !map.get(links.links_parse_uri("mini://docs/language#a#b"), "ok"),
+        "double hash rejected"
+    );
+    assert.ok(
+        !map.get(links.links_parse_uri("mini://docs/language#"), "ok"),
+        "empty fragment rejected"
+    );
+    assert.ok(
+        !map.get(links.links_parse_uri("mini://docs/language/"), "ok"),
+        "trailing slash rejected"
+    );
 
     root := ".";
     if !path.is_directory(path.join(root, "docs")) {
@@ -68,42 +76,51 @@ fn main() {
     }
     index := links.links_build_index(root);
     r_doc := links.links_resolve(index, "mini://docs/language#accepted-form-intrinsic-declarations");
-    assert_true(map.get(r_doc, "ok"), "valid doc heading resolves");
-    assert_equal(map.get(r_doc, "route"), "docs/language.html", "doc route");
+    assert.ok(map.get(r_doc, "ok"), "valid doc heading resolves");
+    assert.eq(map.get(r_doc, "route"), "docs/language.html", "doc route");
 
     r_play := links.links_resolve(index, "mini://play/fibonacci");
-    assert_true(map.get(r_play, "ok"), "valid play sample resolves");
-    assert_equal(map.get(r_play, "route"), "playground/?sample=fibonacci", "play route");
+    assert.ok(map.get(r_play, "ok"), "valid play sample resolves");
+    assert.eq(map.get(r_play, "route"), "playground/?sample=fibonacci", "play route");
 
-    assert_true(!map.get(links.links_resolve(index, "mini://docs/does-not-exist"), "ok"), "missing doc rejected");
-    assert_true(
+    assert.ok(
+        !map.get(links.links_resolve(index, "mini://docs/does-not-exist"), "ok"),
+        "missing doc rejected"
+    );
+    assert.ok(
         !map.get(links.links_resolve(index, "mini://docs/language#no-such-heading"), "ok"),
         "missing fragment rejected"
     );
-    assert_true(!map.get(links.links_resolve(index, "mini://play/does-not-exist"), "ok"), "missing sample rejected");
-    assert_true(!map.get(links.links_resolve(index, "mini://unknown/target"), "ok"), "unknown namespace rejected");
+    assert.ok(
+        !map.get(links.links_resolve(index, "mini://play/does-not-exist"), "ok"),
+        "missing sample rejected"
+    );
+    assert.ok(
+        !map.get(links.links_resolve(index, "mini://unknown/target"), "ok"),
+        "unknown namespace rejected"
+    );
 
-    assert_equal(
+    assert.eq(
         links.links_relative_url("index.html", "docs/language.html", "bindings"),
         "./docs/language.html#bindings",
         "root to docs"
     );
-    assert_equal(
+    assert.eq(
         links.links_relative_url("docs/language.html", "playground/?sample=fibonacci", ""),
         "../playground/?sample=fibonacci",
         "docs to playground"
     );
-    assert_equal(
+    assert.eq(
         links.links_relative_url("docs/language.html", "docs/compiler.html", ""),
         "./compiler.html",
         "doc to sibling doc"
     );
-    assert_equal(
+    assert.eq(
         links.links_relative_url("docs/language.html", "docs/index.html", ""),
         "./",
         "doc to docs index"
     );
-    assert_equal(
+    assert.eq(
         links.links_relative_url("docs/language.html", "docs/language.html", "bindings"),
         "#bindings",
         "same page fragment"
