@@ -23,25 +23,26 @@ fn minivm_arg(args, i) {
     return 0;
 }
 
-/// Dispatch a MiniRT host intrinsic call by name.
-fn minivm_call_host(name, args) {
-    argc := list.length(args);
-    if name == "io_write" {
+/// Wrap a handled builtin host result as {handled: true, value}.
+fn host_ok(v) {
+    res := map.new();
+    map.set(res, "handled", true);
+    map.set(res, "value", v);
+    return res;
+}
+
+/// Dispatch io_* host intrinsics.
+fn dispatch_io(name, args, argc) {
+    if name == "io_write" || name == "io_write_line" {
         i := 0;
         while i < argc {
             io.write(list.get(args, i));
             i = i + 1;
         }
-        return 0;
-    }
-    if name == "io_write_line" {
-        i := 0;
-        while i < argc {
-            io.write(list.get(args, i));
-            i = i + 1;
+        if name == "io_write_line" {
+            io.write("\n");
         }
-        io.write("\n");
-        return 0;
+        return host_ok(0);
     }
     if name == "io_write_error" {
         i := 0;
@@ -49,61 +50,71 @@ fn minivm_call_host(name, args) {
             io.write_error(list.get(args, i));
             i = i + 1;
         }
-        return 0;
+        return host_ok(0);
     }
     if name == "io_read_all" {
-        return io.read_all();
+        return host_ok(io.read_all());
     }
     if name == "io_read_line" {
-        return io.read_line();
+        return host_ok(io.read_line());
     }
     if name == "io_read_bytes" {
-        return io.read_bytes(minivm_arg(args, 0));
+        return host_ok(io.read_bytes(minivm_arg(args, 0)));
     }
+    return 0;
+}
+
+/// Dispatch list_* host intrinsics.
+fn dispatch_list(name, args) {
     if name == "list_new" {
-        return list.new();
+        return host_ok(list.new());
     }
     if name == "list_of" {
-        return list.copy(args);
+        return host_ok(list.copy(args));
     }
     if name == "list_length" {
-        return list.length(minivm_arg(args, 0));
+        return host_ok(list.length(minivm_arg(args, 0)));
     }
     if name == "list_get" {
-        return list.get(minivm_arg(args, 0), minivm_arg(args, 1));
+        return host_ok(list.get(minivm_arg(args, 0), minivm_arg(args, 1)));
     }
     if name == "list_set" {
-        return list.set(minivm_arg(args, 0), minivm_arg(args, 1), minivm_arg(args, 2));
+        return host_ok(list.set(minivm_arg(args, 0), minivm_arg(args, 1), minivm_arg(args, 2)));
     }
     if name == "list_push_back" {
-        return list.push_back(minivm_arg(args, 0), minivm_arg(args, 1));
+        return host_ok(list.push_back(minivm_arg(args, 0), minivm_arg(args, 1)));
     }
     if name == "list_push_front" {
-        return list.push_front(minivm_arg(args, 0), minivm_arg(args, 1));
+        return host_ok(list.push_front(minivm_arg(args, 0), minivm_arg(args, 1)));
     }
     if name == "list_pop_back" {
-        return list.pop_back(minivm_arg(args, 0));
+        return host_ok(list.pop_back(minivm_arg(args, 0)));
     }
     if name == "list_pop_front" {
-        return list.pop_front(minivm_arg(args, 0));
+        return host_ok(list.pop_front(minivm_arg(args, 0)));
     }
     if name == "list_truncate" {
-        return list.truncate(minivm_arg(args, 0), minivm_arg(args, 1));
+        return host_ok(list.truncate(minivm_arg(args, 0), minivm_arg(args, 1)));
     }
     if name == "list_copy" {
-        return list.copy(minivm_arg(args, 0));
+        return host_ok(list.copy(minivm_arg(args, 0)));
     }
     if name == "list_join" {
-        return list.join(minivm_arg(args, 0), minivm_arg(args, 1));
+        return host_ok(list.join(minivm_arg(args, 0), minivm_arg(args, 1)));
     }
     if name == "list_contains" {
-        return list.contains(minivm_arg(args, 0), minivm_arg(args, 1));
+        return host_ok(list.contains(minivm_arg(args, 0), minivm_arg(args, 1)));
     }
     if name == "list_to_text" {
-        return display.list_to_text(minivm_arg(args, 0));
+        return host_ok(display.list_to_text(minivm_arg(args, 0)));
     }
+    return 0;
+}
+
+/// Dispatch map_* host intrinsics.
+fn dispatch_map(name, args, argc) {
     if name == "map_new" {
-        return map.new();
+        return host_ok(map.new());
     }
     if name == "map_of" {
         m := map.new();
@@ -112,120 +123,135 @@ fn minivm_call_host(name, args) {
             map.set(m, list.get(args, i), list.get(args, i + 1));
             i = i + 2;
         }
-        return m;
+        return host_ok(m);
     }
     if name == "map_get" {
-        return map.get(minivm_arg(args, 0), minivm_arg(args, 1));
+        return host_ok(map.get(minivm_arg(args, 0), minivm_arg(args, 1)));
     }
     if name == "map_set" {
-        return map.set(minivm_arg(args, 0), minivm_arg(args, 1), minivm_arg(args, 2));
+        return host_ok(map.set(minivm_arg(args, 0), minivm_arg(args, 1), minivm_arg(args, 2)));
     }
     if name == "map_has" {
-        return map.has(minivm_arg(args, 0), minivm_arg(args, 1));
+        return host_ok(map.has(minivm_arg(args, 0), minivm_arg(args, 1)));
     }
     if name == "map_delete" {
-        return map.delete(minivm_arg(args, 0), minivm_arg(args, 1));
+        return host_ok(map.delete(minivm_arg(args, 0), minivm_arg(args, 1)));
     }
     if name == "map_keys" {
-        return map.keys(minivm_arg(args, 0));
+        return host_ok(map.keys(minivm_arg(args, 0)));
     }
     if name == "map_copy" {
-        return map.copy(minivm_arg(args, 0));
+        return host_ok(map.copy(minivm_arg(args, 0)));
     }
+    return 0;
+}
+
+/// Dispatch text_* host intrinsics.
+fn dispatch_text(name, args) {
     if name == "text_length" {
-        return text.length(minivm_arg(args, 0));
+        return host_ok(text.length(minivm_arg(args, 0)));
     }
     if name == "text_get" {
-        return text.get(minivm_arg(args, 0), minivm_arg(args, 1));
+        return host_ok(text.get(minivm_arg(args, 0), minivm_arg(args, 1)));
     }
     if name == "text_slice" {
-        return text.slice(minivm_arg(args, 0), minivm_arg(args, 1), minivm_arg(args, 2));
+        return host_ok(text.slice(minivm_arg(args, 0), minivm_arg(args, 1), minivm_arg(args, 2)));
     }
     if name == "text_find" {
-        return text.find(minivm_arg(args, 0), minivm_arg(args, 1));
+        return host_ok(text.find(minivm_arg(args, 0), minivm_arg(args, 1)));
     }
     if name == "text_find_from" {
-        return text.find_from(minivm_arg(args, 0), minivm_arg(args, 1), minivm_arg(args, 2));
+        return host_ok(text.find_from(minivm_arg(args, 0), minivm_arg(args, 1), minivm_arg(args, 2)));
     }
     if name == "text_starts_with" {
-        return text.starts_with(minivm_arg(args, 0), minivm_arg(args, 1));
+        return host_ok(text.starts_with(minivm_arg(args, 0), minivm_arg(args, 1)));
     }
     if name == "text_ends_with" {
-        return text.ends_with(minivm_arg(args, 0), minivm_arg(args, 1));
+        return host_ok(text.ends_with(minivm_arg(args, 0), minivm_arg(args, 1)));
     }
     if name == "text_split" {
-        return text.split(minivm_arg(args, 0), minivm_arg(args, 1));
+        return host_ok(text.split(minivm_arg(args, 0), minivm_arg(args, 1)));
     }
     if name == "text_to_code" {
-        return text.to_code(minivm_arg(args, 0), minivm_arg(args, 1));
+        return host_ok(text.to_code(minivm_arg(args, 0), minivm_arg(args, 1)));
     }
     if name == "text_from_code" {
-        return text.from_code(minivm_arg(args, 0));
+        return host_ok(text.from_code(minivm_arg(args, 0)));
     }
     if name == "text_to_bytes" {
-        return text.to_bytes(minivm_arg(args, 0));
+        return host_ok(text.to_bytes(minivm_arg(args, 0)));
     }
     if name == "text_from_bytes" {
-        return text.from_bytes(minivm_arg(args, 0));
+        return host_ok(text.from_bytes(minivm_arg(args, 0)));
     }
+    return 0;
+}
+
+/// Dispatch number_* host intrinsics.
+fn dispatch_number(name, args) {
     if name == "number_add" {
-        return number.add(minivm_arg(args, 0), minivm_arg(args, 1));
+        return host_ok(number.add(minivm_arg(args, 0), minivm_arg(args, 1)));
     }
     if name == "number_sub" {
-        return number.sub(minivm_arg(args, 0), minivm_arg(args, 1));
+        return host_ok(number.sub(minivm_arg(args, 0), minivm_arg(args, 1)));
     }
     if name == "number_mul" {
-        return number.mul(minivm_arg(args, 0), minivm_arg(args, 1));
+        return host_ok(number.mul(minivm_arg(args, 0), minivm_arg(args, 1)));
     }
     if name == "number_div" {
-        return number.div(minivm_arg(args, 0), minivm_arg(args, 1));
+        return host_ok(number.div(minivm_arg(args, 0), minivm_arg(args, 1)));
     }
     if name == "number_mod" {
-        return number.mod(minivm_arg(args, 0), minivm_arg(args, 1));
+        return host_ok(number.mod(minivm_arg(args, 0), minivm_arg(args, 1)));
     }
     if name == "number_min" {
-        return number.min(minivm_arg(args, 0), minivm_arg(args, 1));
+        return host_ok(number.min(minivm_arg(args, 0), minivm_arg(args, 1)));
     }
     if name == "number_max" {
-        return number.max(minivm_arg(args, 0), minivm_arg(args, 1));
+        return host_ok(number.max(minivm_arg(args, 0), minivm_arg(args, 1)));
     }
     if name == "number_floor" {
-        return number.floor(minivm_arg(args, 0));
+        return host_ok(number.floor(minivm_arg(args, 0)));
     }
     if name == "number_pow" {
-        return number.pow(minivm_arg(args, 0), minivm_arg(args, 1));
+        return host_ok(number.pow(minivm_arg(args, 0), minivm_arg(args, 1)));
     }
     if name == "number_to_text" {
-        return number.to_text(minivm_arg(args, 0));
+        return host_ok(number.to_text(minivm_arg(args, 0)));
     }
     if name == "number_from_text" {
-        return number.from_text(minivm_arg(args, 0));
+        return host_ok(number.from_text(minivm_arg(args, 0)));
     }
+    return 0;
+}
+
+/// Dispatch value_* host intrinsics.
+fn dispatch_value(name, args, argc) {
     if name == "value_kind" {
-        return value_mod.kind(minivm_arg(args, 0));
+        return host_ok(value_mod.kind(minivm_arg(args, 0)));
     }
     if name == "value_is_number" {
-        return value_mod.is_number(minivm_arg(args, 0));
+        return host_ok(value_mod.is_number(minivm_arg(args, 0)));
     }
     if name == "value_is_text" {
-        return value_mod.is_text(minivm_arg(args, 0));
+        return host_ok(value_mod.is_text(minivm_arg(args, 0)));
     }
     if name == "value_is_boolean" {
-        return value_mod.is_boolean(minivm_arg(args, 0));
+        return host_ok(value_mod.is_boolean(minivm_arg(args, 0)));
     }
     if name == "value_is_list" {
-        return value_mod.is_list(minivm_arg(args, 0));
+        return host_ok(value_mod.is_list(minivm_arg(args, 0)));
     }
     if name == "value_is_map" {
-        return value_mod.is_map(minivm_arg(args, 0));
+        return host_ok(value_mod.is_map(minivm_arg(args, 0)));
     }
     if name == "value_to_text" {
-        return display.to_text(minivm_arg(args, 0));
+        return host_ok(display.to_text(minivm_arg(args, 0)));
     }
     if name == "value_join" {
         sep := minivm_arg(args, 0);
         if !value_mod.is_text(sep) {
-            return "";
+            return host_ok("");
         }
         parts := list.new();
         i := 1;
@@ -233,25 +259,61 @@ fn minivm_call_host(name, args) {
             list.push_back(parts, display.to_text(list.get(args, i)));
             i = i + 1;
         }
-        return list.join(sep, parts);
+        return host_ok(list.join(sep, parts));
+    }
+    return 0;
+}
+
+/// Dispatch built-in MiniRT host intrinsics by module prefix; returns {handled, value} or 0.
+fn dispatch_builtin_host(name, args) {
+    argc := list.length(args);
+    if text.starts_with(name, "list_") {
+        return dispatch_list(name, args);
+    }
+    if text.starts_with(name, "map_") {
+        return dispatch_map(name, args, argc);
+    }
+    if text.starts_with(name, "text_") {
+        return dispatch_text(name, args);
+    }
+    if text.starts_with(name, "number_") {
+        return dispatch_number(name, args);
+    }
+    if text.starts_with(name, "io_") {
+        return dispatch_io(name, args, argc);
+    }
+    if text.starts_with(name, "value_") {
+        return dispatch_value(name, args, argc);
     }
     if name == "json_text" {
-        return json.text(minivm_arg(args, 0));
+        return host_ok(json.text(minivm_arg(args, 0)));
     }
     if name == "json_value" {
-        return json.value(minivm_arg(args, 0));
+        return host_ok(json.value(minivm_arg(args, 0)));
     }
     if name == "hash_sha256" {
-        return hash.sha256(minivm_arg(args, 0));
+        return host_ok(hash.sha256(minivm_arg(args, 0)));
     }
     if name == "time_millis" {
-        return time.millis();
+        return host_ok(time.millis());
     }
     if name == "process_exit" {
-        return process.exit(minivm_arg(args, 0));
+        return host_ok(process.exit(minivm_arg(args, 0)));
     }
     if name == "process_panic" {
-        return process.panic(minivm_arg(args, 0));
+        return host_ok(process.panic(minivm_arg(args, 0)));
+    }
+    if name == "host_ext_call" {
+        return host_ok(host.ext_call(minivm_arg(args, 0), minivm_arg(args, 1)));
+    }
+    return 0;
+}
+
+/// Dispatch a MiniRT host intrinsic call by name, panicking if unknown.
+fn minivm_call_host(name, args) {
+    builtin := dispatch_builtin_host(name, args);
+    if builtin != 0 {
+        return map.get(builtin, "value");
     }
     ext := host.ext_call(name, args);
     if value_mod.is_map(ext) && map.get(ext, "ok") == true {
@@ -268,29 +330,10 @@ fn minivm_call_host(name, args) {
 /// Dispatch a MiniRT or external host call, returning {ok, value, error} so trap_errors works cleanly.
 fn minivm_call_host_safe(vm, name, args) {
     out := map.new();
-    if name == "io_write" || name == "io_write_line" || name == "io_write_error" || name == "io_read_all"
-        || name == "io_read_line" || name == "io_read_bytes" || name == "list_new" || name == "list_of"
-        || name == "list_length" || name == "list_get" || name == "list_set" || name == "list_push_back"
-        || name == "list_push_front" || name == "list_pop_back" || name == "list_pop_front"
-        || name == "list_truncate" || name == "list_copy" || name == "list_join" || name == "map_new"
-        || name == "map_of" || name == "map_get" || name == "map_set" || name == "map_has"
-        || name == "map_keys" || name == "map_delete" || name == "map_copy" || name == "map_merge"
-        || name == "text_length" || name == "text_get" || name == "text_slice" || name == "text_find"
-        || name == "text_find_from" || name == "text_split" || name == "text_to_code"
-        || name == "text_from_code" || name == "text_to_bytes" || name == "text_from_bytes"
-        || name == "number_add" || name == "number_sub" || name == "number_mul" || name == "number_div"
-        || name == "number_mod" || name == "number_min" || name == "number_max" || name == "number_floor"
-        || name == "number_pow" || name == "number_to_text" || name == "number_from_text"
-        || name == "value_kind" || name == "value_to_text" || name == "value_join" || name == "value_merge"
-        || name == "json_text" || name == "json_value" || name == "hash_sha256" || name == "time_millis"
-        || name == "process_exit" || name == "process_panic" || name == "host_ext_call" {
-        if name == "host_ext_call" {
-            map.set(out, "ok", true);
-            map.set(out, "value", host.ext_call(minivm_arg(args, 0), minivm_arg(args, 1)));
-            return out;
-        }
+    builtin := dispatch_builtin_host(name, args);
+    if builtin != 0 {
         map.set(out, "ok", true);
-        map.set(out, "value", minivm_call_host(name, args));
+        map.set(out, "value", map.get(builtin, "value"));
         return out;
     }
     if map.get(vm, "yield_host_calls") == true {
@@ -533,10 +576,151 @@ fn minivm_snapshot(vm) {
     return out;
 }
 
+/// Pop argc call arguments off the operand stack in left-to-right order.
+fn pop_call_args(stack, argc) {
+    argv := list.new();
+    k := 0;
+    while k < argc {
+        list.push_front(argv, list.pop_back(stack));
+        k = k + 1;
+    }
+    return argv;
+}
+
+/// Execute a binary arithmetic or comparison opcode on the top two stack values.
+fn exec_binary_op(op, stack) {
+    b := list.pop_back(stack);
+    a := list.pop_back(stack);
+    if op == bytecode.OP_ADD {
+        list.push_back(stack, a + b);
+    } else if op == bytecode.OP_SUB {
+        list.push_back(stack, a - b);
+    } else if op == bytecode.OP_EQ {
+        list.push_back(stack, a == b);
+    } else if op == bytecode.OP_NEQ {
+        list.push_back(stack, a != b);
+    } else if op == bytecode.OP_LT {
+        list.push_back(stack, a < b);
+    } else if op == bytecode.OP_LTE {
+        list.push_back(stack, a <= b);
+    } else if op == bytecode.OP_GT {
+        list.push_back(stack, a > b);
+    } else {
+        list.push_back(stack, a >= b);
+    }
+    return 0;
+}
+
+/// Execute OP_CALL_HOST or OP_CALL_HOST_POP; returns false if VM failed or yielded.
+fn exec_host_call(vm, stack, hosts, target, argc, discard) {
+    argv := pop_call_args(stack, argc);
+    host_name := list.get(hosts, target);
+    hres := minivm_call_host_safe(vm, host_name, argv);
+    if map.get(hres, "ok") != true {
+        return minivm_fail(vm, map.get(hres, "error"));
+    }
+    if map.has(hres, "yield") && map.get(hres, "yield") == true {
+        map.set(vm, "status", "host_call");
+        map.set(vm, "host_name", host_name);
+        map.set(vm, "host_args", argv);
+        map.set(vm, "host_discard", discard);
+        return false;
+    }
+    if !discard {
+        list.push_back(stack, map.get(hres, "value"));
+    }
+    return true;
+}
+
+/// Execute fused superinstructions (OP_ADD_ASSIGN_LOCAL..OP_CALL_HOST_POP).
+fn exec_superinst(vm, frame, op, code, pc, stack, locals, consts, hosts) {
+    if op == bytecode.OP_ADD_ASSIGN_LOCAL {
+        slot := list.get(code, pc);
+        kidx := list.get(code, pc + 1);
+        list.set(locals, slot, list.get(locals, slot) + map.get(list.get(consts, kidx), "value"));
+        map.set(frame, "pc", pc + 2);
+        return true;
+    }
+    if op == bytecode.OP_ADD_LOCAL_CONST {
+        slot := list.get(code, pc);
+        kidx := list.get(code, pc + 1);
+        list.push_back(stack, list.get(locals, slot) + map.get(list.get(consts, kidx), "value"));
+        map.set(frame, "pc", pc + 2);
+        return true;
+    }
+    if op == bytecode.OP_LT_LOCAL_CONST_JF {
+        slot := list.get(code, pc);
+        kidx := list.get(code, pc + 1);
+        target := list.get(code, pc + 2);
+        next_pc := pc + 3;
+        if !(list.get(locals, slot) < map.get(list.get(consts, kidx), "value")) {
+            next_pc = target;
+        }
+        map.set(frame, "pc", next_pc);
+        return true;
+    }
+    if op == bytecode.OP_LT_LOCAL_LOCAL_JF {
+        sa := list.get(code, pc);
+        sb := list.get(code, pc + 1);
+        target := list.get(code, pc + 2);
+        next_pc := pc + 3;
+        if !(list.get(locals, sa) < list.get(locals, sb)) {
+            next_pc = target;
+        }
+        map.set(frame, "pc", next_pc);
+        return true;
+    }
+    if op == bytecode.OP_CALL_HOST_POP {
+        target := list.get(code, pc);
+        argc := list.get(code, pc + 1);
+        map.set(frame, "pc", pc + 2);
+        return exec_host_call(vm, stack, hosts, target, argc, true);
+    }
+    return minivm_fail(vm, "MiniVM: unknown opcode " + number.to_text(op));
+}
+
+/// Execute load/store/const opcodes (OP_PUSH_CONST..OP_STORE_GLOBAL).
+fn exec_storage_op(vm, frame, op, code, pc, stack, locals, consts, globals, global_inits) {
+    operand := list.get(code, pc);
+    map.set(frame, "pc", pc + 1);
+    if op == bytecode.OP_PUSH_CONST {
+        list.push_back(stack, map.get(list.get(consts, operand), "value"));
+    } else if op == bytecode.OP_LOAD_LOCAL {
+        list.push_back(stack, list.get(locals, operand));
+    } else if op == bytecode.OP_STORE_LOCAL {
+        list.set(locals, operand, list.pop_back(stack));
+    } else if op == bytecode.OP_LOAD_GLOBAL {
+        list.push_back(stack, list.get(globals, operand));
+    } else if op == bytecode.OP_LOAD_GLOBAL_CHECKED {
+        if list.get(global_inits, operand) != true {
+            return minivm_fail(vm, "MiniVM: read uninitialized global #" + number.to_text(operand));
+        }
+        list.push_back(stack, list.get(globals, operand));
+    } else {
+        list.set(globals, operand, list.pop_back(stack));
+        list.set(global_inits, operand, true);
+    }
+    return true;
+}
+
+/// Pause VM if a breakpoint matches the top frame's (fn_idx, pc).
+fn check_breakpoint(vm, frames) {
+    if map.get(vm, "has_breakpoints") != true || list.length(frames) == 0 {
+        return true;
+    }
+    bps := map.get(vm, "breakpoints");
+    top := list.get(frames, list.length(frames) - 1);
+    bp_key := number.to_text(map.get(top, "fn_idx")) + ":" + number.to_text(map.get(top, "pc"));
+    if map.has(bps, bp_key) && map.get(bps, bp_key) == true {
+        map.set(vm, "status", "paused");
+        return false;
+    }
+    return true;
+}
+
 /// Execute exactly one MiniCode opcode in-place. Returns true if VM stays "running".
 fn minivm_step_once(vm) {
-    status := map.get(vm, "status");
-    if status != "running" {
+    if map.get(vm, "status") != "running" {
         return false;
     }
     frames := map.get(vm, "frames");
@@ -556,12 +740,10 @@ fn minivm_step_once(vm) {
         );
         return false;
     }
-
     frame := list.get(frames, depth - 1);
     code := map.get(frame, "code");
-    code_len := map.get(frame, "code_len");
     pc := map.get(frame, "pc");
-    if pc >= code_len {
+    if pc >= map.get(frame, "code_len") {
         return minivm_finish_frame(vm, 0);
     }
 
@@ -569,143 +751,59 @@ fn minivm_step_once(vm) {
     locals := map.get(frame, "locals");
     consts := map.get(vm, "constants");
     hosts := map.get(vm, "host_names");
-    globals := map.get(vm, "globals");
-    global_inits := map.get(vm, "global_inits");
-
     op := list.get(code, pc);
     pc = pc + 1;
     map.set(vm, "steps", steps + 1);
 
-    if op == bytecode.OP_PUSH_CONST {
-        cidx := list.get(code, pc);
-        pc = pc + 1;
-        list.push_back(stack, map.get(list.get(consts, cidx), "value"));
+    ok := true;
+    if op >= bytecode.OP_PUSH_CONST && op <= bytecode.OP_STORE_GLOBAL {
+        ok = exec_storage_op(
+            vm,
+            frame,
+            op,
+            code,
+            pc,
+            stack,
+            locals,
+            consts,
+            map.get(vm, "globals"),
+            map.get(vm, "global_inits")
+        );
+    } else if op >= bytecode.OP_ADD && op <= bytecode.OP_GTE {
+        exec_binary_op(op, stack);
         map.set(frame, "pc", pc);
-    } else if op == bytecode.OP_LOAD_LOCAL {
-        slot := list.get(code, pc);
-        pc = pc + 1;
-        list.push_back(stack, list.get(locals, slot));
-        map.set(frame, "pc", pc);
-    } else if op == bytecode.OP_STORE_LOCAL {
-        slot := list.get(code, pc);
-        pc = pc + 1;
-        val := list.pop_back(stack);
-        list.set(locals, slot, val);
-        map.set(frame, "pc", pc);
-    } else if op == bytecode.OP_LOAD_GLOBAL {
-        gid := list.get(code, pc);
-        pc = pc + 1;
-        list.push_back(stack, list.get(globals, gid));
-        map.set(frame, "pc", pc);
-    } else if op == bytecode.OP_LOAD_GLOBAL_CHECKED {
-        gid := list.get(code, pc);
-        pc = pc + 1;
-        if list.get(global_inits, gid) != true {
-            return minivm_fail(vm, "MiniVM: read uninitialized global #" + number.to_text(gid));
-        }
-        list.push_back(stack, list.get(globals, gid));
-        map.set(frame, "pc", pc);
-    } else if op == bytecode.OP_STORE_GLOBAL {
-        gid := list.get(code, pc);
-        pc = pc + 1;
-        val := list.pop_back(stack);
-        list.set(globals, gid, val);
-        list.set(global_inits, gid, true);
-        map.set(frame, "pc", pc);
-    } else if op == bytecode.OP_ADD {
-        b := list.pop_back(stack);
-        a := list.pop_back(stack);
-        list.push_back(stack, a + b);
-        map.set(frame, "pc", pc);
-    } else if op == bytecode.OP_SUB {
-        b := list.pop_back(stack);
-        a := list.pop_back(stack);
-        list.push_back(stack, a - b);
-        map.set(frame, "pc", pc);
-    } else if op == bytecode.OP_EQ {
-        b := list.pop_back(stack);
-        a := list.pop_back(stack);
-        list.push_back(stack, a == b);
-        map.set(frame, "pc", pc);
-    } else if op == bytecode.OP_NEQ {
-        b := list.pop_back(stack);
-        a := list.pop_back(stack);
-        list.push_back(stack, a != b);
-        map.set(frame, "pc", pc);
-    } else if op == bytecode.OP_LT {
-        b := list.pop_back(stack);
-        a := list.pop_back(stack);
-        list.push_back(stack, a < b);
-        map.set(frame, "pc", pc);
-    } else if op == bytecode.OP_LTE {
-        b := list.pop_back(stack);
-        a := list.pop_back(stack);
-        list.push_back(stack, a <= b);
-        map.set(frame, "pc", pc);
-    } else if op == bytecode.OP_GT {
-        b := list.pop_back(stack);
-        a := list.pop_back(stack);
-        list.push_back(stack, a > b);
-        map.set(frame, "pc", pc);
-    } else if op == bytecode.OP_GTE {
-        b := list.pop_back(stack);
-        a := list.pop_back(stack);
-        list.push_back(stack, a >= b);
-        map.set(frame, "pc", pc);
-    } else if op == bytecode.OP_NOT {
+    } else if op == bytecode.OP_NOT || op == bytecode.OP_CHECK_BOOL {
         a := list.pop_back(stack);
         if !value_mod.is_boolean(a) {
             return minivm_fail(vm, "condition must be boolean");
         }
-        list.push_back(stack, !a);
-        map.set(frame, "pc", pc);
-    } else if op == bytecode.OP_CHECK_BOOL {
-        a := list.pop_back(stack);
-        if !value_mod.is_boolean(a) {
-            return minivm_fail(vm, "condition must be boolean");
+        if op == bytecode.OP_NOT {
+            list.push_back(stack, !a);
+        } else {
+            list.push_back(stack, a);
         }
-        list.push_back(stack, a);
         map.set(frame, "pc", pc);
     } else if op == bytecode.OP_JUMP {
         map.set(frame, "pc", list.get(code, pc));
     } else if op == bytecode.OP_JUMP_IF_FALSE {
         target := list.get(code, pc);
-        pc = pc + 1;
         cond := list.pop_back(stack);
         if !value_mod.is_boolean(cond) {
             return minivm_fail(vm, "condition must be boolean");
         }
         if !cond {
-            pc = target;
+            map.set(frame, "pc", target);
+        } else {
+            map.set(frame, "pc", pc + 1);
         }
-        map.set(frame, "pc", pc);
     } else if op == bytecode.OP_CALL || op == bytecode.OP_CALL_HOST {
         target := list.get(code, pc);
         argc := list.get(code, pc + 1);
-        pc = pc + 2;
-        map.set(frame, "pc", pc);
-        argv := list.new();
-        k := 0;
-        while k < argc {
-            list.push_front(argv, list.pop_back(stack));
-            k = k + 1;
-        }
+        map.set(frame, "pc", pc + 2);
         if op == bytecode.OP_CALL_HOST {
-            host_name := list.get(hosts, target);
-            hres := minivm_call_host_safe(vm, host_name, argv);
-            if map.get(hres, "ok") != true {
-                return minivm_fail(vm, map.get(hres, "error"));
-            }
-            if map.has(hres, "yield") && map.get(hres, "yield") == true {
-                map.set(vm, "status", "host_call");
-                map.set(vm, "host_name", host_name);
-                map.set(vm, "host_args", argv);
-                map.set(vm, "host_discard", false);
-                return false;
-            }
-            list.push_back(stack, map.get(hres, "value"));
+            ok = exec_host_call(vm, stack, hosts, target, argc, false);
         } else {
-            list.push_back(frames, minivm_make_frame(vm, target, argv));
+            list.push_back(frames, minivm_make_frame(vm, target, pop_call_args(stack, argc)));
         }
     } else if op == bytecode.OP_FN_ARGS {
         list.push_back(stack, list.copy(map.get(frame, "call_args")));
@@ -715,81 +813,19 @@ fn minivm_step_once(vm) {
         if list.length(stack) > 0 {
             ret_val = list.pop_back(stack);
         }
-        if !minivm_finish_frame(vm, ret_val) {
-            return false;
-        }
+        ok = minivm_finish_frame(vm, ret_val);
     } else if op == bytecode.OP_POP {
         if list.length(stack) > 0 {
             list.pop_back(stack);
         }
         map.set(frame, "pc", pc);
-    } else if op == bytecode.OP_ADD_ASSIGN_LOCAL {
-        slot := list.get(code, pc);
-        kidx := list.get(code, pc + 1);
-        pc = pc + 2;
-        list.set(locals, slot, list.get(locals, slot) + map.get(list.get(consts, kidx), "value"));
-        map.set(frame, "pc", pc);
-    } else if op == bytecode.OP_ADD_LOCAL_CONST {
-        slot := list.get(code, pc);
-        kidx := list.get(code, pc + 1);
-        pc = pc + 2;
-        list.push_back(stack, list.get(locals, slot) + map.get(list.get(consts, kidx), "value"));
-        map.set(frame, "pc", pc);
-    } else if op == bytecode.OP_LT_LOCAL_CONST_JF {
-        slot := list.get(code, pc);
-        kidx := list.get(code, pc + 1);
-        target := list.get(code, pc + 2);
-        pc = pc + 3;
-        if !(list.get(locals, slot) < map.get(list.get(consts, kidx), "value")) {
-            pc = target;
-        }
-        map.set(frame, "pc", pc);
-    } else if op == bytecode.OP_LT_LOCAL_LOCAL_JF {
-        sa := list.get(code, pc);
-        sb := list.get(code, pc + 1);
-        target := list.get(code, pc + 2);
-        pc = pc + 3;
-        if !(list.get(locals, sa) < list.get(locals, sb)) {
-            pc = target;
-        }
-        map.set(frame, "pc", pc);
-    } else if op == bytecode.OP_CALL_HOST_POP {
-        target := list.get(code, pc);
-        argc := list.get(code, pc + 1);
-        pc = pc + 2;
-        map.set(frame, "pc", pc);
-        argv := list.new();
-        k := 0;
-        while k < argc {
-            list.push_front(argv, list.pop_back(stack));
-            k = k + 1;
-        }
-        host_name := list.get(hosts, target);
-        hres := minivm_call_host_safe(vm, host_name, argv);
-        if map.get(hres, "ok") != true {
-            return minivm_fail(vm, map.get(hres, "error"));
-        }
-        if map.has(hres, "yield") && map.get(hres, "yield") == true {
-            map.set(vm, "status", "host_call");
-            map.set(vm, "host_name", host_name);
-            map.set(vm, "host_args", argv);
-            map.set(vm, "host_discard", true);
-            return false;
-        }
     } else {
-        return minivm_fail(vm, "MiniVM: unknown opcode " + number.to_text(op));
+        ok = exec_superinst(vm, frame, op, code, pc, stack, locals, consts, hosts);
     }
-
-    if map.get(vm, "has_breakpoints") == true && list.length(frames) > 0 {
-        bps := map.get(vm, "breakpoints");
-        top := list.get(frames, list.length(frames) - 1);
-        bp_key := number.to_text(map.get(top, "fn_idx")) + ":" + number.to_text(map.get(top, "pc"));
-        if map.has(bps, bp_key) && map.get(bps, bp_key) == true {
-            map.set(vm, "status", "paused");
-            return false;
-        }
+    if !ok {
+        return false;
     }
-    return true;
+    return check_breakpoint(vm, frames);
 }
 
 /// Resume a MiniVM paused in "host_call" status by supplying the host call's return value.

@@ -11,6 +11,23 @@ mir := import "./mir";
 
 /// Safe integer half-bound so folded a + b and a - b stay exact IEEE-754 integers.
 OPT_HALF_SAFE_INT := 4503599627370495;
+OPT_MAX_INT_DIGITS := 16;
+OPT_MAX_FOLD_TEXT_LEN := 256;
+OPT_DECIMAL_DIGITS := "0123456789";
+
+/// Increment one named optimizer statistic counter.
+fn bump_stat(stats, key) {
+    map.set(stats, key, map.get(stats, key) + 1);
+    return 0;
+}
+
+/// Copy optional debug line metadata from src statement to dst statement.
+fn copy_line(src, dst) {
+    if map.has(src, "line") {
+        map.set(dst, "line", map.get(src, "line"));
+    }
+    return dst;
+}
 
 /// Return true if raw is a canonical decimal integer string within safe bounds.
 fn opt_is_safe_int_text(raw) {
@@ -18,7 +35,7 @@ fn opt_is_safe_int_text(raw) {
         return false;
     }
     n := text.length(raw);
-    if n == 0 || n > 16 {
+    if n == 0 || n > OPT_MAX_INT_DIGITS {
         return false;
     }
     start := 0;
@@ -30,16 +47,13 @@ fn opt_is_safe_int_text(raw) {
     }
     i := start;
     while i < n {
-        if text.find("0123456789", text.get(raw, i)) < 0 {
+        if text.find(OPT_DECIMAL_DIGITS, text.get(raw, i)) < 0 {
             return false;
         }
         i = i + 1;
     }
     val := number.from_text(raw);
-    if number.to_text(val) != raw {
-        return false;
-    }
-    return true;
+    return number.to_text(val) == raw;
 }
 
 /// Return true if expr is guaranteed pure (no calls, no panics, no checked globals).
@@ -71,6 +85,52 @@ fn opt_expr_is_pure(expr) {
     return false;
 }
 
+/// Fold a constant binary operation between two safe numeric literals.
+fn fold_number_binary(bop, lv, rv, stats) {
+    if !opt_is_safe_int_text(lv) || !opt_is_safe_int_text(rv) {
+        return 0;
+    }
+    a := number.from_text(lv);
+    b := number.from_text(rv);
+    if bop == "+" || bop == "-" {
+        in_range := a >= (0 - OPT_HALF_SAFE_INT) && a <= OPT_HALF_SAFE_INT
+            && b >= (0 - OPT_HALF_SAFE_INT) && b <= OPT_HALF_SAFE_INT;
+        if !in_range {
+            return 0;
+        }
+        bump_stat(stats, "consts_folded");
+        if bop == "+" {
+            return mir.mir_const("number", number.to_text(a + b));
+        }
+        return mir.mir_const("number", number.to_text(a - b));
+    }
+    if bop == "==" {
+        bump_stat(stats, "consts_folded");
+        return mir.mir_const("boolean", a == b);
+    }
+    if bop == "!=" {
+        bump_stat(stats, "consts_folded");
+        return mir.mir_const("boolean", a != b);
+    }
+    if bop == "<" {
+        bump_stat(stats, "consts_folded");
+        return mir.mir_const("boolean", a < b);
+    }
+    if bop == "<=" {
+        bump_stat(stats, "consts_folded");
+        return mir.mir_const("boolean", a <= b);
+    }
+    if bop == ">" {
+        bump_stat(stats, "consts_folded");
+        return mir.mir_const("boolean", a > b);
+    }
+    if bop == ">=" {
+        bump_stat(stats, "consts_folded");
+        return mir.mir_const("boolean", a >= b);
+    }
+    return 0;
+}
+
 /// Fold a constant binary operation when guaranteed identical to runtime semantics.
 fn opt_fold_binary(bop, left, right, stats) {
     if map.get(left, "op") != mir.MIR_CONST || map.get(right, "op") != mir.MIR_CONST {
@@ -82,91 +142,32 @@ fn opt_fold_binary(bop, left, right, stats) {
     rv := map.get(right, "value");
 
     if lk == "number" && rk == "number" {
-        if !opt_is_safe_int_text(lv) || !opt_is_safe_int_text(rv) {
-            return 0;
-        }
-        a := number.from_text(lv);
-        b := number.from_text(rv);
-        if bop == "+" {
-            if a >= (0 - OPT_HALF_SAFE_INT) && a <= OPT_HALF_SAFE_INT && b >= (0 - OPT_HALF_SAFE_INT)
-                && b <= OPT_HALF_SAFE_INT {
-                map.set(stats, "consts_folded", map.get(stats, "consts_folded") + 1);
-                return mir.mir_const("number", number.to_text(a + b));
-            }
-            return 0;
-        }
-        if bop == "-" {
-            if a >= (0 - OPT_HALF_SAFE_INT) && a <= OPT_HALF_SAFE_INT && b >= (0 - OPT_HALF_SAFE_INT)
-                && b <= OPT_HALF_SAFE_INT {
-                map.set(stats, "consts_folded", map.get(stats, "consts_folded") + 1);
-                return mir.mir_const("number", number.to_text(a - b));
-            }
-            return 0;
-        }
-        if bop == "==" {
-            map.set(stats, "consts_folded", map.get(stats, "consts_folded") + 1);
-            return mir.mir_const("boolean", a == b);
-        }
-        if bop == "!=" {
-            map.set(stats, "consts_folded", map.get(stats, "consts_folded") + 1);
-            return mir.mir_const("boolean", a != b);
-        }
-        if bop == "<" {
-            map.set(stats, "consts_folded", map.get(stats, "consts_folded") + 1);
-            return mir.mir_const("boolean", a < b);
-        }
-        if bop == "<=" {
-            map.set(stats, "consts_folded", map.get(stats, "consts_folded") + 1);
-            return mir.mir_const("boolean", a <= b);
-        }
-        if bop == ">" {
-            map.set(stats, "consts_folded", map.get(stats, "consts_folded") + 1);
-            return mir.mir_const("boolean", a > b);
-        }
-        if bop == ">=" {
-            map.set(stats, "consts_folded", map.get(stats, "consts_folded") + 1);
-            return mir.mir_const("boolean", a >= b);
-        }
-        return 0;
+        return fold_number_binary(bop, lv, rv, stats);
     }
-
     if lk == "text" && rk == "text" {
-        if bop == "+" && text.length(lv) + text.length(rv) <= 256 {
-            map.set(stats, "consts_folded", map.get(stats, "consts_folded") + 1);
+        if bop == "+" && text.length(lv) + text.length(rv) <= OPT_MAX_FOLD_TEXT_LEN {
+            bump_stat(stats, "consts_folded");
             return mir.mir_const("text", lv + rv);
         }
-        if bop == "==" {
-            map.set(stats, "consts_folded", map.get(stats, "consts_folded") + 1);
-            return mir.mir_const("boolean", lv == rv);
-        }
-        if bop == "!=" {
-            map.set(stats, "consts_folded", map.get(stats, "consts_folded") + 1);
+        if bop == "==" || bop == "!=" {
+            bump_stat(stats, "consts_folded");
+            if bop == "==" {
+                return mir.mir_const("boolean", lv == rv);
+            }
             return mir.mir_const("boolean", lv != rv);
         }
         return 0;
     }
-
-    if lk == "boolean" && rk == "boolean" {
+    if lk == "boolean" && rk == "boolean" && (bop == "==" || bop == "!=") {
+        bump_stat(stats, "consts_folded");
         if bop == "==" {
-            map.set(stats, "consts_folded", map.get(stats, "consts_folded") + 1);
             return mir.mir_const("boolean", lv == rv);
         }
-        if bop == "!=" {
-            map.set(stats, "consts_folded", map.get(stats, "consts_folded") + 1);
-            return mir.mir_const("boolean", lv != rv);
-        }
-        return 0;
+        return mir.mir_const("boolean", lv != rv);
     }
-
-    if lk != rk {
-        if bop == "==" {
-            map.set(stats, "consts_folded", map.get(stats, "consts_folded") + 1);
-            return mir.mir_const("boolean", false);
-        }
-        if bop == "!=" {
-            map.set(stats, "consts_folded", map.get(stats, "consts_folded") + 1);
-            return mir.mir_const("boolean", true);
-        }
+    if lk != rk && (bop == "==" || bop == "!=") {
+        bump_stat(stats, "consts_folded");
+        return mir.mir_const("boolean", bop == "!=");
     }
     return 0;
 }
@@ -354,86 +355,83 @@ fn opt_is_local_slot(expr, slot) {
     return value.is_map(expr) && map.get(expr, "op") == mir.MIR_LOCAL && map.get(expr, "slot") == slot;
 }
 
+/// Build a {expr, replaced} substitution result map.
+fn subst_result(expr, replaced) {
+    res := map.new();
+    map.set(res, "expr", expr);
+    map.set(res, "replaced", replaced);
+    return res;
+}
+
+/// Substitute slot -> replacement across a left-associative MIR_BINARY chain.
+fn subst_binary_chain(expr, slot, replacement) {
+    chain := list.new();
+    cur := expr;
+    while value.is_map(cur) && map.get(cur, "op") == mir.MIR_BINARY {
+        list.push_back(chain, cur);
+        cur = map.get(cur, "left");
+    }
+    sub_l := opt_subst_expr(cur, slot, replacement);
+    changed := map.get(sub_l, "replaced");
+    acc := map.get(sub_l, "expr");
+    idx := list.length(chain) - 1;
+    while idx >= 0 {
+        node := list.get(chain, idx);
+        sub_r := opt_subst_expr(map.get(node, "right"), slot, replacement);
+        if map.get(sub_r, "replaced") {
+            changed = true;
+        }
+        if changed {
+            acc = mir.mir_binary(
+                map.get(node, "operator"),
+                acc,
+                map.get(sub_r, "expr"),
+                map.get(node, "left_hint"),
+                map.get(node, "right_hint"),
+                map.get(node, "result_hint")
+            );
+        } else {
+            acc = node;
+        }
+        idx = idx - 1;
+    }
+    return subst_result(acc, changed);
+}
+
 /// Replace all occurrences of MIR_LOCAL(slot) inside expr with replacement (returns {expr, replaced}).
 fn opt_subst_expr(expr, slot, replacement) {
-    res := map.new();
     if !value.is_map(expr) {
-        map.set(res, "expr", expr);
-        map.set(res, "replaced", false);
-        return res;
+        return subst_result(expr, false);
     }
     op := map.get(expr, "op");
     if op == mir.MIR_LOCAL {
         if map.get(expr, "slot") == slot {
-            map.set(res, "expr", replacement);
-            map.set(res, "replaced", true);
-            return res;
+            return subst_result(replacement, true);
         }
-        map.set(res, "expr", expr);
-        map.set(res, "replaced", false);
-        return res;
+        return subst_result(expr, false);
     }
     if op == mir.MIR_CONST || op == mir.MIR_GLOBAL || op == mir.MIR_FN_ARGS {
-        map.set(res, "expr", expr);
-        map.set(res, "replaced", false);
-        return res;
+        return subst_result(expr, false);
     }
     if op == mir.MIR_UNARY {
         sub := opt_subst_expr(map.get(expr, "operand"), slot, replacement);
         if map.get(sub, "replaced") {
-            map.set(res, "expr", mir.mir_unary(map.get(expr, "operator"), map.get(sub, "expr"), map.get(expr, "kind_hint")));
-            map.set(res, "replaced", true);
-            return res;
+            return subst_result(
+                mir.mir_unary(map.get(expr, "operator"), map.get(sub, "expr"), map.get(expr, "kind_hint")),
+                true
+            );
         }
-        map.set(res, "expr", expr);
-        map.set(res, "replaced", false);
-        return res;
+        return subst_result(expr, false);
     }
     if op == mir.MIR_CHECK_BOOL {
         sub := opt_subst_expr(map.get(expr, "expr"), slot, replacement);
         if map.get(sub, "replaced") {
-            map.set(res, "expr", mir.mir_check_bool(map.get(sub, "expr")));
-            map.set(res, "replaced", true);
-            return res;
+            return subst_result(mir.mir_check_bool(map.get(sub, "expr")), true);
         }
-        map.set(res, "expr", expr);
-        map.set(res, "replaced", false);
-        return res;
+        return subst_result(expr, false);
     }
     if op == mir.MIR_BINARY {
-        chain := list.new();
-        cur := expr;
-        while value.is_map(cur) && map.get(cur, "op") == mir.MIR_BINARY {
-            list.push_back(chain, cur);
-            cur = map.get(cur, "left");
-        }
-        sub_l := opt_subst_expr(cur, slot, replacement);
-        changed := map.get(sub_l, "replaced");
-        acc := map.get(sub_l, "expr");
-        idx := list.length(chain) - 1;
-        while idx >= 0 {
-            node := list.get(chain, idx);
-            sub_r := opt_subst_expr(map.get(node, "right"), slot, replacement);
-            if map.get(sub_r, "replaced") {
-                changed = true;
-            }
-            if changed {
-                acc = mir.mir_binary(
-                    map.get(node, "operator"),
-                    acc,
-                    map.get(sub_r, "expr"),
-                    map.get(node, "left_hint"),
-                    map.get(node, "right_hint"),
-                    map.get(node, "result_hint")
-                );
-            } else {
-                acc = node;
-            }
-            idx = idx - 1;
-        }
-        map.set(res, "expr", acc);
-        map.set(res, "replaced", changed);
-        return res;
+        return subst_binary_chain(expr, slot, replacement);
     }
     if op == mir.MIR_CALL {
         args := map.get(expr, "args");
@@ -449,21 +447,14 @@ fn opt_subst_expr(expr, slot, replacement) {
             i = i + 1;
         }
         if changed {
-            map.set(
-                res,
-                "expr",
-                mir.mir_call(map.get(expr, "callee"), map.get(expr, "module"), new_args, map.get(expr, "is_host"))
+            return subst_result(
+                mir.mir_call(map.get(expr, "callee"), map.get(expr, "module"), new_args, map.get(expr, "is_host")),
+                true
             );
-            map.set(res, "replaced", true);
-            return res;
         }
-        map.set(res, "expr", expr);
-        map.set(res, "replaced", false);
-        return res;
+        return subst_result(expr, false);
     }
-    map.set(res, "expr", expr);
-    map.set(res, "replaced", false);
-    return res;
+    return subst_result(expr, false);
 }
 
 /// Try to fold a single-use compiler temp decl ($tN := init) into the immediately following statement.
@@ -543,6 +534,52 @@ fn opt_try_fold_temp(decl_stmt, next_stmt, reads, writes) {
     return 0;
 }
 
+/// Append sub_stmts to out and return true if any appended statement is MIR_RETURN.
+fn append_and_check_return(out, sub_stmts) {
+    terminated := false;
+    k := 0;
+    while k < list.length(sub_stmts) {
+        st := list.get(sub_stmts, k);
+        list.push_back(out, st);
+        if map.get(st, "op") == mir.MIR_RETURN {
+            terminated = true;
+        }
+        k = k + 1;
+    }
+    return terminated;
+}
+
+/// Optimize a MIR_IF statement, pruning statically constant branches. Returns true if it terminates.
+fn opt_if_stmt(s, reads, writes, stats, out) {
+    cond := opt_expr(map.get(s, "cond"), stats);
+    if map.get(cond, "op") == mir.MIR_CONST && map.get(cond, "kind") == "boolean" {
+        bump_stat(stats, "branches_pruned");
+        taken := map.get(s, "else_body");
+        if map.get(cond, "value") == true {
+            taken = map.get(s, "then_body");
+        }
+        return append_and_check_return(out, opt_stmts(taken, reads, writes, stats));
+    }
+    then_opt := opt_stmts(map.get(s, "then_body"), reads, writes, stats);
+    else_opt := opt_stmts(map.get(s, "else_body"), reads, writes, stats);
+    list.push_back(out, copy_line(s, mir.mir_if(cond, map.get(s, "cond_hint"), then_opt, else_opt)));
+    return false;
+}
+
+/// Optimize a MIR_WHILE statement, pruning dead `while false` loops.
+fn opt_while_stmt(s, reads, writes, stats, out) {
+    prelude_opt := opt_stmts(map.get(s, "cond_prelude"), reads, writes, stats);
+    cond := opt_expr(map.get(s, "cond"), stats);
+    if list.length(prelude_opt) == 0 && map.get(cond, "op") == mir.MIR_CONST
+        && map.get(cond, "kind") == "boolean" && map.get(cond, "value") == false {
+        bump_stat(stats, "branches_pruned");
+        return 0;
+    }
+    body_opt := opt_stmts(map.get(s, "body"), reads, writes, stats);
+    list.push_back(out, copy_line(s, mir.mir_while(prelude_opt, cond, map.get(s, "cond_hint"), body_opt)));
+    return 0;
+}
+
 /// Optimize a list of structured MIR statements (fold, DCE, dead-branch, and temp folding).
 fn opt_stmts(stmts, reads, writes, stats) {
     out := list.new();
@@ -551,37 +588,25 @@ fn opt_stmts(stmts, reads, writes, stats) {
     terminated := false;
     while i < n {
         if terminated {
-            map.set(stats, "stmts_pruned", map.get(stats, "stmts_pruned") + 1);
+            bump_stat(stats, "stmts_pruned");
             i = i + 1;
         } else {
             s := list.get(stmts, i);
             op := map.get(s, "op");
             if op == mir.MIR_DECL_LOCAL {
-                init_opt := opt_expr(map.get(s, "init"), stats);
-                decl_opt := mir.mir_decl_local(map.get(s, "slot"), map.get(s, "name"), init_opt);
-                if map.has(s, "line") {
-                    map.set(decl_opt, "line", map.get(s, "line"));
-                }
+                decl_opt := copy_line(
+                    s,
+                    mir.mir_decl_local(map.get(s, "slot"), map.get(s, "name"), opt_expr(map.get(s, "init"), stats))
+                );
                 folded_next := 0;
                 if i + 1 < n {
                     folded_next = opt_try_fold_temp(decl_opt, list.get(stmts, i + 1), reads, writes);
                 }
                 if folded_next != 0 {
-                    next_orig := list.get(stmts, i + 1);
-                    if map.has(next_orig, "line") {
-                        map.set(folded_next, "line", map.get(next_orig, "line"));
-                    }
-                    map.set(stats, "temps_folded", map.get(stats, "temps_folded") + 1);
-                    // Re-process folded consumer through opt_stmts on a 1-element list.
-                    sub_out := opt_stmts(list.of(folded_next), reads, writes, stats);
-                    k := 0;
-                    while k < list.length(sub_out) {
-                        st := list.get(sub_out, k);
-                        list.push_back(out, st);
-                        if map.get(st, "op") == mir.MIR_RETURN {
-                            terminated = true;
-                        }
-                        k = k + 1;
+                    copy_line(list.get(stmts, i + 1), folded_next);
+                    bump_stat(stats, "temps_folded");
+                    if append_and_check_return(out, opt_stmts(list.of(folded_next), reads, writes, stats)) {
+                        terminated = true;
                     }
                     i = i + 2;
                 } else {
@@ -589,81 +614,39 @@ fn opt_stmts(stmts, reads, writes, stats) {
                     i = i + 1;
                 }
             } else if op == mir.MIR_SET_LOCAL {
-                ns := mir.mir_set_local(map.get(s, "slot"), opt_expr(map.get(s, "value"), stats));
-                if map.has(s, "line") {
-                    map.set(ns, "line", map.get(s, "line"));
-                }
-                list.push_back(out, ns);
+                list.push_back(
+                    out,
+                    copy_line(s, mir.mir_set_local(map.get(s, "slot"), opt_expr(map.get(s, "value"), stats)))
+                );
                 i = i + 1;
             } else if op == mir.MIR_SET_GLOBAL {
-                ns := mir.mir_set_global(map.get(s, "global_id"), opt_expr(map.get(s, "value"), stats));
-                if map.has(s, "line") {
-                    map.set(ns, "line", map.get(s, "line"));
-                }
-                list.push_back(out, ns);
+                list.push_back(
+                    out,
+                    copy_line(
+                        s,
+                        mir.mir_set_global(map.get(s, "global_id"), opt_expr(map.get(s, "value"), stats))
+                    )
+                );
                 i = i + 1;
             } else if op == mir.MIR_EXPR {
                 e := opt_expr(map.get(s, "expr"), stats);
                 if opt_expr_is_pure(e) {
-                    map.set(stats, "stmts_pruned", map.get(stats, "stmts_pruned") + 1);
+                    bump_stat(stats, "stmts_pruned");
                 } else {
-                    ns := mir.mir_expr_stmt(e);
-                    if map.has(s, "line") {
-                        map.set(ns, "line", map.get(s, "line"));
-                    }
-                    list.push_back(out, ns);
+                    list.push_back(out, copy_line(s, mir.mir_expr_stmt(e)));
                 }
                 i = i + 1;
             } else if op == mir.MIR_RETURN {
-                ns := mir.mir_return(opt_expr(map.get(s, "value"), stats));
-                if map.has(s, "line") {
-                    map.set(ns, "line", map.get(s, "line"));
-                }
-                list.push_back(out, ns);
+                list.push_back(out, copy_line(s, mir.mir_return(opt_expr(map.get(s, "value"), stats))));
                 terminated = true;
                 i = i + 1;
             } else if op == mir.MIR_IF {
-                cond := opt_expr(map.get(s, "cond"), stats);
-                if map.get(cond, "op") == mir.MIR_CONST && map.get(cond, "kind") == "boolean" {
-                    map.set(stats, "branches_pruned", map.get(stats, "branches_pruned") + 1);
-                    taken := map.get(s, "else_body");
-                    if map.get(cond, "value") == true {
-                        taken = map.get(s, "then_body");
-                    }
-                    branch_out := opt_stmts(taken, reads, writes, stats);
-                    k := 0;
-                    while k < list.length(branch_out) {
-                        st := list.get(branch_out, k);
-                        list.push_back(out, st);
-                        if map.get(st, "op") == mir.MIR_RETURN {
-                            terminated = true;
-                        }
-                        k = k + 1;
-                    }
-                } else {
-                    then_opt := opt_stmts(map.get(s, "then_body"), reads, writes, stats);
-                    else_opt := opt_stmts(map.get(s, "else_body"), reads, writes, stats);
-                    ns := mir.mir_if(cond, map.get(s, "cond_hint"), then_opt, else_opt);
-                    if map.has(s, "line") {
-                        map.set(ns, "line", map.get(s, "line"));
-                    }
-                    list.push_back(out, ns);
+                if opt_if_stmt(s, reads, writes, stats, out) {
+                    terminated = true;
                 }
                 i = i + 1;
             } else if op == mir.MIR_WHILE {
-                prelude_opt := opt_stmts(map.get(s, "cond_prelude"), reads, writes, stats);
-                cond := opt_expr(map.get(s, "cond"), stats);
-                if list.length(prelude_opt) == 0 && map.get(cond, "op") == mir.MIR_CONST
-                    && map.get(cond, "kind") == "boolean" && map.get(cond, "value") == false {
-                    map.set(stats, "branches_pruned", map.get(stats, "branches_pruned") + 1);
-                } else {
-                    body_opt := opt_stmts(map.get(s, "body"), reads, writes, stats);
-                    ns := mir.mir_while(prelude_opt, cond, map.get(s, "cond_hint"), body_opt);
-                    if map.has(s, "line") {
-                        map.set(ns, "line", map.get(s, "line"));
-                    }
-                    list.push_back(out, ns);
-                }
+                opt_while_stmt(s, reads, writes, stats, out);
                 i = i + 1;
             } else {
                 list.push_back(out, s);
