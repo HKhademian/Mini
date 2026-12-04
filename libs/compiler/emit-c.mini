@@ -8,9 +8,13 @@ number := import "core/number";
 str := import "core/text";
 value := import "core/value";
 ctext := import "./text";
-ast := import "./ast";
 diag := import "./diagnostic";
-mir := import "./mir";
+ast_type := import "./type/ast";
+diag_type := import "./type/diagnostic";
+emit_type := import "./type/emit";
+mir_type := import "./type/mir";
+module_type := import "./type/module";
+symbols := import "./type/symbols";
 c_reg := import "./emit-c/registry";
 io := import "./emit-c/io";
 file := import "./emit-c/file";
@@ -131,13 +135,13 @@ fn emit_c_is_safe_int_text(raw) {
 
 /// Validate a top-level global read against module initialization order.
 fn validate_read_order(vctx, node, key) {
-    global_mod_idx := map.get(vctx, "global_mod_idx");
-    mod_idx := map.get(vctx, "mod_idx");
+    global_mod_idx := emit_type.get_global_mod_idx(vctx);
+    mod_idx := emit_type.get_mod_idx(vctx);
     if map.has(global_mod_idx, key) && map.get(global_mod_idx, key) > mod_idx
-        && !map.has(map.get(vctx, "assigned_globals"), key) {
+        && !map.has(emit_type.get_assigned_globals(vctx), key) {
         list.push_back(
-            map.get(vctx, "diags"),
-            diag.diag_error("emit-c", node, "C target cannot read a binding before its file runs")
+            emit_type.get_diags(vctx),
+            diag.diag_error(diag_type.PHASE_EMIT_C, node, "C target cannot read a binding before its file runs")
         );
     }
     return 0;
@@ -148,40 +152,40 @@ fn emit_c_validate_node(node, in_top_level, vctx) {
     if node == 0 || !value.is_map(node) {
         return 0;
     }
-    kind := map.get(node, "node_kind");
-    if kind == ast.AST_LITERAL {
-        if map.get(node, "literal_kind") == "number" {
-            raw := map.get(node, "raw");
+    kind := ast_type.get_kind(node);
+    if kind == ast_type.KIND_LITERAL {
+        if ast_type.get_literal_kind(node) == symbols.VAL_NUMBER {
+            raw := ast_type.get_raw(node);
             if value.is_text(raw) && !emit_c_is_safe_int_text(raw) {
                 list.push_back(
-                    map.get(vctx, "diags"),
-                    diag.diag_error("emit-c", node, "C target supports only safe integer literals")
+                    emit_type.get_diags(vctx),
+                    diag.diag_error(diag_type.PHASE_EMIT_C, node, "C target supports only safe integer literals")
                 );
             }
         }
         return 0;
     }
-    if kind == ast.AST_MEMBER {
-        if in_top_level && map.has(node, "resolved_qkey") {
-            validate_read_order(vctx, node, map.get(node, "resolved_qkey"));
+    if kind == ast_type.KIND_MEMBER {
+        if in_top_level && ast_type.has_resolved_qkey(node) {
+            validate_read_order(vctx, node, ast_type.get_resolved_qkey(node));
         }
         return 0;
     }
-    if kind == ast.AST_NAME {
+    if kind == ast_type.KIND_NAME {
         if in_top_level {
-            validate_read_order(vctx, node, map.get(node, "name"));
+            validate_read_order(vctx, node, ast_type.get_name(node));
         }
         return 0;
     }
-    if kind == ast.AST_FUNCTION {
-        body := map.get(node, "body");
+    if kind == ast_type.KIND_FUNCTION {
+        body := ast_type.get_body(node);
         if body != 0 {
             emit_c_validate_node(body, false, vctx);
         }
         return 0;
     }
-    if kind == ast.AST_BLOCK {
-        stmts := map.get(node, "statements");
+    if kind == ast_type.KIND_BLOCK {
+        stmts := ast_type.get_statements(node);
         i := 0;
         while i < list.length(stmts) {
             emit_c_validate_node(list.get(stmts, i), in_top_level, vctx);
@@ -189,46 +193,48 @@ fn emit_c_validate_node(node, in_top_level, vctx) {
         }
         return 0;
     }
-    if kind == ast.AST_BINDING || kind == ast.AST_ASSIGNMENT {
-        field := "value";
-        if kind == ast.AST_BINDING {
-            field = "initializer";
+    if kind == ast_type.KIND_BINDING || kind == ast_type.KIND_ASSIGNMENT {
+        rhs := 0;
+        if kind == ast_type.KIND_BINDING {
+            rhs = ast_type.get_initializer(node);
+        } else {
+            rhs = ast_type.get_value(node);
         }
-        emit_c_validate_node(map.get(node, field), in_top_level, vctx);
+        emit_c_validate_node(rhs, in_top_level, vctx);
         if in_top_level {
-            map.set(map.get(vctx, "assigned_globals"), map.get(node, "name"), true);
+            map.set(emit_type.get_assigned_globals(vctx), ast_type.get_name(node), true);
         }
         return 0;
     }
-    if kind == ast.AST_RETURN {
-        return emit_c_validate_node(map.get(node, "value"), in_top_level, vctx);
+    if kind == ast_type.KIND_RETURN {
+        return emit_c_validate_node(ast_type.get_value(node), in_top_level, vctx);
     }
-    if kind == ast.AST_CALL_STATEMENT || kind == ast.AST_GROUP {
-        return emit_c_validate_node(map.get(node, "expression"), in_top_level, vctx);
+    if kind == ast_type.KIND_CALL_STATEMENT || kind == ast_type.KIND_GROUP {
+        return emit_c_validate_node(ast_type.get_expression(node), in_top_level, vctx);
     }
-    if kind == ast.AST_IF {
-        emit_c_validate_node(map.get(node, "condition"), in_top_level, vctx);
-        emit_c_validate_node(map.get(node, "consequent"), false, vctx);
-        if map.has(node, "alternate") {
-            emit_c_validate_node(map.get(node, "alternate"), false, vctx);
+    if kind == ast_type.KIND_IF {
+        emit_c_validate_node(ast_type.get_condition(node), in_top_level, vctx);
+        emit_c_validate_node(ast_type.get_consequent(node), false, vctx);
+        if ast_type.has_alternate(node) {
+            emit_c_validate_node(ast_type.get_alternate(node), false, vctx);
         }
         return 0;
     }
-    if kind == ast.AST_WHILE {
-        emit_c_validate_node(map.get(node, "condition"), in_top_level, vctx);
-        return emit_c_validate_node(map.get(node, "body"), false, vctx);
+    if kind == ast_type.KIND_WHILE {
+        emit_c_validate_node(ast_type.get_condition(node), in_top_level, vctx);
+        return emit_c_validate_node(ast_type.get_body(node), false, vctx);
     }
-    if kind == ast.AST_UNARY {
-        return emit_c_validate_node(map.get(node, "operand"), in_top_level, vctx);
+    if kind == ast_type.KIND_UNARY {
+        return emit_c_validate_node(ast_type.get_operand(node), in_top_level, vctx);
     }
-    if kind == ast.AST_BINARY {
-        op := map.get(node, "operator");
-        emit_c_validate_node(map.get(node, "left"), in_top_level, vctx);
-        rhs_unguarded := in_top_level && op != "&&" && op != "||";
-        return emit_c_validate_node(map.get(node, "right"), rhs_unguarded, vctx);
+    if kind == ast_type.KIND_BINARY {
+        op := ast_type.get_operator(node);
+        emit_c_validate_node(ast_type.get_left(node), in_top_level, vctx);
+        rhs_unguarded := in_top_level && !symbols.is_logical_op(op);
+        return emit_c_validate_node(ast_type.get_right(node), rhs_unguarded, vctx);
     }
-    if kind == ast.AST_CALL {
-        args := map.get(node, "arguments");
+    if kind == ast_type.KIND_CALL {
+        args := ast_type.get_arguments(node);
         i := 0;
         while i < list.length(args) {
             emit_c_validate_node(list.get(args, i), in_top_level, vctx);
@@ -241,19 +247,19 @@ fn emit_c_validate_node(node, in_top_level, vctx) {
 /// Validate C-target compile-time restrictions on a checked program.
 fn emit_c_validate_checked(checked) {
     diags := list.new();
-    program := map.get(checked, "program");
-    order := map.get(program, "order");
-    modules_map := map.get(program, "modules");
+    program := module_type.get_program(checked);
+    order := module_type.get_order(program);
+    modules_map := module_type.get_modules(program);
     global_mod_idx := map.new();
     m := 0;
     while m < list.length(order) {
         canonical := list.get(order, m);
-        body := map.get(map.get(map.get(modules_map, canonical), "ast"), "body");
+        body := ast_type.get_body(module_type.get_ast(map.get(modules_map, canonical)));
         i := 0;
         while i < list.length(body) {
             stmt := list.get(body, i);
-            if map.get(stmt, "node_kind") == ast.AST_BINDING {
-                gname := map.get(stmt, "name");
+            if ast_type.get_kind(stmt) == ast_type.KIND_BINDING {
+                gname := ast_type.get_name(stmt);
                 qkey := canonical + "::" + gname;
                 if !map.has(global_mod_idx, qkey) {
                     map.set(global_mod_idx, qkey, m);
@@ -266,14 +272,11 @@ fn emit_c_validate_checked(checked) {
         }
         m = m + 1;
     }
-    vctx := map.new();
-    map.set(vctx, "global_mod_idx", global_mod_idx);
-    map.set(vctx, "assigned_globals", map.new());
-    map.set(vctx, "diags", diags);
+    vctx := emit_type.new_c_validate_ctx(global_mod_idx, diags);
     m = 0;
     while m < list.length(order) {
-        map.set(vctx, "mod_idx", m);
-        body := map.get(map.get(map.get(modules_map, list.get(order, m)), "ast"), "body");
+        emit_type.set_mod_idx(vctx, m);
+        body := ast_type.get_body(module_type.get_ast(map.get(modules_map, list.get(order, m))));
         i := 0;
         while i < list.length(body) {
             emit_c_validate_node(list.get(body, i), true, vctx);
@@ -631,9 +634,7 @@ fn emit_c_value_constructor() {
 
 /// Allocate a fresh C temporary variable name in the current function.
 fn emit_c_next_tmp(ctx) {
-    n := map.get(ctx, "tmp");
-    map.set(ctx, "tmp", n + 1);
-    return "t" + number.to_text(n);
+    return "t" + number.to_text(emit_type.next_tmp(ctx));
 }
 
 /// Sanitize a MiniIR function name into a valid C function suffix.
@@ -646,11 +647,11 @@ fn emit_c_fn_ident(name) {
 
 /// Intern a string literal into the compile-time deduplicated static string pool.
 fn emit_c_intern_string(ctx, text) {
-    pool_map := map.get(ctx, "pool_map");
+    pool_map := emit_type.get_pool_map(ctx);
     if map.has(pool_map, text) {
         return map.get(pool_map, text);
     }
-    pool_bytes := map.get(ctx, "pool_bytes");
+    pool_bytes := emit_type.get_pool_bytes(ctx);
     bytes := str.to_bytes(text);
     offset := list.length(pool_bytes);
     length := list.length(bytes);
@@ -664,11 +665,7 @@ fn emit_c_intern_string(ctx, text) {
         list.push_back(pool_bytes, list.get(bytes, i));
         i = i + 1;
     }
-    entry := map.new();
-    map.set(entry, "offset", offset);
-    map.set(entry, "length", length);
-    map.set(entry, "scalars", scalars);
-    map.set(entry, "ascii", ascii);
+    entry := emit_type.new_pool_entry(offset, length, scalars, ascii);
     map.set(pool_map, text, entry);
     return entry;
 }
@@ -715,9 +712,9 @@ fn emit_c_string_pool_lines(pool_bytes) {
 
 /// Emit C11 code assigning a MIR_CONST literal into dest.
 fn emit_c_const_expr(ctx, expr, dest, pad, out) {
-    k := map.get(expr, "kind");
-    v := map.get(expr, "value");
-    if k == "boolean" {
+    k := mir_type.get_kind(expr);
+    v := mir_type.get_value(expr);
+    if k == symbols.VAL_BOOLEAN {
         b := "0";
         if v {
             b = "1";
@@ -725,7 +722,7 @@ fn emit_c_const_expr(ctx, expr, dest, pad, out) {
         list.push_back(out, pad + dest + " = (MINI_ID(value)) MINI_VALUE_BOOLEAN(" + b + ");");
         return 0;
     }
-    if k == "number" {
+    if k == symbols.VAL_NUMBER {
         list.push_back(out, pad + dest + " = (MINI_ID(value)) MINI_VALUE_NUMBER((double)(" + v + "));");
         return 0;
     }
@@ -733,27 +730,27 @@ fn emit_c_const_expr(ctx, expr, dest, pad, out) {
     list.push_back(
         out,
         pad + dest + " = (MINI_ID(value)) MINI_VALUE_TEXT_STATIC(&MINI_ID(str_pool), "
-        + number.to_text(map.get(entry, "offset")) + "u, "
-        + number.to_text(map.get(entry, "length")) + "u, "
-        + number.to_text(map.get(entry, "scalars")) + "u, "
-        + number.to_text(map.get(entry, "ascii")) + ");"
+        + number.to_text(emit_type.get_pool_offset(entry)) + "u, "
+        + number.to_text(emit_type.get_pool_length(entry)) + "u, "
+        + number.to_text(emit_type.get_pool_scalars(entry)) + "u, "
+        + number.to_text(emit_type.get_pool_ascii(entry)) + ");"
     );
     return 0;
 }
 
 /// Emit C11 code evaluating a MIR_BINARY expression into dest.
 fn emit_c_binary_expr(ctx, expr, dest, depth, pad, out) {
-    bop := map.get(expr, "operator");
-    l_hint := map.get(expr, "left_hint");
-    r_hint := map.get(expr, "right_hint");
+    bop := mir_type.get_operator(expr);
+    l_hint := mir_type.get_left_hint(expr);
+    r_hint := mir_type.get_right_hint(expr);
     left_tmp := emit_c_next_tmp(ctx);
     right_tmp := emit_c_next_tmp(ctx);
     list.push_back(out, pad + "MINI_ID(value) " + left_tmp + ";");
-    emit_c_expr(ctx, map.get(expr, "left"), left_tmp, depth, out);
+    emit_c_expr(ctx, mir_type.get_left(expr), left_tmp, depth, out);
     list.push_back(out, pad + "MINI_ID(value) " + right_tmp + ";");
-    emit_c_expr(ctx, map.get(expr, "right"), right_tmp, depth, out);
-    if bop == "+" {
-        if l_hint == "num" && r_hint == "num" {
+    emit_c_expr(ctx, mir_type.get_right(expr), right_tmp, depth, out);
+    if bop == symbols.OP_ADD {
+        if l_hint == mir_type.HINT_NUM && r_hint == mir_type.HINT_NUM {
             list.push_back(
                 out,
                 pad + dest + " = (MINI_ID(value)) MINI_VALUE_NUMBER(" + left_tmp + ".number + " + right_tmp + ".number);"
@@ -764,8 +761,8 @@ fn emit_c_binary_expr(ctx, expr, dest, depth, pad, out) {
         }
         return 0;
     }
-    if bop == "-" || bop == "<" || bop == "<=" || bop == ">" || bop == ">=" {
-        if l_hint != "num" || r_hint != "num" {
+    if bop == symbols.OP_SUB || symbols.is_comparison_op(bop) {
+        if l_hint != mir_type.HINT_NUM || r_hint != mir_type.HINT_NUM {
             list.push_back(
                 out,
                 pad + "if (" + left_tmp + ".kind != MINI_ID(kind_number) || " + right_tmp
@@ -773,7 +770,7 @@ fn emit_c_binary_expr(ctx, expr, dest, depth, pad, out) {
             );
         }
         ctor := "MINI_VALUE_BOOLEAN";
-        if bop == "-" {
+        if bop == symbols.OP_SUB {
             ctor = "MINI_VALUE_NUMBER";
         }
         list.push_back(
@@ -782,14 +779,14 @@ fn emit_c_binary_expr(ctx, expr, dest, depth, pad, out) {
         );
         return 0;
     }
-    if bop == "==" || bop == "!=" {
-        if l_hint == "num" && r_hint == "num" {
+    if symbols.is_equality_op(bop) {
+        if l_hint == mir_type.HINT_NUM && r_hint == mir_type.HINT_NUM {
             list.push_back(
                 out,
                 pad + dest + " = (MINI_ID(value)) MINI_VALUE_BOOLEAN(" + left_tmp + ".number " + bop + " " + right_tmp
                 + ".number);"
             );
-        } else if l_hint == "bool" && r_hint == "bool" {
+        } else if l_hint == mir_type.HINT_BOOL && r_hint == mir_type.HINT_BOOL {
             list.push_back(
                 out,
                 pad + dest + " = (MINI_ID(value)) MINI_VALUE_BOOLEAN(" + left_tmp + ".boolean " + bop + " " + right_tmp
@@ -798,7 +795,7 @@ fn emit_c_binary_expr(ctx, expr, dest, depth, pad, out) {
         } else {
             eq_tmp := emit_c_next_tmp(ctx);
             list.push_back(out, pad + "int " + eq_tmp + " = MINI_ID(equal)(" + left_tmp + ", " + right_tmp + ");");
-            if bop == "!=" {
+            if bop == symbols.OP_NEQ {
                 list.push_back(out, pad + dest + " = (MINI_ID(value)) MINI_VALUE_BOOLEAN(!" + eq_tmp + ");");
             } else {
                 list.push_back(out, pad + dest + " = (MINI_ID(value)) MINI_VALUE_BOOLEAN(" + eq_tmp + ");");
@@ -810,15 +807,15 @@ fn emit_c_binary_expr(ctx, expr, dest, depth, pad, out) {
 
 /// Emit C11 code evaluating a MIR_CALL expression into dest.
 fn emit_c_call_expr(ctx, expr, dest, depth, pad, out) {
-    callee := map.get(expr, "callee");
-    args := map.get(expr, "args");
+    callee := mir_type.get_callee(expr);
+    args := mir_type.get_args(expr);
     supplied := list.length(args);
     call_count := supplied;
-    if map.get(expr, "is_host") || c_reg.emit_c_host_function_exists(callee) {
-        map.set(map.get(ctx, "used_hosts"), callee, true);
+    if mir_type.is_host(expr) || c_reg.emit_c_host_function_exists(callee) {
+        map.set(emit_type.get_used_hosts(ctx), callee, true);
     }
-    if map.get(expr, "is_host") {
-        host_arities := map.get(ctx, "host_arities");
+    if mir_type.is_host(expr) {
+        host_arities := emit_type.get_host_arities(ctx);
         if map.has(host_arities, callee) && call_count < map.get(host_arities, callee) {
             call_count = map.get(host_arities, callee);
         }
@@ -852,50 +849,50 @@ fn emit_c_call_expr(ctx, expr, dest, depth, pad, out) {
 /// Emit code evaluating one MIR expression into C lvalue destination.
 fn emit_c_expr(ctx, expr, dest, depth, out) {
     pad := str.repeat(C_INDENT, depth);
-    op := map.get(expr, "op");
-    if op == mir.MIR_CONST {
+    op := mir_type.get_op(expr);
+    if op == mir_type.OP_CONST {
         return emit_c_const_expr(ctx, expr, dest, pad, out);
     }
-    if op == mir.MIR_LOCAL {
-        src := "slot_" + number.to_text(map.get(expr, "slot"));
+    if op == mir_type.OP_LOCAL {
+        src := "slot_" + number.to_text(mir_type.get_slot(expr));
         if src != dest {
             list.push_back(out, pad + dest + " = " + src + ";");
         }
         return 0;
     }
-    if op == mir.MIR_GLOBAL {
-        gid := number.to_text(map.get(expr, "global_id"));
-        if map.get(expr, "check_init") {
+    if op == mir_type.OP_GLOBAL {
+        gid := number.to_text(mir_type.get_global_id(expr));
+        if mir_type.get_check_init(expr) {
             list.push_back(out, pad + "if (!context->initialized_" + gid + ") return 1;");
         }
         list.push_back(out, pad + dest + " = context->binding_" + gid + ";");
         return 0;
     }
-    if op == mir.MIR_FN_ARGS {
-        if map.get(expr, "captures") {
+    if op == mir_type.OP_FN_ARGS {
+        if mir_type.get_captures(expr) {
             list.push_back(out, pad + dest + " = MINI_ID(fn_args_value)(context, params);");
         } else {
             list.push_back(out, pad + dest + " = context->arguments;");
         }
         return 0;
     }
-    if op == mir.MIR_CHECK_BOOL {
-        emit_c_expr(ctx, map.get(expr, "expr"), dest, depth, out);
+    if op == mir_type.OP_CHECK_BOOL {
+        emit_c_expr(ctx, mir_type.get_expr(expr), dest, depth, out);
         list.push_back(out, pad + "if (" + dest + ".kind != MINI_ID(kind_boolean)) return 1;");
         return 0;
     }
-    if op == mir.MIR_UNARY {
-        emit_c_expr(ctx, map.get(expr, "operand"), dest, depth, out);
-        if map.get(expr, "kind_hint") != "bool" {
+    if op == mir_type.OP_UNARY {
+        emit_c_expr(ctx, mir_type.get_operand(expr), dest, depth, out);
+        if mir_type.get_kind_hint(expr) != mir_type.HINT_BOOL {
             list.push_back(out, pad + "if (" + dest + ".kind != MINI_ID(kind_boolean)) return 1;");
         }
         list.push_back(out, pad + dest + ".boolean = !" + dest + ".boolean;");
         return 0;
     }
-    if op == mir.MIR_BINARY {
+    if op == mir_type.OP_BINARY {
         return emit_c_binary_expr(ctx, expr, dest, depth, pad, out);
     }
-    if op == mir.MIR_CALL {
+    if op == mir_type.OP_CALL {
         return emit_c_call_expr(ctx, expr, dest, depth, pad, out);
     }
     return 0;
@@ -904,85 +901,72 @@ fn emit_c_expr(ctx, expr, dest, depth, out) {
 /// Emit a list of structured MIR statements in C11.
 fn emit_c_stmts(ctx, stmts, depth, out) {
     pad := str.repeat(C_INDENT, depth);
-    globals := map.get(ctx, "globals");
+    globals := emit_type.get_globals(ctx);
     i := 0;
     while i < list.length(stmts) {
         stmt := list.get(stmts, i);
-        op := map.get(stmt, "op");
-        if op == mir.MIR_DECL_LOCAL {
-            slot := number.to_text(map.get(stmt, "slot"));
-            emit_c_expr(ctx, map.get(stmt, "init"), "slot_" + slot, depth, out);
-        } else {
-            if op == mir.MIR_SET_LOCAL {
-                slot := number.to_text(map.get(stmt, "slot"));
-                emit_c_expr(ctx, map.get(stmt, "value"), "slot_" + slot, depth, out);
-            } else {
-                if op == mir.MIR_SET_GLOBAL {
-                    gid := map.get(stmt, "global_id");
-                    gid_s := number.to_text(gid);
-                    tmp := emit_c_next_tmp(ctx);
-                    list.push_back(out, pad + "MINI_ID(value) " + tmp + ";");
-                    emit_c_expr(ctx, map.get(stmt, "value"), tmp, depth, out);
-                    list.push_back(out, pad + "context->binding_" + gid_s + " = " + tmp + ";");
-                    if map.get(list.get(globals, gid), "needs_init_guard") {
-                        list.push_back(out, pad + "context->initialized_" + gid_s + " = 1;");
-                    }
-                } else {
-                    if op == mir.MIR_EXPR {
-                        tmp := emit_c_next_tmp(ctx);
-                        list.push_back(out, pad + "MINI_ID(value) " + tmp + ";");
-                        emit_c_expr(ctx, map.get(stmt, "expr"), tmp, depth, out);
-                        list.push_back(out, pad + "(void)" + tmp + ";");
-                    } else {
-                        if op == mir.MIR_RETURN {
-                            if map.get(ctx, "is_init") {
-                                list.push_back(out, pad + "return 0;");
-                            } else {
-                                tmp := emit_c_next_tmp(ctx);
-                                list.push_back(out, pad + "MINI_ID(value) " + tmp + ";");
-                                emit_c_expr(ctx, map.get(stmt, "value"), tmp, depth, out);
-                                list.push_back(out, pad + "*result = " + tmp + ";");
-                                list.push_back(out, pad + "return 0;");
-                            }
-                        } else {
-                            if op == mir.MIR_IF {
-                                cond_tmp := emit_c_next_tmp(ctx);
-                                list.push_back(out, pad + "MINI_ID(value) " + cond_tmp + ";");
-                                emit_c_expr(ctx, map.get(stmt, "cond"), cond_tmp, depth, out);
-                                if map.get(stmt, "cond_hint") != "bool" {
-                                    list.push_back(out, pad + "if (" + cond_tmp + ".kind != MINI_ID(kind_boolean)) return 1;");
-                                }
-                                list.push_back(out, pad + "if (" + cond_tmp + ".boolean) {");
-                                emit_c_stmts(ctx, map.get(stmt, "then_body"), depth + 1, out);
-                                else_body := map.get(stmt, "else_body");
-                                if list.length(else_body) > 0 {
-                                    list.push_back(out, pad + "} else {");
-                                    emit_c_stmts(ctx, else_body, depth + 1, out);
-                                }
-                                list.push_back(out, pad + "}");
-                            } else {
-                                if op == mir.MIR_WHILE {
-                                    list.push_back(out, pad + "for (;;) {");
-                                    emit_c_stmts(ctx, map.get(stmt, "cond_prelude"), depth + 1, out);
-                                    cond_tmp := emit_c_next_tmp(ctx);
-                                    list.push_back(out, str.repeat(C_INDENT, depth + 1) + "MINI_ID(value) " + cond_tmp + ";");
-                                    emit_c_expr(ctx, map.get(stmt, "cond"), cond_tmp, depth + 1, out);
-                                    if map.get(stmt, "cond_hint") != "bool" {
-                                        list.push_back(
-                                            out,
-                                            str.repeat(C_INDENT, depth + 1) + "if (" + cond_tmp
-                                            + ".kind != MINI_ID(kind_boolean)) return 1;"
-                                        );
-                                    }
-                                    list.push_back(out, str.repeat(C_INDENT, depth + 1) + "if (!" + cond_tmp + ".boolean) break;");
-                                    emit_c_stmts(ctx, map.get(stmt, "body"), depth + 1, out);
-                                    list.push_back(out, pad + "}");
-                                }
-                            }
-                        }
-                    }
-                }
+        op := mir_type.get_op(stmt);
+        if op == mir_type.OP_DECL_LOCAL {
+            slot := number.to_text(mir_type.get_slot(stmt));
+            emit_c_expr(ctx, mir_type.get_init(stmt), "slot_" + slot, depth, out);
+        } else if op == mir_type.OP_SET_LOCAL {
+            slot := number.to_text(mir_type.get_slot(stmt));
+            emit_c_expr(ctx, mir_type.get_value(stmt), "slot_" + slot, depth, out);
+        } else if op == mir_type.OP_SET_GLOBAL {
+            gid := mir_type.get_global_id(stmt);
+            gid_s := number.to_text(gid);
+            tmp := emit_c_next_tmp(ctx);
+            list.push_back(out, pad + "MINI_ID(value) " + tmp + ";");
+            emit_c_expr(ctx, mir_type.get_value(stmt), tmp, depth, out);
+            list.push_back(out, pad + "context->binding_" + gid_s + " = " + tmp + ";");
+            if mir_type.needs_init_guard(list.get(globals, gid)) {
+                list.push_back(out, pad + "context->initialized_" + gid_s + " = 1;");
             }
+        } else if op == mir_type.OP_EXPR {
+            tmp := emit_c_next_tmp(ctx);
+            list.push_back(out, pad + "MINI_ID(value) " + tmp + ";");
+            emit_c_expr(ctx, mir_type.get_expr(stmt), tmp, depth, out);
+            list.push_back(out, pad + "(void)" + tmp + ";");
+        } else if op == mir_type.OP_RETURN {
+            if emit_type.is_init(ctx) {
+                list.push_back(out, pad + "return 0;");
+            } else {
+                tmp := emit_c_next_tmp(ctx);
+                list.push_back(out, pad + "MINI_ID(value) " + tmp + ";");
+                emit_c_expr(ctx, mir_type.get_value(stmt), tmp, depth, out);
+                list.push_back(out, pad + "*result = " + tmp + ";");
+                list.push_back(out, pad + "return 0;");
+            }
+        } else if op == mir_type.OP_IF {
+            cond_tmp := emit_c_next_tmp(ctx);
+            list.push_back(out, pad + "MINI_ID(value) " + cond_tmp + ";");
+            emit_c_expr(ctx, mir_type.get_cond(stmt), cond_tmp, depth, out);
+            if mir_type.get_cond_hint(stmt) != mir_type.HINT_BOOL {
+                list.push_back(out, pad + "if (" + cond_tmp + ".kind != MINI_ID(kind_boolean)) return 1;");
+            }
+            list.push_back(out, pad + "if (" + cond_tmp + ".boolean) {");
+            emit_c_stmts(ctx, mir_type.get_then_body(stmt), depth + 1, out);
+            else_body := mir_type.get_else_body(stmt);
+            if list.length(else_body) > 0 {
+                list.push_back(out, pad + "} else {");
+                emit_c_stmts(ctx, else_body, depth + 1, out);
+            }
+            list.push_back(out, pad + "}");
+        } else if op == mir_type.OP_WHILE {
+            list.push_back(out, pad + "for (;;) {");
+            emit_c_stmts(ctx, mir_type.get_cond_prelude(stmt), depth + 1, out);
+            cond_tmp := emit_c_next_tmp(ctx);
+            list.push_back(out, str.repeat(C_INDENT, depth + 1) + "MINI_ID(value) " + cond_tmp + ";");
+            emit_c_expr(ctx, mir_type.get_cond(stmt), cond_tmp, depth + 1, out);
+            if mir_type.get_cond_hint(stmt) != mir_type.HINT_BOOL {
+                list.push_back(
+                    out,
+                    str.repeat(C_INDENT, depth + 1) + "if (" + cond_tmp + ".kind != MINI_ID(kind_boolean)) return 1;"
+                );
+            }
+            list.push_back(out, str.repeat(C_INDENT, depth + 1) + "if (!" + cond_tmp + ".boolean) break;");
+            emit_c_stmts(ctx, mir_type.get_body(stmt), depth + 1, out);
+            list.push_back(out, pad + "}");
         }
         i = i + 1;
     }
@@ -994,10 +978,10 @@ fn emit_c_function_defs(ctx, functions, prototypes, fn_defs) {
     i := 0;
     while i < list.length(functions) {
         fn_rec := list.get(functions, i);
-        is_init := map.get(fn_rec, "is_init");
-        c_ident := emit_c_fn_ident(map.get(fn_rec, "name"));
-        map.set(ctx, "tmp", 0);
-        map.set(ctx, "is_init", is_init);
+        is_init := mir_type.is_init(fn_rec);
+        c_ident := emit_c_fn_ident(mir_type.get_name(fn_rec));
+        emit_type.set_tmp(ctx, 0);
+        emit_type.set_is_init(ctx, is_init);
 
         sig := "int MINI_ID(" + c_ident + ")(MINI_ID(context) *context, MINI_ID(params) params, MINI_ID(value) *result)";
         if is_init {
@@ -1011,8 +995,8 @@ fn emit_c_function_defs(ctx, functions, prototypes, fn_defs) {
         }
         list.push_back(fn_defs, "    MINI_ID(text_buffer) *buffer = &context->buffer;");
         list.push_back(fn_defs, "    (void)buffer;");
-        local_count := map.get(fn_rec, "local_count");
-        param_count := map.get(fn_rec, "param_count");
+        local_count := mir_type.get_local_count(fn_rec);
+        param_count := mir_type.get_param_count(fn_rec);
         slot := 0;
         while slot < local_count {
             slot_s := number.to_text(slot);
@@ -1028,7 +1012,7 @@ fn emit_c_function_defs(ctx, functions, prototypes, fn_defs) {
             list.push_back(fn_defs, "    (void)slot_" + slot_s + ";");
             slot = slot + 1;
         }
-        emit_c_stmts(ctx, map.get(fn_rec, "body"), 1, fn_defs);
+        emit_c_stmts(ctx, mir_type.get_body(fn_rec), 1, fn_defs);
         list.push_back(fn_defs, "}");
         list.push_back(fn_defs, "");
         i = i + 1;
@@ -1301,42 +1285,35 @@ fn emit_c_from_mir(mir_program, header_name, options) {
     is_library := false;
     export_fns := list.new();
     if value.is_map(options) {
-        if map.has(options, "library") {
-            is_library = map.get(options, "library");
+        if map.has(options, emit_type.KEY_LIBRARY) {
+            is_library = map.get(options, emit_type.KEY_LIBRARY);
         }
-        if map.has(options, "export_fns") && value.is_list(map.get(options, "export_fns")) {
-            export_fns = map.get(options, "export_fns");
+        if map.has(options, emit_type.KEY_EXPORT_FNS) && value.is_list(map.get(options, emit_type.KEY_EXPORT_FNS)) {
+            export_fns = map.get(options, emit_type.KEY_EXPORT_FNS);
         }
     }
 
-    globals := map.get(mir_program, "globals");
-    functions := map.get(mir_program, "functions");
-    init_order := map.get(mir_program, "init_order");
-    host_calls := map.get(mir_program, "host_calls");
+    globals := mir_type.get_globals(mir_program);
+    functions := mir_type.get_functions(mir_program);
+    init_order := mir_type.get_init_order(mir_program);
+    host_calls := mir_type.get_host_calls(mir_program);
 
     host_arities := map.new();
     i := 0;
     while i < list.length(host_calls) {
         hc := list.get(host_calls, i);
-        map.set(host_arities, map.get(hc, "name"), map.get(hc, "arity"));
+        map.set(host_arities, mir_type.get_name(hc), mir_type.get_arity(hc));
         i = i + 1;
     }
 
-    ctx := map.new();
-    map.set(ctx, "globals", globals);
-    map.set(ctx, "host_arities", host_arities);
-    map.set(ctx, "tmp", 0);
-    map.set(ctx, "is_init", false);
-    map.set(ctx, "pool_map", map.new());
-    map.set(ctx, "pool_bytes", list.new());
-    map.set(ctx, "used_hosts", map.new());
+    ctx := emit_type.new_c_ctx(globals, host_arities);
 
     global_decls := list.new();
     i = 0;
     while i < list.length(globals) {
         gid_s := number.to_text(i);
         list.push_back(global_decls, "    MINI_ID(value) binding_" + gid_s + ";");
-        if map.get(list.get(globals, i), "needs_init_guard") {
+        if mir_type.needs_init_guard(list.get(globals, i)) {
             list.push_back(global_decls, "    int initialized_" + gid_s + ";");
         }
         i = i + 1;
@@ -1356,10 +1333,10 @@ fn emit_c_from_mir(mir_program, header_name, options) {
 
     lines := list.new();
     emit_c_headers_and_context(lines, header_name, global_decls);
-    used_hosts := map.get(ctx, "used_hosts");
+    used_hosts := emit_type.get_used_hosts(ctx);
     emit_c_collect_fragments(lines, c_reg.emit_c_host_runtime_after_context_definitions_for(used_hosts));
     emit_c_collect_fragments(lines, c_reg.emit_c_host_function_definitions_for(used_hosts));
-    emit_c_collect_lines(lines, emit_c_string_pool_lines(map.get(ctx, "pool_bytes")));
+    emit_c_collect_lines(lines, emit_c_string_pool_lines(emit_type.get_pool_bytes(ctx)));
     emit_c_collect_lines(lines, prototypes);
     list.push_back(lines, "");
     emit_c_collect_lines(lines, fn_defs);

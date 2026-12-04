@@ -1,0 +1,205 @@
+/// Typed record accessors and field keys for JS and C11 emitter contexts and options.
+
+list := import "core/list";
+map := import "core/map";
+
+// Emitter option keys
+KEY_REFERENCE := "reference";
+KEY_PROGRAM_ONLY := "program_only";
+KEY_LIBRARY := "library";
+KEY_EXPORT_FNS := "export_fns";
+
+// JS emitter context keys
+KEY_GLOBALS := "globals";
+KEY_GLOBAL_NAMES := "global_names";
+KEY_NEEDS_BOOL_CHECK := "needs_bool_check";
+KEY_NEEDS_GLOBAL_CHECK := "needs_global_check";
+
+// C emitter context & string-pool keys
+KEY_HOST_ARITIES := "host_arities";
+KEY_TMP := "tmp";
+KEY_IS_INIT := "is_init";
+KEY_POOL_MAP := "pool_map";
+KEY_POOL_BYTES := "pool_bytes";
+KEY_USED_HOSTS := "used_hosts";
+KEY_OFFSET := "offset";
+KEY_LENGTH := "length";
+KEY_SCALARS := "scalars";
+KEY_ASCII := "ascii";
+
+// C validation context keys
+KEY_GLOBAL_MOD_IDX := "global_mod_idx";
+KEY_ASSIGNED_GLOBALS := "assigned_globals";
+KEY_DIAGS := "diags";
+KEY_MOD_IDX := "mod_idx";
+
+/// Construct a JS emitter context record.
+fn new_js_ctx(globals, global_names, ref_mode) {
+    ctx := map.new();
+    map.set(ctx, KEY_GLOBALS, globals);
+    map.set(ctx, KEY_GLOBAL_NAMES, global_names);
+    map.set(ctx, KEY_REFERENCE, ref_mode);
+    map.set(ctx, KEY_NEEDS_BOOL_CHECK, false);
+    map.set(ctx, KEY_NEEDS_GLOBAL_CHECK, false);
+    return ctx;
+}
+
+/// Construct a C11 emitter context record.
+fn new_c_ctx(globals, host_arities) {
+    ctx := map.new();
+    map.set(ctx, KEY_GLOBALS, globals);
+    map.set(ctx, KEY_HOST_ARITIES, host_arities);
+    map.set(ctx, KEY_TMP, 0);
+    map.set(ctx, KEY_IS_INIT, false);
+    map.set(ctx, KEY_POOL_MAP, map.new());
+    map.set(ctx, KEY_POOL_BYTES, list.new());
+    map.set(ctx, KEY_USED_HOSTS, map.new());
+    return ctx;
+}
+
+/// Construct a C11 string-pool entry record.
+fn new_pool_entry(offset, length, scalars, ascii) {
+    entry := map.new();
+    map.set(entry, KEY_OFFSET, offset);
+    map.set(entry, KEY_LENGTH, length);
+    map.set(entry, KEY_SCALARS, scalars);
+    map.set(entry, KEY_ASCII, ascii);
+    return entry;
+}
+
+/// Construct a C11 compile-time validation context record.
+fn new_c_validate_ctx(global_mod_idx, diags) {
+    vctx := map.new();
+    map.set(vctx, KEY_GLOBAL_MOD_IDX, global_mod_idx);
+    map.set(vctx, KEY_ASSIGNED_GLOBALS, map.new());
+    map.set(vctx, KEY_DIAGS, diags);
+    map.set(vctx, KEY_MOD_IDX, 0);
+    return vctx;
+}
+
+/// Return the globals list on an emitter context.
+fn get_globals(ctx) {
+    return map.get(ctx, KEY_GLOBALS);
+}
+
+/// Return the emitted JS global names list on a JS context.
+fn get_global_names(ctx) {
+    return map.get(ctx, KEY_GLOBAL_NAMES);
+}
+
+/// Return whether reference mode is enabled on a JS context.
+fn is_reference(ctx) {
+    return map.get(ctx, KEY_REFERENCE);
+}
+
+/// Return whether `$mini_bool` runtime helper is needed on a JS context.
+fn needs_bool_check(ctx) {
+    return map.get(ctx, KEY_NEEDS_BOOL_CHECK);
+}
+
+/// Mark `$mini_bool` runtime helper as needed on a JS context.
+fn set_needs_bool_check(ctx, needed) {
+    map.set(ctx, KEY_NEEDS_BOOL_CHECK, needed);
+    return ctx;
+}
+
+/// Return whether `$mini_global` runtime helper is needed on a JS context.
+fn needs_global_check(ctx) {
+    return map.get(ctx, KEY_NEEDS_GLOBAL_CHECK);
+}
+
+/// Mark `$mini_global` runtime helper as needed on a JS context.
+fn set_needs_global_check(ctx, needed) {
+    map.set(ctx, KEY_NEEDS_GLOBAL_CHECK, needed);
+    return ctx;
+}
+
+/// Return the host arities map on a C context.
+fn get_host_arities(ctx) {
+    return map.get(ctx, KEY_HOST_ARITIES);
+}
+
+/// Allocate and return the next C temporary counter value on a C context.
+fn next_tmp(ctx) {
+    n := map.get(ctx, KEY_TMP);
+    map.set(ctx, KEY_TMP, n + 1);
+    return n;
+}
+
+/// Reset the C temporary counter on a C context.
+fn set_tmp(ctx, n) {
+    map.set(ctx, KEY_TMP, n);
+    return ctx;
+}
+
+/// Return whether the current C function is a module initializer.
+fn is_init(ctx) {
+    return map.get(ctx, KEY_IS_INIT);
+}
+
+/// Set whether the current C function is a module initializer.
+fn set_is_init(ctx, flag) {
+    map.set(ctx, KEY_IS_INIT, flag);
+    return ctx;
+}
+
+/// Return the string-pool deduplication map on a C context.
+fn get_pool_map(ctx) {
+    return map.get(ctx, KEY_POOL_MAP);
+}
+
+/// Return the string-pool byte buffer list on a C context.
+fn get_pool_bytes(ctx) {
+    return map.get(ctx, KEY_POOL_BYTES);
+}
+
+/// Return the used host function set on a C context.
+fn get_used_hosts(ctx) {
+    return map.get(ctx, KEY_USED_HOSTS);
+}
+
+/// Return the byte offset of a string-pool entry.
+fn get_pool_offset(entry) {
+    return map.get(entry, KEY_OFFSET);
+}
+
+/// Return the byte length of a string-pool entry.
+fn get_pool_length(entry) {
+    return map.get(entry, KEY_LENGTH);
+}
+
+/// Return the Unicode scalar count of a string-pool entry.
+fn get_pool_scalars(entry) {
+    return map.get(entry, KEY_SCALARS);
+}
+
+/// Return the ASCII flag (0 or 1) of a string-pool entry.
+fn get_pool_ascii(entry) {
+    return map.get(entry, KEY_ASCII);
+}
+
+/// Return the global-to-module-index map on a C validation context.
+fn get_global_mod_idx(vctx) {
+    return map.get(vctx, KEY_GLOBAL_MOD_IDX);
+}
+
+/// Return the assigned-globals set on a C validation context.
+fn get_assigned_globals(vctx) {
+    return map.get(vctx, KEY_ASSIGNED_GLOBALS);
+}
+
+/// Return the diagnostics list on a C validation context.
+fn get_diags(vctx) {
+    return map.get(vctx, KEY_DIAGS);
+}
+
+/// Return the active module index on a C validation context.
+fn get_mod_idx(vctx) {
+    return map.get(vctx, KEY_MOD_IDX);
+}
+
+/// Set the active module index on a C validation context.
+fn set_mod_idx(vctx, idx) {
+    map.set(vctx, KEY_MOD_IDX, idx);
+    return vctx;
+}
