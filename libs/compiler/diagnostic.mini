@@ -1,51 +1,32 @@
 /// Structured, non-exiting diagnostics shared across the compiler pipeline.
 
 list := import "core/list";
-map := import "core/map";
 number := import "core/number";
 text := import "core/text";
+diag_type := import "./type/diagnostic";
 
-DIAG_ERROR := "error";
-DIAG_WARNING := "warning";
+DIAG_ERROR := diag_type.SEVERITY_ERROR;
+DIAG_WARNING := diag_type.SEVERITY_WARNING;
 
 /// Create one structured diagnostic anchored to a token or AST node.
 fn diag_new(severity, phase, token, message) {
-    item := map.new();
-    map.set(item, "severity", severity);
-    map.set(item, "phase", phase);
-    map.set(item, "source", map.get(token, "source"));
-    if map.has(token, "file") {
-        map.set(item, "file", map.get(token, "file"));
-    } else {
-        map.set(item, "file", map.get(token, "source"));
-    }
-    map.set(item, "start", map.get(token, "start"));
-    map.set(item, "end", map.get(token, "end"));
-    map.set(item, "line", map.get(token, "line"));
-    map.set(item, "column", map.get(token, "column"));
-    if map.has(token, "context") {
-        map.set(item, "context", map.get(token, "context"));
-    } else {
-        map.set(item, "context", "");
-    }
-    map.set(item, "message", message);
-    return item;
+    return diag_type.new(severity, phase, token, message);
 }
 
 /// Create one structured error diagnostic.
 fn diag_error(phase, token, message) {
-    return diag_new(DIAG_ERROR, phase, token, message);
+    return diag_type.new(DIAG_ERROR, phase, token, message);
 }
 
 /// Append one error diagnostic to a diagnostics list.
 fn diag_push_error(diagnostics, phase, token, message) {
-    list.push_back(diagnostics, diag_error(phase, token, message));
+    list.push_back(diagnostics, diag_type.new(DIAG_ERROR, phase, token, message));
     return 0;
 }
 
 /// Append one warning diagnostic to a diagnostics list.
 fn diag_push_warning(diagnostics, phase, token, message) {
-    list.push_back(diagnostics, diag_new(DIAG_WARNING, phase, token, message));
+    list.push_back(diagnostics, diag_type.new(DIAG_WARNING, phase, token, message));
     return 0;
 }
 
@@ -53,7 +34,7 @@ fn diag_push_warning(diagnostics, phase, token, message) {
 fn diag_has_errors(diagnostics) {
     index := 0;
     while index < list.length(diagnostics) {
-        if map.get(list.get(diagnostics, index), "severity") == DIAG_ERROR {
+        if diag_type.is_error(list.get(diagnostics, index)) {
             return true;
         }
         index = index + 1;
@@ -80,14 +61,14 @@ fn diag_indent(context, column) {
 
 /// Format one diagnostic in Mini's standard CLI caret layout.
 fn diag_format(diagnostic) {
-    label := map.get(diagnostic, "message");
-    if map.get(diagnostic, "severity") == DIAG_WARNING {
+    label := diag_type.get_message(diagnostic);
+    if diag_type.is_warning(diagnostic) {
         label = "warning: " + label;
     }
-    header := map.get(diagnostic, "source") + ":" + number.to_text(map.get(diagnostic, "line")) + ":"
-        + number.to_text(map.get(diagnostic, "column")) + ": " + label;
-    context := map.get(diagnostic, "context");
-    lines := list.of(header, context, diag_indent(context, map.get(diagnostic, "column")) + "^", "");
+    header := diag_type.get_source(diagnostic) + ":" + number.to_text(diag_type.get_line(diagnostic)) + ":"
+        + number.to_text(diag_type.get_column(diagnostic)) + ": " + label;
+    context := diag_type.get_context(diagnostic);
+    lines := list.of(header, context, diag_indent(context, diag_type.get_column(diagnostic)) + "^", "");
     return list.join("\n", lines);
 }
 
