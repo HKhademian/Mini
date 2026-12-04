@@ -123,36 +123,32 @@ JavaScript.
 
 ### mini-document / mini doc
 
-Status: future and not implemented. A documentation tool. The standalone
-command will be `mini-document`; the dispatcher form will be `mini doc`.
+Status: implemented as a generated mini tool ([tools/doc.mini](../tools/doc.mini),
+shared helpers in [`libs/tools/doc.mini`](../libs/tools/doc.mini)) and included
+in zero-Node native CLI bundles. The standalone command is `mini-document`; the
+dispatcher form is `mini doc`.
 
-Its role is generating reference material from documented source conventions
-and declarations. It will read `///` comments from source or comment-including
-analysis tokens. A leading doc block is file documentation when a header `//`
-comment or an `import` closes the file-doc section before a declaration;
-otherwise it documents the next declaration. Blank lines do not create section
-boundaries. The parser token stream remains comment-free. The first useful
-output format and export visibility remain undecided. This tool does not require
-richer comment syntax.
-
-Keep reference output deterministic and avoid inventing parameter or result
-types where mini's type contract has not selected them. A website generator,
-search service, or publishing system is unnecessary for the initial tool.
+It extracts deterministic plain-text or structured JSON (`--json`) reference
+material directly from `///` doc comments via `modules_export_library_docs`:
+- `mini doc` — list all public stdlib modules grouped by `core`, `util`, and `extra`
+- `mini doc core/list` — show module doc, imports, and every exported declaration signature + `///` block
+- `mini doc list_join` — show one symbol's signature, module, source location, and `///` doc block
+- `mini doc path/to/file.mini` — extract and render docs from any local `.mini` source file
+- `mini doc --json [TARGET]` — emit deterministic JSON metadata
 
 ### mini-help / mini help
 
-Status: future and not implemented. A help/reference helper. The standalone
-command will be `mini-help`; the dispatcher form will be `mini help`.
+Status: implemented as a generated mini tool ([tools/help.mini](../tools/help.mini))
+and included in zero-Node native CLI bundles. The standalone command is
+`mini-help`; the dispatcher form is `mini help`.
 
-Its role is finding explanations of commands, language constructs, built-ins,
-and diagnostics. Start with concise, deterministic topic lookup over maintained
-project material. Unknown topics should give a useful response and an appropriate
-status. Command usage remains available through the existing `mini --help`.
-
-The help tool presents explanations; the document tool generates reference
-material. Reuse a maintained source of descriptions where practical so the two
-do not develop conflicting copies. Network access or an AI service is not a
-requirement for this helper.
+It provides deterministic, offline topic lookup over maintained project material
+with zero duplicated doc strings:
+- CLI subcommands (`mini help compile`, `mini help build`, `mini help repl`, ...)
+- Maintained Markdown guides (`mini help parameter-passing`) and exact `#section` extraction (`mini help parameter-passing#accepted-rule`)
+- Public stdlib modules and symbols (`mini help core/list`, `mini help list_join`), reusing `modules_export_library_docs`
+- Cross-document Markdown heading search (`mini help superinstructions`)
+- Unknown topics print closest matching topics and exit with status `1`. Command usage remains available through `mini --help`.
 
 ### mini repl
 
@@ -202,56 +198,70 @@ and `mini-eval`:
 - `--project DIR` — explicit project directory containing `mini.json`
 - `--pkg NAME=DIR` — map a named package prefix (`import "NAME/mod";`) to `DIR`
 
+### mini build --native (zero-Node native CLI toolchain)
+
+Status: implemented ([tools/build.mini](../tools/build.mini),
+[`libs/tools/build.mini`](../libs/tools/build.mini), and
+[`libs/tools/mini.mini`](../libs/tools/mini.mini)). Compiles the core developer
+CLI (`mini`, `compile`, `check-source`, `format`, `repl`, `new`, `minivm`,
+`mini-eval`, `doc`, `help`, `mini-lang-server`) via `--target c` + `cc -std=c11 -O3`
+into a self-contained, relocatable bundle (`bin/`, `libs/`, `docs/`, `config/versions.json`):
+
+```text
+# Build a standalone zero-Node native CLI bundle (default: dist/native)
+./bin/mini build --native --out dist/native
+
+# Run full project workflows with zero Node.js installed
+PATH=/usr/bin:/bin ./dist/native/bin/mini new app
+```
+
+Stdlib discovery resolves `<exec_dir>/libs` and `<exec_dir>/../libs` via
+`process_exec_path()` ([`libs/compiler/project-config.mini`](../libs/compiler/project-config.mini)),
+making the bundle relocatable anywhere on disk (~`7.8 ms` cold `mini check` vs.
+`52.3 ms` on Node — **6.7× faster**).
+
 ### mini-lang-server
 
 Status: implemented with the lsp stream as a standalone command and a generated
-mini tool ([tools/lang-server.mini](../tools/lang-server.mini)). The language
+mini tool ([tools/lang-server.mini](../tools/lang-server.mini),
+[`libs/tools/lang-server.mini`](../libs/tools/lang-server.mini)). The language
 server uses `modules_cache_new()` (early-cutoff per-module AST caching in
 [`libs/compiler/modules.mini`](../libs/compiler/modules.mini)) plus per-document
 cached analysis outcomes so warm `didChange` and `hover` requests skip
-re-lexing/re-parsing unchanged standard library and project imports. The command is
-`mini-lang-server`; no dispatcher spelling is planned for this milestone. It
-speaks LSP 3.17 over standard input and standard output.
+re-lexing/re-parsing unchanged standard library and project imports. It speaks
+LSP 3.17 over standard input and standard output.
 
-The server implements `initialize`, `initialized`, `shutdown`, and `exit`. It
-advertises full document synchronization with open/close notifications,
-whole-document formatting, hover, completion, and go-to-definition, using UTF-16
-positions. It advertises no symbols, references, rename, diagnostics-on-type,
-range formatting, or incremental-sync capabilities. Unknown requests receive the
-protocol error; unknown notifications are ignored.
+The server implements `initialize` (capturing `rootUri` / `workspaceFolders` for
+`mini.json` discovery), `initialized`, `shutdown`, and `exit`. It advertises full
+document synchronization with open/close notifications, whole-document formatting,
+cross-file hover, completion, cross-file go-to-definition, `textDocument/documentSymbol`,
+and workspace/module-graph `textDocument/references`, using UTF-16 positions.
+Unknown requests receive the protocol error; unknown notifications are ignored.
 
-Hover on a function or variable shows its declaration and the immediately
-preceding `///` documentation comments. Blank lines do not break the comment
-sequence; an ordinary `//` comment, import, or other token does. Hover on a
-a common function shows its source signature and documentation.
-Completion offers document declarations, common functions, and the current
-keywords (`import`, `fn`, `return`, `if`, `else`, `while`, `true`, `false`),
-filtered by the identifier prefix at the cursor. Completion is suppressed inside
-comments and text literals. Go-to-definition returns the declaration of a
-document function or variable; common functions do not return a definition in
-this implementation. None of these features performs type inference or resolves
-scopes; document declarations are collected from the current document.
+Hover on a local or imported function/variable shows its declaration signature,
+originating module, and `///` documentation comments (with `mini://` links
+rewritten to clickable workspace `file://...#L<line>` URIs). Go-to-definition
+jumps to local declarations, imported stdlib/project declarations via `DeclIndex`,
+and target files when the cursor is on an `import "..."` string literal.
+`textDocument/documentSymbol` returns the file outline (`Function` and `Variable`
+symbols), and `textDocument/references` locates references across the current
+module graph (honoring live unsaved editor buffers via the in-memory VFS overlay).
 
 Documents are keyed by URI and retain the latest text and version. `didOpen`,
-`didChange`, and `didClose` update or remove that state; every change analyzes the
-current unsaved text. Diagnostics use the same first compiler error as `mini
-check` and `mini compile`. They are pushed with `publishDiagnostics`, carrying
-the document version, and are cleared after a fix or close. Results for an older
-version are discarded if a newer edit or close has arrived. Documents do not
-affect one another, and untitled documents require no file on disk.
+`didChange`, and `didClose` update or remove that state and bump the server's
+live VFS epoch so cross-file edits propagate immediately across open buffers
+without writing to disk. Diagnostics use the same compiler errors as `mini check`
+and `mini compile`, pushed with `publishDiagnostics` carrying the document
+version and cleared after a fix or close.
 
 Formatting returns one whole-document edit from the same formatter as `mini fmt`.
 It returns no edit when the document is already canonical and no edit when the
-source is invalid. Style is fixed for this milestone.
+source is invalid.
 
 Standard output carries only protocol frames. Standard error carries logs and
 startup failures. `Content-Length` counts UTF-8 bytes, not characters. The server
 supports `--version` for its independent `lsp` stream and otherwise runs until
 shutdown.
-
-Keep protocol traffic separate from logs and diagnostics. This service does not
-require a new type system, module mechanism, or richer diagnostic model before
-the first compiler port.
 
 ## Generated tools
 

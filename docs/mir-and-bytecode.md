@@ -9,7 +9,7 @@ Source (.mini)
   -> opt.mini (Constant Folding + Dead Branch/Post-Return DCE + Single-Use Temp Folding)
        +-> emit-js.mini  -> ES module (.js)
        +-> emit-c.mini   -> C11 executable or freestanding --library (.c / .h)
-       +-> bytecode.mini -> MiniCode (MICO v1 .mico) -> vm.mini (MiniVM: gas + step)
+       +-> bytecode.mini -> MiniCode (MICO v2 .mico) -> vm.mini (MiniVM: gas + step + superinstructions)
 ```
 
 ---
@@ -90,13 +90,13 @@ Implemented in [`libs/compiler/opt.mini`](../libs/compiler/opt.mini), `mir_optim
 
 ---
 
-## 2. MiniCode Bytecode (`MICO` v1)
+## 2. MiniCode Bytecode (`MICO` v2)
 
-Implemented in [`libs/compiler/bytecode.mini`](../libs/compiler/bytecode.mini). MiniCode compiles structured MiniIR into a compact, portable stack-machine bytecode with a deterministic binary encoding and human-readable disassembler.
+Implemented in [`libs/compiler/bytecode.mini`](../libs/compiler/bytecode.mini). MiniCode compiles structured MiniIR into a compact, portable stack-machine bytecode with a deterministic binary encoding, jump-safe peephole superinstructions, optional debug line tables, and a human-readable disassembler.
 
-### 2.1 Instruction Set Architecture (23 Opcodes)
+### 2.1 Instruction Set Architecture (23 Core Opcodes + 5 Peephole Superinstructions)
 
-Every instruction is encoded as an opcode integer followed by 0, 1, or 2 integer operands:
+Every instruction is encoded as an opcode integer followed by 0, 1, 2, or 3 integer operands:
 
 | Code | Mnemonic | Operands | Stack Effect | Semantics |
 |---:|---|---|---|---|
@@ -123,14 +123,27 @@ Every instruction is encoded as an opcode integer followed by 0, 1, or 2 integer
 | `21` | `FN_ARGS` | — | `-> args_list` | Push a fresh copy of the current frame's argument list. |
 | `22` | `RETURN` | — | `v ->` | Return `v` (or `0` if stack empty) from current frame. |
 | `23` | `POP` | — | `v ->` | Discard top of stack. |
+| `24` | `ADD_ASSIGN_LOCAL` | `slot`, `const_idx` | `->` | Fused `locals[slot] = locals[slot] + constants[const_idx]` (polymorphic number/text `+`, jump-safe). |
+| `25` | `ADD_LOCAL_CONST` | `slot`, `const_idx` | `-> v` | Fused push `locals[slot] + constants[const_idx]` (polymorphic number/text `+`). |
+| `26` | `LT_LOCAL_CONST_JF` | `slot`, `const_idx`, `pc` | `->` | Fused `if !(locals[slot] < constants[const_idx]) jump pc`. |
+| `27` | `LT_LOCAL_LOCAL_JF` | `slot_a`, `slot_b`, `pc` | `->` | Fused `if !(locals[slot_a] < locals[slot_b]) jump pc`. |
+| `28` | `CALL_HOST_POP` | `host_idx`, `argc` | `arg0..argN ->` | Fused `CALL_HOST` discarding its return value without pushing onto the operand stack. |
 
-### 2.2 Binary Wire Format (`.mico`)
+### 2.2 Jump-Safe Peephole Superinstructions
+
+The peephole pass in [`libs/compiler/bytecode.mini`](../libs/compiler/bytecode.mini) fuses hot loop and host-call sequences (`ADD_ASSIGN_LOCAL`, `ADD_LOCAL_CONST`, `LT_LOCAL_CONST_JF`, `LT_LOCAL_LOCAL_JF`, `CALL_HOST_POP`) while preserving exact Mini semantics:
+- **Jump-target safety:** Every `JUMP` / `JUMP_IF_FALSE` target is collected before fusion so no fused sequence ever crosses an interior jump target, and all jump targets and debug line PCs are remapped cleanly after fusion.
+- **Polymorphic `+`:** `ADD_ASSIGN_LOCAL` and `ADD_LOCAL_CONST` delegate directly to Mini's own `+` operator so both numeric addition and text concatenation (with full type checks) behave identically to unfused bytecode.
+- Pass `--no-fuse` to disable superinstruction fusion for comparison or debugging. On a tight loop (`20,000` iterations on native C11 `minivm`), superinstructions cut runtime from `64.58 ms` to **`35.96 ms` (`1.80×` faster)** while also shrinking `.mico` bytecode size.
+
+### 2.3 Binary Wire Format (`.mico` v2) & Optional Debug Line Tables
 
 MiniCode uses a bitwise-free LEB128 unsigned varint (`number_div(v, 128)` / `number_mod(v, 128)`) and zigzag signed varint encoding so the encoder and decoder run natively in Mini without bitwise language operators:
 
 ```text
 Header:      "MICO" (bytes 0x4D 0x49 0x43 0x4F)
-Version:     uvarint (1)
+Version:     uvarint (2; decoder remains backward-compatible with v1)
+Flags:       uvarint (bit 0 = has_debug_lines; present in v2+)
 Globals:     uvarint (global_count)
 Constants:   uvarint (count) + count entries:
                tag 0: number  -> svarint (signed safe integer)
@@ -141,18 +154,27 @@ Functions:   uvarint (count) + count entries:
                name (string) + param_count (uvarint) + local_count (uvarint)
                + code_len (uvarint) + code_len uvarint words
 InitOrder:   uvarint (count) + count function indices (uvarint)
+Debug (opt): present iff v2 and (flags & 1) != 0:
+               per function: file (string) + run_count (uvarint)
+               + run_count RLE pairs (pc_delta: uvarint, line_delta: svarint)
 ```
 
-For `samples/programs/fibonacci.mini`, the complete precompiled `.mico` payload is **~224 bytes**.
+When debug lines are present, `MiniVM` runtime errors, gas exhaustion diagnostics, and `minivm_snapshot(vm)` automatically include the originating `file` and source `line` number. Pass `--strip-debug` to emit minimal production `.mico` payloads without the debug section (`flags = 0`).
 
-### 2.3 CLI Disassembly and Binary Export
+### 2.4 CLI Disassembly and Binary Export
 
 ```text
-# Human-readable MiniCode disassembly
+# Human-readable MiniCode v2 disassembly (with source line annotations & superinstructions)
 ./bin/mini compile --dump-code samples/programs/fibonacci.mini
 
-# Precompile to a portable binary .mico payload (input to Tier 3 minivm)
+# Disable superinstruction fusion
+./bin/mini compile --dump-code --no-fuse samples/programs/fibonacci.mini
+
+# Precompile to a portable binary .mico v2 payload (with debug line tables)
 ./bin/mini compile --dump-code --binary fib.mico samples/programs/fibonacci.mini
+
+# Emit minimal production .mico payload with debug tables stripped
+./bin/mini compile --dump-code --binary --strip-debug fib.mico samples/programs/fibonacci.mini
 ```
 
 See [Portable VM and Embedding](portable-vm-and-embedding.md) for executing `.mir.json` and `.mico` payloads across the 3 portable runtime tiers and embedding them into native C/C++/WASM host applications.

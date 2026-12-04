@@ -1,6 +1,6 @@
 # Mini Compiler, Runtime, and Tooling Benchmarks
 
-Authoritative performance record across Mini's pipeline evolution — from the retired v1 baseline (`7a94787`), through the staged v2 pipeline + JS `$mini_text` remediation (`18bf45d`), to `-O3` C11 self-compilation (`363878e`), and the Stage S1–S4 runtime/optimizer/project upgrades (`MiniVM` gas + stepping, `MiniIR` optimizer, demand-filtered `MiniRT`, 64-bit SWAR UTF-8 + 4-way size-protected cache, 24-byte 14B-SSO `mini_text`, and early-cutoff AST caching).
+Authoritative performance record across Mini's pipeline evolution — from the retired v1 baseline (`7a94787`), through the staged v2 pipeline + JS `$mini_text` remediation (`18bf45d`), to `-O3` C11 self-compilation (`363878e`), Stages S1–S4 (`MiniVM` gas + stepping, `MiniIR` optimizer, demand-filtered `MiniRT`, 64-bit SWAR UTF-8 + 4-way size-protected cache, 24-byte 14B-SSO `mini_text`, early-cutoff AST caching), and Stages S5–S9 (multi-instance zero-global `libminivm`, MiniCode v2 debug + superinstructions, multi-file LSP, zero-Node native CLI toolchain, and `mini doc`/`mini help`).
 
 All numbers below were measured on macOS arm64, Node.js v26.14.0, Apple Clang (`cc -std=c11`).
 
@@ -62,13 +62,15 @@ Key gains:
 
 | Tool / Gate | Baseline | Current | Improvement |
 |---|---:|---:|---:|
+| **Tier 3 — `MiniVM` loop(20k) (`--no-fuse` vs. v2 superinstructions)** | `64.58 ms` (`313 B` `.mico`) | **`35.96 ms`** (`301 B` `.mico`) | **1.80× faster** (−4% bytecode) |
+| **Native CLI cold startup (`mini check`, zero Node vs. Node `bin/mini`)** | `52.3 ms` (Node V8) | **`7.8 ms`** (C11 `-O3`) | **6.7× faster** |
 | `dist/format.js --check tools/compiler.mini` (median 5) | 152.8 ms (v1) | **39.3 ms** | **3.9× faster** |
-| LSP `didChange` -> `publishDiagnostics` (warm early-cutoff AST cache) | 65.7 ms (v1) / 15.5 ms (cold) | **1.2 ms** | **54.8× faster vs. v1** (`12.9×` vs. cold) |
+| LSP `didChange` -> `publishDiagnostics` (warm early-cutoff AST cache, multi-file VFS) | 65.7 ms (v1) / 14.8 ms (cold) | **1.1 ms** | **59.7× faster vs. v1** (`13.5×` vs. cold) |
 | LSP `textDocument/hover` (cached document outcome) | ~65 ms (v1) | **0.17 ms** | **~380× faster** |
 | LSP `textDocument/formatting` | 101.2 ms (v1) | **3.91 ms** | **25.9× faster** |
 | `tooling.release` (11 isolated workspace scenarios) | 40.15 s | **18.17 s** | **2.2× faster** |
 | `tooling.verify` (11 scenarios) | 8.91 s | **3.52 s** | **2.5× faster** |
-| Standalone `./bin/mini test` (602 scenarios) | ~75 s | **36.24 s** | **2.1× faster** |
+| Standalone `./bin/mini test` (606 scenarios, **0 pending**) | ~75 s | **~36 s** | **2.1× faster** |
 | `Run native bootstrap` (`c-bootstrap.ts`) | 4.61 s | **2.30 s** | **2.0× faster** |
 | `node tools/c-bootstrap.ts --fast` (`-O3`, 4-way SHA-256) | 27.06 s | **~21 s** | **−6 s** (demand `MiniRT` + `-O3`) |
 | Full `node tools/c-bootstrap.ts` (1,204 scenarios + 4-way matrix) | 194.0 s (`18bf45d`) / 143.1 s (`2148883`) | **73.80 s** | **2.6× faster** vs. `18bf45d` (C workers `52.74 s` beat JS `53.71 s`) |
@@ -104,7 +106,7 @@ Micro-benchmarks in [`test/performance/runtime-performance.ts`](../test/performa
 ./bin/mini test --unit
 node tools/c-bootstrap.ts --fast
 node tools/c-bootstrap.ts
-node --test test/freestanding.test.ts test/tiers.test.ts test/project.test.ts test/lang-server.test.ts
+node --test test/embed.test.ts test/freestanding.test.ts test/tiers.test.ts test/project.test.ts test/lang-server.test.ts test/native-cli.test.ts test/doc-help.test.ts test/site-links.test.ts test/site-groups.test.ts
 node test/performance/application-performance.ts .cache/app-perf.json
 node test/performance/runtime-performance.ts .cache/runtime-perf.json
 ```

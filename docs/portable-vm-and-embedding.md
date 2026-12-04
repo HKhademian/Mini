@@ -126,11 +126,72 @@ cc -std=c11 -O3 /tmp/mini-ir-run.c -o /tmp/mini-ir-run
 
 ---
 
-## 4. Embedding MiniVM as a Lua-Like Game Logic Companion
+## 4. Multi-Instance Zero-Global C11 Embedding API (`libminivm` & `embed/minivm.h`)
 
-Because [`libs/compiler/vm.mini`](../libs/compiler/vm.mini) depends strictly on `MiniRT` and compiles cleanly to a freestanding C11 `--library`, a game engine or native host can use Mini as a deterministic, sandboxed scripting companion:
+For game engines, plugin hosts, or multi-tenant runtimes that need **multiple independent MiniVM instances alive at the same time** (with zero mutable file-scope C globals — just like `lua_State*`), Mini provides:
 
-1. **Link `minivm.o` once into the engine:** Provide the 5 Layer-1 hooks (`mini_host_write` routed to the engine console/logger, `mini_host_clock_ms` routed to frame/engine time, `mini_host_mem_grow` backed by a fixed game scratch slab, etc.) and register any game-specific `#intrinsic` host functions (e.g., `canvas_*`, `audio_*`, `entity_*`, `input_*`).
-2. **Ship precompiled `.mico` bytecode assets (not the compiler):** Author game scripts in `.mini` (locally or in the online [Playground](website-and-linkage.md#4-online-playground)), inspect their MiniIR and MiniCode live, and export compact `.mico` bytecode blobs as game assets or mods.
-3. **Zero-leak frame execution:** Call `mini_arena_reset()` between reloads or stateless script invocations so memory remains strictly bounded with zero garbage-collection pauses.
+- **Per-instance allocator & host vtable (`-DMINI_MULTI_INSTANCE`):** Every `MINI_ID(context)` owns its own `MINI_ID(arena)` freelist (`ctx->arena_ptr`) and per-instance `MINI_ID(host_ops)` vtable (`write`, `read`, `exit`, `clock_ms`, `mem_grow`, `ext_call`, `userdata`). Compiling with `-DMINI_FREESTANDING -DMINI_MULTI_INSTANCE` strips legacy file-scope global arena state entirely.
+- **Exported C entry points (`--library --export-fn <name>`):** Emits `MINI_ID(context_new/init/reset_arena/set_host/host/free)` plus direct C wrappers `MINI_ID(call_<name>)(ctx, params, result)` and `host_ext_call(name, args)` in [`libs/core/host.mini`](../libs/core/host.mini).
+- **Single-header C11 facade ([`embed/minivm.h`](../embed/minivm.h)) + library driver ([`tools/libminivm.mini`](../tools/libminivm.mini)):**
+
+```text
+# Build embeddable libminivm.c + libminivm.h
+./bin/mini compile --target c --library \
+  --export-fn vm_api_load \
+  --export-fn vm_api_call \
+  --export-fn vm_api_step \
+  --export-fn vm_api_get_global \
+  --export-fn vm_api_set_global \
+  --export-fn vm_api_status \
+  tools/libminivm.mini libminivm.c
+
+# Compile freestanding + multi-instance (zero libc, zero mutable globals)
+cc -std=c11 -O3 -Wall -Wextra -Werror -ffreestanding -DMINI_FREESTANDING -DMINI_MULTI_INSTANCE -c libminivm.c -o libminivm.o
+```
+
+Minimal multi-instance C11 game-loop integration (tested end-to-end with two concurrent VM instances, 60 interleaved frames, gas preemption, independent teardown, and zero-growth `mini_vm_reset` in [`test/embed.test.ts`](../test/embed.test.ts)):
+
+```c
+#define MINI_FREESTANDING 1
+#define MINI_MULTI_INSTANCE 1
+#include "libminivm.h"
+#include "embed/minivm.h"
+
+/* Provide per-instance callbacks in mini_vm_config (write, clock_ms, mem_grow, userdata) */
+mini_vm vm_a, vm_b;
+mini_vm_init(&vm_a, &cfg_a);
+mini_vm_init(&vm_b, &cfg_b);
+
+/* Register custom C host callbacks callable from Mini scripts via host_ext_call(...) */
+mini_vm_register(&vm_a, "host_move", my_move_cb, &entity_a);
+mini_vm_register(&vm_b, "host_move", my_move_cb, &entity_b);
+
+/* Load raw binary .mico bytecode into each instance (reusing per-instance ctx->host.read) */
+mini_vm_load_mico(&vm_a, mico_bytes, mico_len);
+mini_vm_load_mico(&vm_b, mico_bytes, mico_len);
+
+/* Call exported Mini functions across frames with per-frame gas budgets */
+mini_vm_value arg = mini_vm_num(16);
+mini_vm_value ret = mini_vm_num(0);
+mini_vm_status st = mini_vm_call(&vm_a, "tick", 1, &arg, &ret, 50000);
+if (st == MINI_VM_OUT_OF_GAS) {
+    st = mini_vm_step(&vm_a, 50000, &ret); /* Resume next frame */
+}
+
+/* Reclaim all allocations in vm_a without touching vm_b */
+mini_vm_destroy(&vm_a);
+mini_vm_reset(&vm_b);
+```
+
+Because `libminivm.c` has zero `libc` headers and zero mutable file-scope globals under `-ffreestanding -DMINI_FREESTANDING -DMINI_MULTI_INSTANCE`, it also cross-compiles cleanly to `wasm32` (`clang --target=wasm32 -nostdlib -fno-builtin`).
+
+---
+
+## 5. Embedding MiniVM as a Lua-Like Game Logic Companion
+
+Because [`libs/compiler/vm.mini`](../libs/compiler/vm.mini) depends strictly on `MiniRT` and compiles cleanly to a freestanding, multi-instance C11 `--library`, a game engine or native host can use Mini as a deterministic, sandboxed scripting companion:
+
+1. **Link `libminivm.o` once into the engine:** Instantiate as many `mini_vm` contexts as needed, each with its own memory slab (`mem_grow`), logger (`write`), frame clock (`clock_ms`), and registered C callbacks (`mini_vm_register` invoked via `host_ext_call`).
+2. **Ship precompiled `.mico` bytecode assets (not the compiler):** Author game scripts in `.mini` (locally or in the online [Playground](website-and-linkage.md#4-online-playground)), inspect their MiniIR and MiniCode live, and export compact `.mico` bytecode blobs (optionally with `--strip-debug`) as game assets or mods.
+3. **Zero-leak frame execution:** Call `mini_vm_reset(&vm)` between reloads or stateless invocations so each instance's memory remains strictly bounded with zero garbage-collection pauses.
 4. **Cross-platform determinism:** Safe-integer arithmetic, canonical UTF-8 scalar indexing, deterministic map key ordering, and identical semantics across browser JS, native AOT C11, and freestanding MiniVM ensure game logic behaves identically across web previews, desktop builds, and embedded hosts.
