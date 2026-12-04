@@ -248,6 +248,7 @@ fn main(args) {
         explicit_stdlib := "";
         project_dir := "";
         cli_pkg_roots := map_new();
+        export_fns := list_new();
         source_path := "";
         i := 1;
         while i < list_length(args) {
@@ -258,6 +259,9 @@ fn main(args) {
             } else if arg == "--no-opt" {
                 opt_enabled = false;
                 i = i + 1;
+            } else if arg == "--export-fn" && i + 1 < list_length(args) {
+                list_push_back(export_fns, list_get(args, i + 1));
+                i = i + 2;
             } else if arg == "--stdlib" && i + 1 < list_length(args) {
                 explicit_stdlib = list_get(args, i + 1);
                 i = i + 2;
@@ -309,6 +313,7 @@ fn main(args) {
             || first == "--dump-code" {
             lower_opts := map_new();
             map_set(lower_opts, "reference", reference_mode);
+            map_set(lower_opts, "export_fns", export_fns);
             mir_prog := lower_program(map_get(res, "checked"), lower_opts);
             if opt_enabled {
                 mir_prog = mir_optimize(mir_prog);
@@ -342,6 +347,7 @@ fn main(args) {
     program_only := false;
     program_only_mode := "";
     is_library := false;
+    export_fns := list_new();
     opt_mode := "default";
     explicit_stdlib := "";
     project_dir := "";
@@ -392,6 +398,9 @@ fn main(args) {
         } else if arg == "--library" {
             is_library = true;
             i = i + 1;
+        } else if arg == "--export-fn" && i + 1 < list_length(args) {
+            list_push_back(export_fns, list_get(args, i + 1));
+            i = i + 2;
         } else {
             list_push_back(positional, arg);
             i = i + 1;
@@ -478,6 +487,7 @@ fn main(args) {
         map_set(lower_opts, "host_overrides", emit_js_host_overrides(reference_mode));
     }
     map_set(lower_opts, "keep_all_functions", program_only);
+    map_set(lower_opts, "export_fns", export_fns);
     mir_prog := lower_program(map_get(res, "checked"), lower_opts);
     run_opt := opt_mode == "on" || (opt_mode == "default" && target_name == "c");
     if run_opt {
@@ -493,8 +503,9 @@ fn main(args) {
         header := native_artifact_path(target, ".h");
         c_opts := map_new();
         map_set(c_opts, "library", is_library);
+        map_set(c_opts, "export_fns", export_fns);
         code := emit_c_from_mir(mir_prog, path_basename(header), c_opts);
-        file_write(header, list_join("\n", emit_c_header(path_basename(header))));
+        file_write(header, list_join("\n", emit_c_header_opts(path_basename(header), export_fns)));
         file_write(target, list_join("\n", code));
         return 0;
     }
