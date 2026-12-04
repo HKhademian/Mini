@@ -4,11 +4,12 @@ Mini compiles validated source programs through a single structured intermediate
 
 ```text
 Source (.mini)
-  -> MiniLex -> MiniAST -> MiniModules (VFS) -> MiniCheck
+  -> MiniLex -> MiniAST -> MiniModules (Multi-Root + Early-Cutoff Cache) -> MiniCheck
   -> lower.mini (Selective Structured ANF) -> MiniIR (0.1.0-alpha.1)
+  -> opt.mini (Constant Folding + Dead Branch/Post-Return DCE + Single-Use Temp Folding)
        +-> emit-js.mini  -> ES module (.js)
        +-> emit-c.mini   -> C11 executable or freestanding --library (.c / .h)
-       +-> bytecode.mini -> MiniCode (MICO v1 .mico) -> vm.mini (MiniVM)
+       +-> bytecode.mini -> MiniCode (MICO v1 .mico) -> vm.mini (MiniVM: gas + step)
 ```
 
 ---
@@ -61,13 +62,24 @@ A MiniIR program map has the following top-level fields:
 | `check_bool` | `MIR_CHECK_BOOL` | `expr` | Runtime boolean assertion (panics/throws `"condition must be boolean"` if non-boolean). |
 | `call` | `MIR_CALL` | `callee`, `module`, `args`, `is_host` | Direct call to a user function or host intrinsic. |
 
-### 1.5 Validation, Serialization, and CLI Inspection
+### 1.5 Semantic MiniIR Optimizer (`opt.mini`), Validation, and CLI Inspection
+
+Implemented in [`libs/compiler/opt.mini`](../libs/compiler/opt.mini), `mir_optimize(mir_prog)` runs a stack-safe, evaluation-order-preserving pass over structured MiniIR before validation and code generation:
+- **Constant folding:** Evaluates pure safe-integer arithmetic (`+`, `-`), comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`), text concatenation (`+`), boolean negation (`!`), and `check_bool` on known boolean constants while preserving faulting non-boolean conditions verbatim.
+- **Dead-branch & post-`return` DCE:** Eliminates statically dead `if true` / `if false` branches, `while false` loops (when `cond_prelude` is empty), unreachable statements after `return`, and pure unused expression statements.
+- **Single-use `$tN` temp folding:** Inlines pure compiler-generated ANF temporaries (`$t0`, `$t1`, ...) that are read once in the immediately following statement without crossing any intervening side effect.
+
+`mir_optimize` runs by default for `--target c`, `--dump-ir`, `--dump-code`, and `MiniVM`, and is opt-in via `--opt` on `--target js` (keeping default JS output readable and snapshot-stable; pass `--no-opt` on any target to disable).
 
 `mir_validate(mir_prog)` verifies schema version, valid opcodes, slot bounds, global ID bounds, function references, and `init_order` integrity before any backend runs.
 
 ```text
-# Human-readable MiniIR listing
+# Human-readable MiniIR listing (optimized post-opt by default)
 ./bin/mini compile --dump-ir samples/programs/fibonacci.mini
+
+# Compare pre-opt vs. post-opt MiniIR
+./bin/mini compile --dump-ir=pre-opt samples/programs/fibonacci.mini
+./bin/mini compile --dump-ir=post-opt samples/programs/fibonacci.mini
 
 # Machine-readable JSON MiniIR (input to Tier 2 mini-ir-run)
 ./bin/mini compile --dump-ir --json samples/programs/fibonacci.mini > fib.mir.json

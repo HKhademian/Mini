@@ -65,8 +65,9 @@ The browser Playground compiles and executes Mini entirely client-side inside a 
   - **JS Full** (runtime + program)
   - **JS Reference** (`--reference` pure-Mini fallback)
   - **C11 (`.c` + `.h`)** (full generated C11 header + source)
-  - **MiniIR** (structured ANF intermediate representation)
-  - **MiniCode** (human-readable stack bytecode disassembly)
+  - **MiniIR** (optimized structured ANF intermediate representation)
+  - **MiniIR (Pre-Opt)** (unoptimized MiniIR before `opt.mini` folding/DCE)
+  - **MiniCode** (human-readable stack bytecode disassembly with an interactive **Live Stepper** powered by `playground/vm.js` — Step, Step 10, Run/Pause, Reset, Gas Limit input, live PC highlight, operand stack, locals, and call-depth panel)
 - **Local Sketches & Sharing:** Save named sketches to `localStorage` (`?sketch=<id>`), load catalog samples (`?sample=<id>`) or doc snippets (`?snippet=<id>`), and export stateless `#share=` URLs.
 - **Interactive Play Canvas & Audio:** Supports `extra/canvas` (`canvas_draw` stills and `canvas_play` interactive 60 FPS loops with keyboard/pointer events), `extra/audio` Web Audio tone playback, live `W × H` resolution badge, **Pause / Resume**, **Mute / Unmute**, and clean per-run stdin/state reset.
 

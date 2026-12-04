@@ -154,10 +154,62 @@ material. Reuse a maintained source of descriptions where practical so the two
 do not develop conflicting copies. Network access or an AI service is not a
 requirement for this helper.
 
+### mini repl
+
+Status: implemented as a generated mini tool
+([tools/repl.mini](../tools/repl.mini)). Launches an interactive MiniVM-backed
+read-eval-print loop with persistent `import`, `fn`, and `:=` session state,
+multi-line brace accumulation, and built-in commands:
+- `:help` — show REPL commands
+- `:ir` — dump optimized MiniIR of the current session
+- `:code` — dump MiniCode disassembly of the current session
+- `:gas N` — set per-evaluation instruction budget (`--gas N` CLI flag also accepted; `-1` for unlimited)
+- `:reset` — clear accumulated session state
+- `:quit` — exit the REPL
+
+### mini new & standalone `mini.json` projects
+
+Status: implemented ([tools/new.mini](../tools/new.mini) and
+[`libs/compiler/project-config.mini`](../libs/compiler/project-config.mini)).
+Mini supports standalone projects anywhere on disk without requiring a Mini
+repository checkout, while keeping single-file zero-manifest execution (`mini
+run script.mini`) 100% intact.
+
+```text
+# Scaffold a standalone project anywhere on disk
+mini new demo
+cd demo
+mini check              # checks mini.json entry + imports
+mini test               # runs test/*.test.mini
+mini run                # runs mini.json entry
+mini compile --target c # compiles entry to C11 (.c + .h)
+```
+
+Optional `mini.json` manifest:
+
+```json
+{
+  "name": "demo",
+  "entry": "src/main.mini",
+  "libs": ["src/lib"],
+  "target": "js"
+}
+```
+
+Multi-root import flags accepted by `mini compile`, `mini run`, `mini check`,
+and `mini-eval`:
+- `--stdlib DIR` (or `MINI_STDLIB_DIR` environment variable) — explicit standard library root
+- `--project DIR` — explicit project directory containing `mini.json`
+- `--pkg NAME=DIR` — map a named package prefix (`import "NAME/mod";`) to `DIR`
+
 ### mini-lang-server
 
 Status: implemented with the lsp stream as a standalone command and a generated
-mini tool ([tools/lang-server.mini](../tools/lang-server.mini)). The command is
+mini tool ([tools/lang-server.mini](../tools/lang-server.mini)). The language
+server uses `modules_cache_new()` (early-cutoff per-module AST caching in
+[`libs/compiler/modules.mini`](../libs/compiler/modules.mini)) plus per-document
+cached analysis outcomes so warm `didChange` and `hover` requests skip
+re-lexing/re-parsing unchanged standard library and project imports. The command is
 `mini-lang-server`; no dispatcher spelling is planned for this milestone. It
 speaks LSP 3.17 over standard input and standard output.
 

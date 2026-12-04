@@ -38,28 +38,33 @@ in-process LSP, the formatter, and the browser playground:
   [`lexer.mini`](../libs/compiler/lexer.mini),
   [`ast.mini`](../libs/compiler/ast.mini),
   [`parser.mini`](../libs/compiler/parser.mini),
-  [`modules.mini`](../libs/compiler/modules.mini), and
+  [`modules.mini`](../libs/compiler/modules.mini) (multi-root `--stdlib`/`--project`/`--pkg` + `mini.json` resolution and `modules_cache_new()` early-cutoff AST cache),
+  [`project-config.mini`](../libs/compiler/project-config.mini), and
   [`check.mini`](../libs/compiler/check.mini) return structured
   `{ok, value, diagnostics}` results with zero `process_exit` calls and full
   in-memory VFS support. `MiniAST` carries `ast_schema_version`
   (`0.2.0-alpha.1` in [the version registry](../config/versions.json)),
   first-class `#intrinsic` declarations (`hard` bodyless primitives and `soft`
   fallback overrides), and attached `///` doc comments.
-- **Mid-end (`MiniIR`):** [`mir.mini`](../libs/compiler/mir.mini) and
-  [`lower.mini`](../libs/compiler/lower.mini) perform reachability pruning,
+- **Mid-end (`MiniIR` + `opt.mini`):** [`mir.mini`](../libs/compiler/mir.mini),
+  [`lower.mini`](../libs/compiler/lower.mini), and
+  [`opt.mini`](../libs/compiler/opt.mini) perform reachability pruning,
   Selective Structured ANF lowering, short-circuit desugaring, global
-  init-guard elision, and `mir_validate` once for all backends. Inspect with
-  `--dump-tokens`, `--dump-ast`, `--dump-ir [--json]`, `--dump-code [--binary]`,
-  and `--hover SOURCE.mini OFFSET`.
+  init-guard elision, evaluation-order-preserving constant folding / dead-branch
+  and post-`return` DCE / single-use `$tN` temp folding (`--opt` / `--no-opt`),
+  and `mir_validate` once for all backends. Inspect with
+  `--dump-tokens`, `--dump-ast`, `--dump-ir[=pre-opt|post-opt] [--json]`,
+  `--dump-code [--binary]`, and `--hover SOURCE.mini OFFSET`.
 - **Backends:** [`emit-js.mini`](../libs/compiler/emit-js.mini) (supporting
-  `--reference`, `--program-only` / `--program-only=ast`, and
+  `--opt`, `--reference`, `--program-only` / `--program-only=ast`, and
   `--program-only=ir`), [`emit-c.mini`](../libs/compiler/emit-c.mini)
-  (supporting `--library` and freestanding `-ffreestanding -DMINI_FREESTANDING`
-  `MiniRT` with `mini_arena_reset()`), and
+  (supporting `--library`, demand-filtered freestanding `MiniRT` with
+  `mini_arena_reset()`, 24-byte 14B-SSO `mini_text`, 64-bit SWAR UTF-8, and a
+  256-entry 4-way size-protected cursor cache), and
   [`bytecode.mini`](../libs/compiler/bytecode.mini) +
-  [`vm.mini`](../libs/compiler/vm.mini) (`MiniCode` / `MiniVM` across 3
-  tree-shaken deployment tiers: `tools/mini-eval.mini`,
-  `tools/mini-ir-run.mini`, and `tools/minivm.mini`).
+  [`vm.mini`](../libs/compiler/vm.mini) (`MiniCode` / `MiniVM` with gas
+  metering, resumable stepping, breakpoints, and 3 tree-shaken deployment tiers:
+  `tools/mini-eval.mini`, `tools/mini-ir-run.mini`, and `tools/minivm.mini`).
 
 See [`parser.md`](parser.md), [`ast.md`](ast.md),
 [`mir-and-bytecode.md`](mir-and-bytecode.md),

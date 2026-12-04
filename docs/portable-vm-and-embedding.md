@@ -25,8 +25,9 @@ In hosted builds (without `MINI_FREESTANDING`), default adapters delegate these 
 Always available in both hosted and `-ffreestanding -DMINI_FREESTANDING` builds:
 - **64-bit word-fast memory & search primitives:** `memcpy`, `memmove`, `memset`, `memcmp`, `strlen`, SWAR `memchr`, and `memmem`.
 - **Freelist allocator with zero-leak arena reset:** `MINI_ID(alloc)`, `MINI_ID(calloc)`, `MINI_ID(realloc)`, `MINI_ID(free)`, and public `void MINI_ID(arena_reset)(void)` to reclaim every block allocated across an invocation so repeated calls inside a game loop or server handler execute with zero heap growth.
-- **Compile-time deduplicated static string literal pool (`MINI_ID(str_pool)`):** Every string literal is interned once at compile time with precomputed `{ offset, length, scalars, ascii }` metadata — zero runtime string copies for literals.
-- **Single-pass 64-bit SWAR UTF-8 scanner & per-context cursor cache:** `MINI_ID(value_text)` validates ASCII at 8 bytes/iteration; `MINI_ID(text_scalar_offset)` uses a per-`context` 16-entry + MRU cache so sequential indexing on non-ASCII documents runs in $O(1)$ per character.
+- **Demand-filtered `MiniRT` emission:** [`libs/compiler/emit-c/registry.mini`](../libs/compiler/emit-c/registry.mini) emits only the runtime/host groups actually referenced by the compiled program (shrinking minimal programs to ~49 KB `.c` / ~52 KB binary and Tier 3 `minivm` to ~174 KB).
+- **24-byte `MINI_ID(text)` with 14-byte inline SSO (`sizeof(mini_text) == 24`, `sizeof(mini_value) == 32`):** Short strings up to 14 UTF-8 bytes live inline with `buffer == NULL` (zero arena allocations, 2-word `uint64_t` SSO equality, 1-instruction SWAR ASCII check); longer strings point into `context.buffer` or the compile-time deduplicated static string literal pool (`MINI_ID(str_pool)`).
+- **64-bit SWAR UTF-8 scanner & size-protected 4-way cursor cache:** `MINI_ID(utf8_count_cps)` counts UTF-8 scalar values at 8 bytes/iteration with pure-ASCII fast skip; `MINI_ID(text_scalar_offset)` uses a 256-entry 4-way set-associative `utf8_cache` that protects large (`>= 4096 B`) non-ASCII documents from eviction by tiny slices and bypasses the cache for SSO / `< 64 B` strings.
 - **Pure-C11 math & formatting (zero `<math.h>` / `snprintf` / `strtod`):** `number_add/sub/mul/div/mod/min/max/floor/pow/to_text/from_text` using exact safe-integer decimal formatting (`i64_to_str` / `str_to_i64`).
 - **Core collections, I/O, hashing, and timing:** `list_*`, `map_*` (with freestanding iterative heapsort for deterministic JSON key order), `text_*` (including native `text_find`, `text_find_from`, `text_split`), `value_*`, `json_*`, `io_write/read_*`, `hash_sha256`, `time_millis`, `process_exit`, `process_panic`.
 
@@ -91,7 +92,7 @@ Instead of AOT-compiling every script to C11, Mini ships three self-hosted porta
 
 | Tier | Entry Point | Input | Freestanding `--library`? | Typical Native Binary (`-O3`) | Ideal Use Case |
 |---|---|---|---|---:|---|
-| **Tier 3 — `MiniVM`** | [`tools/minivm.mini`](../tools/minivm.mini) | Precompiled `.mico` bytecode (stdin) | **Yes** (`MiniRT`-only) | **~210 KB** | Embedded scripting, Lua-like game logic, mods, plugins, WASM/MCU targets |
+| **Tier 3 — `MiniVM`** | [`tools/minivm.mini`](../tools/minivm.mini) | Precompiled `.mico` bytecode (stdin) | **Yes** (`MiniRT`-only) | **~174 KB** | Embedded scripting, Lua-like game logic, mods, plugins, WASM/MCU targets |
 | **Tier 2 — `MiniIR Runner`** | [`tools/mini-ir-run.mini`](../tools/mini-ir-run.mini) | Serialized `.mir.json` (stdin) | **Yes** (`MiniRT`-only) | **~227 KB** | Cross-version IR execution, inspector pipelines, hybrid AOT/VM tooling |
 | **Tier 1 — `MiniEval`** | [`tools/mini-eval.mini`](../tools/mini-eval.mini) | Raw `.mini` source file + imports | Hosted (`core/file`) | **~546 KB** | Live source evaluation, REPLs, rapid scripting without C toolchain |
 
@@ -105,14 +106,23 @@ cc -std=c11 -O3 /tmp/minivm.c -o /tmp/minivm
 # Precompile a Mini script into a tiny portable .mico payload (224 B for fibonacci)
 ./bin/mini compile --dump-code --binary /tmp/fib.mico samples/programs/fibonacci.mini
 
-# Execute the portable .mico payload on MiniVM (passing script arguments after binary)
+# Execute the portable .mico payload on MiniVM (with optional --gas N instruction budget)
 /tmp/minivm < /tmp/fib.mico
+/tmp/minivm --gas 50000 < /tmp/fib.mico
 
 # Or execute MiniIR JSON via Tier 2
 ./bin/mini compile --target c tools/mini-ir-run.mini /tmp/mini-ir-run.c
 cc -std=c11 -O3 /tmp/mini-ir-run.c -o /tmp/mini-ir-run
-./bin/mini compile --dump-ir --json samples/programs/fibonacci.mini | /tmp/mini-ir-run
+./bin/mini compile --dump-ir --json samples/programs/fibonacci.mini | /tmp/mini-ir-run --gas 50000
 ```
+
+### Gas Metering, Resumable Stepping, and Breakpoints (`libs/compiler/vm.mini`)
+
+`MiniVM` uses an explicit heap call-frame stack rather than host recursion, exposing a deterministic debugger and sandbox API:
+- **`minivm_init(module, args, options)`**: Initializes a VM instance with optional `gas_limit` (`>= 0`, or `-1` unlimited), `breakpoints` (map of `"<fn_idx>:<pc>" -> true`), `trap_errors` (`true` returns structured `{ status: "error", error }` instead of panicking), and `host_dispatch`.
+- **`minivm_step(vm, max_steps)` / `minivm_step_once(vm)`**: Advances execution by up to `max_steps` bytecode instructions, returning `{ status: "running" | "halted" | "gas_exhausted" | "breakpoint" | "error", steps_executed, ... }` so hosts can interleave script execution with frame rendering or UI ticks.
+- **`minivm_snapshot(vm)`**: Returns an inspectable debugger frame containing `{ status, fn_name, fn_idx, pc, stack, locals, call_depth, steps, gas_remaining, error }`.
+- **CLI `--gas N`:** Supported across `tools/minivm.mini`, `tools/mini-ir-run.mini`, `tools/mini-eval.mini`, and `./bin/mini repl --gas N` — exiting with code `124` and a structured diagnostic when a script exceeds its instruction budget.
 
 ---
 
