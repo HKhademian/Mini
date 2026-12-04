@@ -190,6 +190,14 @@ fn spawn_user_tool(root, native_dir, native_name, js_tool, args) {
     return mini_spawn_cwd(root, js_tool, args);
 }
 
+/// Run the compiler via its native sibling binary when present, else via configured JS entry.
+fn spawn_compiler(root, native_dir, args) {
+    if native_dir != "" {
+        return mini_spawn_native(fpath.join(native_dir, "compile"), args);
+    }
+    return mini_spawn_cwd(root, mini_compiler(root), args);
+}
+
 /// Return true when running inside a standalone user project (`mini.json` present outside Mini repo).
 fn mini_is_external_project() {
     return fpath.is_file("mini.json") && !fpath.is_file("config/compiler.json");
@@ -264,16 +272,10 @@ fn is_compile_passthrough(first) {
 /// Parse compile subcommand flags and resolve source/output paths.
 fn run_compile_command(root, native_dir, args) {
     if list.length(args) > 0 && is_compile_passthrough(list.get(args, 0)) {
-        return spawn_user_tool(root, native_dir, "compile", mini_compiler(root), args);
+        return spawn_compiler(root, native_dir, args);
     }
     if list.length(args) > 0 && list.get(args, 0) == "--tokens" {
-        return spawn_user_tool(
-            root,
-            native_dir,
-            "compile",
-            mini_compiler(root),
-            list.of("tokens", list.get(args, 1))
-        );
+        return spawn_compiler(root, native_dir, list.of("tokens", list.get(args, 1)));
     }
     target := "js";
     explicit_target := false;
@@ -349,7 +351,7 @@ fn run_compile_command(root, native_dir, args) {
     }
     list.push_back(compile_args, source);
     list.push_back(compile_args, output);
-    status := spawn_user_tool(root, native_dir, "compile", mini_compiler(root), compile_args);
+    status := spawn_compiler(root, native_dir, compile_args);
     if status == 0 && target == "js" && text.starts_with(file.read(source), "#!") {
         process.capture("chmod", list.of("755", output), "", list.new());
     }
