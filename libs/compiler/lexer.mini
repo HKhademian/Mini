@@ -155,15 +155,9 @@ fn scan_shebang(state, source, length) {
     return 0;
 }
 
-/// Scan one non-whitespace, non-comment token into tok; return false if skipped due to error.
-fn scan_token(state, source, length, pos, character, tok) {
-    if ctext.text_is_letter(character) {
-        lex_word(state, source, tok);
-        return true;
-    }
-    kw_len := symbols.KW_INTRINSIC_LEN;
-    if character == symbols.SYM_HASH && pos + kw_len <= length
-        && str.slice(source, pos, pos + kw_len) == symbols.KW_INTRINSIC
+/// Try scanning one `#keyword` directive token starting at `pos`; return true if matched.
+fn try_lex_hash_keyword(state, source, length, pos, tok, kw, kw_len) {
+    if pos + kw_len <= length && str.slice(source, pos, pos + kw_len) == kw
         && (pos + kw_len == length || !ctext.text_is_identifier_part(str.get(source, pos + kw_len))) {
         token_type.set_kind(tok, token_type.KIND_KEYWORD);
         advance_count := 0;
@@ -172,6 +166,23 @@ fn scan_token(state, source, length, pos, character, tok) {
             advance_count = advance_count + 1;
         }
         return true;
+    }
+    return false;
+}
+
+/// Scan one non-whitespace, non-comment token into tok; return false if skipped due to error.
+fn scan_token(state, source, length, pos, character, tok) {
+    if ctext.text_is_letter(character) {
+        lex_word(state, source, tok);
+        return true;
+    }
+    if character == symbols.SYM_HASH {
+        if try_lex_hash_keyword(state, source, length, pos, tok, symbols.KW_INTRINSIC, symbols.KW_INTRINSIC_LEN) {
+            return true;
+        }
+        if try_lex_hash_keyword(state, source, length, pos, tok, symbols.KW_INLINE, symbols.KW_INLINE_LEN) {
+            return true;
+        }
     }
     if ctext.text_is_digit(character) {
         lex_digits(state, source, tok);

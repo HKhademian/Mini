@@ -202,6 +202,56 @@ fn main() {
         map.get(pre_res, "ok") == false && map.get(pre_res, "reason") == "error",
         "pre-init read still faults"
     );
+
+    // 8. General MIR inlining (implicit tiny leaf + explicit #inline + short-circuit safety + recursion guard).
+    inl_sources := map.new();
+    map.set(
+        inl_sources,
+        "libs/core/map.mini",
+        "#intrinsic fn new();\n#intrinsic fn get(m, k);\n#intrinsic fn set(m, k, v);\n#intrinsic fn has(m, k);\n"
+    );
+    map.set(
+        inl_sources,
+        "inl.mini",
+        "map := import \"core/map\";\nK := \"v\";\nfn get_v(m) {\n    return map.get(m, K);\n}\nfn set_v(m, x) {\n    map.set(m, K, x);\n    return m;\n}\n#inline fn build_and_bump(a, b) {\n    m := map.new();\n    t := a + b;\n    set_v(m, t);\n    return get_v(m) + 1;\n}\nfn sum_to(n) {\n    if n <= 1 {\n        return 1;\n    }\n    return n + sum_to(n - 1);\n}\nfn side_boom(log_box) {\n    map.set(log_box, \"hit\", true);\n    return true;\n}\nlog_box := map.new();\nshort_ok := false && side_boom(log_box);\nans := build_and_bump(20, 21);\ns5 := sum_to(5);\n"
+    );
+    inl_loaded := modules.modules_load("inl.mini", inl_sources, opts);
+    assert_true(map.get(inl_loaded, "ok"), "inl load ok");
+    inl_checked := check.check_program(map.get(inl_loaded, "program"), map.new());
+    inl_opt := opt.mir_optimize(lower.lower_program(map.get(inl_checked, "checked"), map.new()));
+    assert_true(map.get(mir.mir_validate(inl_opt), "ok"), "inl opt validates");
+    assert_true(
+        map.get(map.get(inl_opt, "opt_stats"), "calls_inlined") >= 3,
+        "implicit + #inline calls inlined"
+    );
+    inl_fns := map.get(inl_opt, "functions");
+    has_get_v := false;
+    has_build := false;
+    has_sum := false;
+    i = 0;
+    while i < list.length(inl_fns) {
+        fn_n := map.get(list.get(inl_fns, i), "name");
+        if fn_n == "get_v" {
+            has_get_v = true;
+        }
+        if fn_n == "build_and_bump" {
+            has_build = true;
+        }
+        if fn_n == "sum_to" {
+            has_sum = true;
+        }
+        i = i + 1;
+    }
+    assert_true(!has_get_v, "inlined tiny leaf fn pruned");
+    assert_true(!has_build, "inlined #inline fn pruned");
+    assert_true(has_sum, "recursive fn preserved");
+    inl_vm := vm.minivm_init(bytecode.minicode_compile(inl_opt), list.new(), map.new());
+    vm.minivm_run_budgeted(inl_vm, -1, 0);
+    inl_g := map.get(inl_vm, "globals");
+    assert_true(!map.has(list.get(inl_g, 0), "hit"), "short-circuit && did not evaluate inlined RHS");
+    assert_true(list.get(inl_g, 1) == false, "short_ok is false");
+    assert_true(list.get(inl_g, 2) == 42, "inlined #inline result is 42");
+    assert_true(list.get(inl_g, 3) == 15, "recursive sum_to(5) is 15");
     return 0;
 }
 

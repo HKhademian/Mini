@@ -10,6 +10,7 @@ value := import "core/value";
 mir_type := import "./type/mir";
 symbols := import "./type/symbols";
 opt_globals := import "./opt-globals";
+opt_inline := import "./opt-inline";
 
 /// Safe integer half-bound so folded a + b and a - b stay exact IEEE-754 integers.
 OPT_HALF_SAFE_INT := 4503599627370495;
@@ -17,6 +18,7 @@ OPT_MAX_INT_DIGITS := 16;
 OPT_MAX_FOLD_TEXT_LEN := 256;
 OPT_DECIMAL_DIGITS := "0123456789";
 OPT_MAX_GLOBAL_ROUNDS := 3;
+OPT_MAX_INLINE_ROUNDS := 2;
 
 /// Copy optional debug line metadata from src statement to dst statement.
 fn copy_line(src, dst) {
@@ -705,8 +707,19 @@ fn opt_functions_once(program, stats) {
     );
 }
 
-/// Optimize a complete MiniIR program in a target-agnostic pass and return a new MiniIR program.
-fn mir_optimize(program) {
+/// Optimize a complete MiniIR program with options ({keep_all_functions, export_fns}).
+fn mir_optimize_opts(program, options) {
+    keep_all := false;
+    export_fns := list.new();
+    if value.is_map(options) {
+        if map.has(options, mir_type.KEY_KEEP_ALL_FUNCTIONS) {
+            keep_all = map.get(options, mir_type.KEY_KEEP_ALL_FUNCTIONS) == true;
+        }
+        if map.has(options, mir_type.KEY_EXPORT_FNS) && value.is_list(map.get(options, mir_type.KEY_EXPORT_FNS)) {
+            export_fns = map.get(options, mir_type.KEY_EXPORT_FNS);
+        }
+    }
+
     stats := mir_type.new_opt_stats();
     cur := opt_functions_once(program, stats);
     round := 0;
@@ -723,6 +736,24 @@ fn mir_optimize(program) {
             round = round + 1;
         }
     }
+
+    iround := 0;
+    while iround < OPT_MAX_INLINE_ROUNDS {
+        before_inlined := mir_type.get_calls_inlined(stats);
+        cur = opt_inline.opt_inline_calls(cur, stats);
+        if mir_type.get_calls_inlined(stats) == before_inlined {
+            iround = OPT_MAX_INLINE_ROUNDS;
+        } else {
+            cur = opt_functions_once(cur, stats);
+            iround = iround + 1;
+        }
+    }
+    cur = opt_inline.opt_prune_dead_functions(cur, keep_all, export_fns);
     mir_type.set_opt_stats(cur, stats);
     return cur;
+}
+
+/// Optimize a complete MiniIR program in a target-agnostic pass and return a new MiniIR program.
+fn mir_optimize(program) {
+    return mir_optimize_opts(program, map.new());
 }

@@ -348,6 +348,7 @@ fn parser_synchronize(parser) {
             return 0;
         }
         if spelling == symbols.SYM_RBRACE || spelling == symbols.KW_FN || spelling == symbols.KW_INTRINSIC
+            || spelling == symbols.KW_INLINE
             || spelling == symbols.KW_IF || spelling == symbols.KW_WHILE || spelling == symbols.KW_RETURN {
             return 0;
         }
@@ -411,17 +412,19 @@ fn parse_parameter_list(parser) {
     return parameter_nodes;
 }
 
-/// Parse one top-level or invalid nested function declaration (ordinary or #intrinsic).
-fn parser_function(parser, is_intrinsic, marker, doc) {
+/// Parse one top-level or invalid nested function declaration (ordinary, #intrinsic, or #inline).
+fn parser_function(parser, is_intrinsic, is_inline, marker, doc) {
     start_pos := parser_type.get_position(parser);
     fn_token := parser_take(parser);
     anchor := fn_token;
-    if is_intrinsic {
+    if is_intrinsic || is_inline {
         anchor = marker;
     }
     if parser_type.get_depth(parser) != 0 {
         if is_intrinsic {
             parser_error(parser, marker, "#intrinsic must be top-level");
+        } else if is_inline {
+            parser_error(parser, marker, "#inline must be top-level");
         } else {
             parser_error(parser, fn_token, "functions must be top-level");
         }
@@ -439,6 +442,7 @@ fn parser_function(parser, is_intrinsic, marker, doc) {
     }
     ast_type.set_parameters(node, parameter_nodes);
     ast_type.set_doc(node, doc);
+    ast_type.set_inline_hint(node, is_inline);
 
     if is_intrinsic && token_type.has_text(parser_token(parser), symbols.SYM_SEMI) {
         semi := parser_take(parser);
@@ -546,7 +550,23 @@ fn parse_intrinsic_stmt(parser, doc) {
         parser_synchronize(parser);
         return 0;
     }
-    return parser_function(parser, true, marker, doc);
+    return parser_function(parser, true, false, marker, doc);
+}
+
+/// Parse an `#inline fn ...` top-level declaration.
+fn parse_inline_stmt(parser, doc) {
+    marker := parser_take(parser);
+    if parser_type.get_depth(parser) != 0 {
+        parser_error(parser, marker, "#inline must be top-level");
+        parser_synchronize(parser);
+        return 0;
+    }
+    if !token_type.has_text(parser_token(parser), symbols.KW_FN) {
+        parser_error(parser, parser_token(parser), "expected fn");
+        parser_synchronize(parser);
+        return 0;
+    }
+    return parser_function(parser, false, true, marker, doc);
 }
 
 /// Parse a standalone call statement (`callee(...);` or `alias.callee(...);`).
@@ -672,8 +692,11 @@ fn parser_statement(parser) {
     if spelling == symbols.KW_INTRINSIC {
         return parse_intrinsic_stmt(parser, doc);
     }
+    if spelling == symbols.KW_INLINE {
+        return parse_inline_stmt(parser, doc);
+    }
     if spelling == symbols.KW_FN {
-        return parser_function(parser, false, 0, doc);
+        return parser_function(parser, false, false, 0, doc);
     }
     if spelling == symbols.KW_RETURN {
         parser_take(parser);
