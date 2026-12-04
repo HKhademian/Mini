@@ -4,19 +4,19 @@ The Mini AST (`MiniAST`) is a separately versioned compiler product. Its current
 schema is `0.2.0-alpha.1`, registered as `ast` in
 [`config/versions.json`](../config/versions.json) and returned as
 `Module.ast_schema_version` by `parser_parse_file(tokens, source_name)` in
-[`libs/compiler/parser.mini`](../libs/compiler/parser.mini). The schema
+[`libs/mini/compiler/parser.mini`](../libs/mini/compiler/parser.mini). The schema
 implementation and node constructors are in
-[`libs/compiler/ast.mini`](../libs/compiler/ast.mini); the parser and staged
+[`libs/mini/compiler/ast.mini`](../libs/mini/compiler/ast.mini); the parser and staged
 pipeline contracts are documented in [`parser.md`](parser.md) and
 [`compiler.md`](compiler.md).
 
 `MiniAST` is a pure per-file syntactic tree produced without semantic checking
-or import expansion. [`libs/compiler/modules.mini`](../libs/compiler/modules.mini)
+or import expansion. [`libs/mini/compiler/modules.mini`](../libs/mini/compiler/modules.mini)
 loads the import graph into per-file modules and a `DeclIndex`;
-[`libs/compiler/check.mini`](../libs/compiler/check.mini) validates scopes,
+[`libs/mini/compiler/check.mini`](../libs/mini/compiler/check.mini) validates scopes,
 callees, read-before-init, and shallow `value_kind` annotations; and
-[`libs/compiler/lower.mini`](../libs/compiler/lower.mini) lowers the checked
-program into structured `MiniIR` ([`libs/compiler/mir.mini`](../libs/compiler/mir.mini))
+[`libs/mini/compiler/lower.mini`](../libs/mini/compiler/lower.mini) lowers the checked
+program into structured `MiniIR` ([`libs/mini/compiler/mir.mini`](../libs/mini/compiler/mir.mini))
 for all backends (`emit-js`, `emit-c`, and `MiniCode` / `MiniVM`).
 `test/ast.test.mini` and `test/frontend.test.mini` verify the schema and
 frontend pipeline. Keep the schema version aligned with the registered `ast`

@@ -2,10 +2,10 @@
 
 The parser is the pure syntactic front end for Mini's staged compiler and
 tooling pipeline. Its source is
-[`libs/compiler/parser.mini`](../libs/compiler/parser.mini); lexing lives in
-[`lexer.mini`](../libs/compiler/lexer.mini), per-file import graph loading in
-[`modules.mini`](../libs/compiler/modules.mini), and multi-diagnostic semantic
-checking in [`check.mini`](../libs/compiler/check.mini). The parser returns the
+[`libs/mini/compiler/parser.mini`](../libs/mini/compiler/parser.mini); lexing lives in
+[`lexer.mini`](../libs/mini/compiler/lexer.mini), per-file import graph loading in
+[`modules.mini`](../libs/mini/compiler/modules.mini), and multi-diagnostic semantic
+checking in [`check.mini`](../libs/mini/compiler/check.mini). The parser returns the
 versioned `MiniAST` module tree described in [`ast.md`](ast.md).
 
 ## Pipeline and input model

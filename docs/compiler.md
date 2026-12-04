@@ -36,34 +36,34 @@ The compiler uses a staged, library-first pipeline shared by CLI tools, the
 in-process LSP, the formatter, and the browser playground:
 
 - **Frontend (`MiniLex` → `MiniAST` → `MiniModules` → `MiniCheck`):**
-  [`lexer.mini`](../libs/compiler/lexer.mini),
-  [`ast.mini`](../libs/compiler/ast.mini),
-  [`parser.mini`](../libs/compiler/parser.mini),
-  [`modules.mini`](../libs/compiler/modules.mini) (multi-root `--stdlib`/`--project`/`--pkg` + `mini.json` resolution and `modules_cache_new()` early-cutoff AST cache),
-  [`project-config.mini`](../libs/compiler/project-config.mini), and
-  [`check.mini`](../libs/compiler/check.mini) return structured
+  [`lexer.mini`](../libs/mini/compiler/lexer.mini),
+  [`ast.mini`](../libs/mini/compiler/ast.mini),
+  [`parser.mini`](../libs/mini/compiler/parser.mini),
+  [`modules.mini`](../libs/mini/compiler/modules.mini) (multi-root `--stdlib`/`--project`/`--pkg` + `mini.json` resolution and `modules_cache_new()` early-cutoff AST cache),
+  [`config.mini`](../libs/mini/project/config.mini), and
+  [`check.mini`](../libs/mini/compiler/check.mini) return structured
   `{ok, value, diagnostics}` results with zero `process_exit` calls and full
   in-memory VFS support. `MiniAST` carries `ast_schema_version`
   (`0.2.0-alpha.1` in [the version registry](../config/versions.json)),
   first-class `#intrinsic` declarations (`hard` bodyless primitives and `soft`
   fallback overrides), and attached `///` doc comments.
-- **Mid-end (`MiniIR` + `opt.mini`):** [`mir.mini`](../libs/compiler/mir.mini),
-  [`lower.mini`](../libs/compiler/lower.mini), and
-  [`opt.mini`](../libs/compiler/opt.mini) perform reachability pruning,
+- **Mid-end (`MiniIR` + `opt.mini`):** [`mir.mini`](../libs/mini/compiler/mir.mini),
+  [`lower.mini`](../libs/mini/compiler/lower.mini), and
+  [`opt.mini`](../libs/mini/compiler/opt.mini) perform reachability pruning,
   Selective Structured ANF lowering, short-circuit desugaring, global
   init-guard elision, evaluation-order-preserving constant folding / dead-branch
   and post-`return` DCE / single-use `$tN` temp folding (`--opt` / `--no-opt`),
   and `mir_validate` once for all backends. Inspect with
   `--dump-tokens`, `--dump-ast`, `--dump-ir[=pre-opt|post-opt] [--json]`,
   `--dump-code [--binary]`, and `--hover SOURCE.mini OFFSET`.
-- **Backends:** [`emit-js.mini`](../libs/compiler/emit-js.mini) (supporting
+- **Backends:** [`emit-js.mini`](../libs/mini/compiler/emit-js.mini) (supporting
   `--opt`, `--reference`, `--program-only` / `--program-only=ast`, and
-  `--program-only=ir`), [`emit-c.mini`](../libs/compiler/emit-c.mini)
+  `--program-only=ir`), [`emit-c.mini`](../libs/mini/compiler/emit-c.mini)
   (supporting `--library`, demand-filtered freestanding `MiniRT` with
   `mini_arena_reset()`, 24-byte 14B-SSO `mini_text`, 64-bit SWAR UTF-8, and a
   256-entry 4-way size-protected cursor cache), and
-  [`bytecode.mini`](../libs/compiler/bytecode.mini) +
-  [`vm.mini`](../libs/compiler/vm.mini) (`MiniCode` / `MiniVM` with gas
+  [`bytecode.mini`](../libs/mini/vm/bytecode.mini) +
+  [`vm.mini`](../libs/mini/vm/vm.mini) (`MiniCode` / `MiniVM` with gas
   metering, resumable stepping, breakpoints, and 3 tree-shaken deployment tiers:
   `tools/mini-run.mini`, `tools/mini-run-ir.mini`, and `tools/mini-run-vm.mini`).
 
@@ -71,7 +71,7 @@ See [`parser.md`](parser.md), [`ast.md`](ast.md),
 [`mir-and-bytecode.md`](mir-and-bytecode.md),
 [`portable-vm-and-embedding.md`](portable-vm-and-embedding.md),
 [`benchmarks.md`](benchmarks.md), and
-[AST definitions](../libs/compiler/ast.mini).
+[AST definitions](../libs/mini/compiler/ast.mini).
 
 Both compile adapters return generated output as line lists. The C backend also
 keeps registered runtime fragments and host definitions as lines while assembling
@@ -189,7 +189,7 @@ implementation under the same function name. `number_add` demonstrates this:
 the Mini definition is the reference behavior, and the default JavaScript
 function uses guarded native addition while preserving its return value for
 invalid operands. Reference mode emits the Mini definition. Overrides are
-registered in [libs/compiler/emit-js](../libs/compiler/emit-js),
+registered in [libs/mini/compiler/emit-js](../libs/mini/compiler/emit-js),
 grouped by operation namespace; AST emission asks the registry rather than
 branching on individual function names.
 

@@ -57,9 +57,9 @@ execution. Their target field selects C; future target gaps stay explicit.
 ## Current foundation
 
 - [Compiler entry](../tools/compiler.mini) drives tokenization, import expansion,
-  checking, and target dispatch. The [parser](../libs/compiler/parser.mini)
-  produces the checked AST; [`emit-js.mini`](../libs/compiler/emit-js.mini) and
-  [`emit-c.mini`](../libs/compiler/emit-c.mini) lower it to their respective
+  checking, and target dispatch. The [parser](../libs/mini/compiler/parser.mini)
+  produces the checked AST; [`emit-js.mini`](../libs/mini/compiler/emit-js.mini) and
+  [`emit-c.mini`](../libs/mini/compiler/emit-c.mini) lower it to their respective
   targets. Each backend has an AST entry point and a token-based compile adapter.
 - Mini functions in [`libs/core`](../libs/core) define shared call behavior.
   Target emitters may replace same-name functions through their override

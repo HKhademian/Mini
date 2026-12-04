@@ -2,10 +2,10 @@
 
 - `core/` — low-level filesystem host, text, list, JSON, process, numeric, and value APIs.
   `process.mini` defines the core process calls.
-- `compiler/` — compiler implementation parts included by
-  `tools/compiler.mini`.
-- `util/` — higher-level helpers such as process capture, line output, project
-  paths, native artifact paths, temporary files, list suffix joins, result
-  maps, path manipulation, and value merging.
+- `util/` — general reusable helpers (`merge`, `native`, `result`).
 - `extra/` — optional Mini Play audio, canvas, and pixel-board helpers.
-- `tools/` — behavior libraries for command entries under `tools/`.
+- `mini/` — Mini-specific language, compiler, VM, project, and developer tooling libraries:
+  - `mini/compiler/` — lexer, parser, AST, module loader, checker, linter, MiniIR, optimizer, JS & C11 emitters, and `type/` records.
+  - `mini/vm/` — portable MiniCode bytecode, MiniVM runtime, hosted stdlib dispatch, and `type/vm`.
+  - `mini/project/` — project/manifest config (`mini.json`), repo root discovery, and `type/config`.
+  - `mini/tools/` — behavior libraries and `type/` records for command entries under `tools/`.

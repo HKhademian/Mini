@@ -60,13 +60,13 @@ Deleted files: `libs/util/io.mini`, `libs/util/list.mini`, `libs/util/path.mini`
 
 Every legacy shim found across the repository to remove in Stage M4:
 
-1. **Legacy bare `import "path";` syntax** in `libs/compiler/parser.mini` and `libs/tools/format.mini`.
-2. **Legacy flat global `DeclIndex` merging & unqualified cross-module lookup** in `libs/compiler/modules.mini` and `libs/compiler/check.mini`.
-3. **Legacy bare-name `host_overrides` fallback** (`|| map_has(host_overrides, name)` in `libs/compiler/lower.mini:44` and bare-name keys in `libs/compiler/emit-js/registry.mini` and `libs/compiler/emit-c/registry.mini` — strictly `logical_module::member` only).
-4. **Legacy `lsp_core_functions()` unimported global-scope hover/completion fallback** in `libs/tools/lang-server.mini:337-499` (unimported functions must no longer appear in bare completion/hover; `alias.` triggers module-scoped completion).
+1. **Legacy bare `import "path";` syntax** in `libs/mini/compiler/parser.mini` and `libs/mini/tools/format.mini`.
+2. **Legacy flat global `DeclIndex` merging & unqualified cross-module lookup** in `libs/mini/compiler/modules.mini` and `libs/mini/compiler/check.mini`.
+3. **Legacy bare-name `host_overrides` fallback** (`|| map_has(host_overrides, name)` in `libs/mini/compiler/lower.mini:44` and bare-name keys in `libs/mini/compiler/emit-js/registry.mini` and `libs/mini/compiler/emit-c/registry.mini` — strictly `logical_module::member` only).
+4. **Legacy `lsp_core_functions()` unimported global-scope hover/completion fallback** in `libs/mini/tools/lang-server.mini:337-499` (unimported functions must no longer appear in bare completion/hover; `alias.` triggers module-scoped completion).
 5. **Legacy split `libs/util/{io,list,path,process}.mini` modules** (including the self-import `import "util/io";` in `libs/util/io.mini:5`).
-6. **Legacy `mini.generated.js` executable name check** in `libs/tools/mini.mini:477` (leftover from the retired handwritten compiler).
-7. **Legacy `emit_c_header(name)` wrapper** in `libs/compiler/emit-c.mini:521` and `site/build.ts:430` (superseded by `emit_c_header_opts`).
+6. **Legacy `mini.generated.js` executable name check** in `libs/mini/tools/mini.mini:477` (leftover from the retired handwritten compiler).
+7. **Legacy `emit_c_header(name)` wrapper** in `libs/mini/compiler/emit-c.mini:521` and `site/build.ts:430` (superseded by `emit_c_header_opts`).
 8. **Legacy bare-import / global-prefix references** across `docs/`, `samples/`, `site/`, `test/`, and `editors/vscode/`.
 
 *(Verified non-legacy features explicitly preserved: `--tokens` used by `cases/tooling/lexer*.case.json`, and `--program-only=ast` / `emit_js_program_only_ast` used by the Playground's JS Program view.)*
@@ -78,22 +78,22 @@ Every legacy shim found across the repository to remove in Stage M4:
 Each stage ends with a clean commit, green `./bin/bootstrap`, and passing tests.
 
 ### Stage M1 — Dual-Syntax Compiler, Compile-Time Alias Checking & Bootstrap Promotion
-- **Lexer (`libs/compiler/lexer.mini`):** Add `TOK_DOT` (`.`) without affecting decimal number lexing (`3.14`).
-- **AST (`libs/compiler/ast.mini`):** Add `AST_MEMBER` (`object`, `member`, span) and extend `AST_IMPORT` with `alias` (and `alias_span`).
-- **Parser (`libs/compiler/parser.mini`):**
+- **Lexer (`libs/mini/compiler/lexer.mini`):** Add `TOK_DOT` (`.`) without affecting decimal number lexing (`3.14`).
+- **AST (`libs/mini/compiler/ast.mini`):** Add `AST_MEMBER` (`object`, `member`, span) and extend `AST_IMPORT` with `alias` (and `alias_span`).
+- **Parser (`libs/mini/compiler/parser.mini`):**
   - Parse top-level `IDENT := import STRING;` into `AST_IMPORT` with `alias`.
   - Parse postfix member access `expr.IDENT` (and `expr.IDENT(args...)`) into `AST_MEMBER` / call on `AST_MEMBER`.
   - Temporarily retain bare `import STRING;` parsing *only* until Stage M4 so existing sources compile during migration.
-- **Modules (`libs/compiler/modules.mini`):**
+- **Modules (`libs/mini/compiler/modules.mini`):**
   - Build per-module export tables (`exports` map per module: `functions` + `globals`) alongside temporary legacy flat index.
   - Record each module's `imports` with `{ alias, path, canonical_module, alias_span, path_span }`.
   - Update early-cutoff signature hashing to hash per-module exports cleanly.
-- **Checker (`libs/compiler/check.mini`):**
+- **Checker (`libs/mini/compiler/check.mini`):**
   - Enforce all §1.2 compile-time-only rules on every aliased import (`alias` never allowed as a value, never reassigned/shadowed, `non_alias.member` rejected, `alias.var = ...` rejected, `alias.missing` rejected).
   - Resolve `alias.member` against `exports[target_canonical]` and tag AST nodes with `resolved_module` + `resolved_name`.
-- **Lowering (`libs/compiler/lower.mini`):**
+- **Lowering (`libs/mini/compiler/lower.mini`):**
   - Lower `AST_MEMBER` (variable read) and `AST_CALL(AST_MEMBER)` using `(resolved_module, resolved_name)` with deterministic module-qualified mangling when names collide across modules, preserving `main`, `--export-fn`, and `logical_module::name` host intrinsics.
-- **Formatter (`libs/tools/format.mini`):** Format `alias := import "path";` and `alias.member` canonically.
+- **Formatter (`libs/mini/tools/format.mini`):** Format `alias := import "path";` and `alias.member` canonically.
 - **Bootstrap & Gate:** Run `./bin/bootstrap`, `./bin/mini check`, `./bin/mini test`, and add initial Stage M1 unit/case tests for local-import dot access.
 
 ### Stage M2 — Migrate All Usages to Local `alias := import` + Dot Access (Pre-Flattening)
@@ -111,12 +111,12 @@ Each stage ends with a clean commit, green `./bin/bootstrap`, and passing tests.
 - **Flatten stdlib:** Move `util/io`, `util/list`, `util/path`, `util/process` functions into `core/io`, `core/list`, `core/path`, `core/file`, `core/process` per §2; delete the 4 obsolete `libs/util/` files.
 - **Strip redundant prefixes:** Run a second AST-driven pass renaming `io.io_write_error` → `io.write_error`, `list.list_get` → `list.get`, `map.map_set` → `map.set`, `text.text_slice` → `text.slice`, etc., across declarations and all dot-qualified call sites (plus internal calls inside each module).
 - **Update host registries & VM dispatch:**
-  - `libs/compiler/emit-js/*.mini` + `libs/compiler/emit-c/*.mini`: update all host override registrations to `logical_module::member` (e.g., `core/io::write_error`, `core/list::get`, `core/path::join`).
-  - `libs/compiler/vm.mini` & `libs/compiler/vm-host-std.mini`: dispatch host calls on canonical `logical_module::member` names (matching `lower.mini`).
+  - `libs/mini/compiler/emit-js/*.mini` + `libs/mini/compiler/emit-c/*.mini`: update all host override registrations to `logical_module::member` (e.g., `core/io::write_error`, `core/list::get`, `core/path::join`).
+  - `libs/mini/vm/vm.mini` & `libs/mini/vm/host-std.mini`: dispatch host calls on canonical `logical_module::member` names (matching `lower.mini`).
   - `embed/libminivm.mini` & `embed/minivm.h` tests (`test/embed.test.ts`, `test/freestanding.test.ts`, `test/tiers.test.ts`).
 - **Upgrade developer tooling & docs:**
-  - **LSP (`libs/tools/lang-server.mini`):** `alias.` member completion, hover & go-to-definition on both `alias` (jumps to imported file) and `member` (jumps to declaration in target module), cross-file `references` for qualified symbols, and `alias := import "..."` string-path jump.
-  - **`mini doc` (`libs/tools/doc.mini`) & `mini help` (`tools/help.mini`):** Render module-qualified signatures (`io.write_error(...)`) and lookup by both `core/io` and `io.write_error`.
+  - **LSP (`libs/mini/tools/lang-server.mini`):** `alias.` member completion, hover & go-to-definition on both `alias` (jumps to imported file) and `member` (jumps to declaration in target module), cross-file `references` for qualified symbols, and `alias := import "..."` string-path jump.
+  - **`mini doc` (`libs/mini/tools/doc.mini`) & `mini help` (`tools/help.mini`):** Render module-qualified signatures (`io.write_error(...)`) and lookup by both `core/io` and `io.write_error`.
   - **`mini repl` (`tools/repl.mini`):** Support persistent `alias := import "...";` bindings across REPL lines.
   - **`mini new` (`tools/new.mini`):** Emit modern `io := import "core/io";` templates in scaffolded projects.
   - **VS Code (`editors/vscode/syntaxes/mini.tmLanguage.json` + tests):** Highlight `alias := import "..."` and `alias.member`.

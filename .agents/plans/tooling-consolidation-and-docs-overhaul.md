@@ -1,6 +1,6 @@
 # Mini Tooling Consolidation & Documentation / UX Overhaul Plan
 
-Status: **Completed (`Stages T1–T5`, 2026-12-04, commits `1842205` → `fa4cd9a` + Stage T5 final commit).** All 5 stages implemented and verified: unified execution family (`mini-run`, `mini-run-ir`, `mini-run-vm` + `yield_host_calls` + `vm-host-std.mini` + `embed/libminivm.mini`), clean `tools/` vs. `tools/dev/` taxonomy + `mini lsp`, modernized `README.md` & `getting-started.md`, new `beginners-guide.md`, `how-to.md`, and `quick-reference.md`, overhauled `tooling.md` with complete tool inventory, parser `//` file-doc boundary fix + 100% stdlib `///` module coverage (26/26), curated `samples/README.md` tracks, and 5-track `/docs/index.html` website portal. Follows the completed `Stages S5–S9` roadmap ([`embedding-native-cli-lsp-and-vm-v2.md`](embedding-native-cli-lsp-and-vm-v2.md), commits `44f8f27` → `92f0fc9`).
+Status: **Completed (`Stages T1–T5`, 2026-12-04, commits `1842205` → `fa4cd9a` + Stage T5 final commit).** All 5 stages implemented and verified: unified execution family (`mini-run`, `mini-run-ir`, `mini-run-vm` + `yield_host_calls` + `host-std.mini` + `embed/libminivm.mini`), clean `tools/` vs. `tools/dev/` taxonomy + `mini lsp`, modernized `README.md` & `getting-started.md`, new `beginners-guide.md`, `how-to.md`, and `quick-reference.md`, overhauled `tooling.md` with complete tool inventory, parser `//` file-doc boundary fix + 100% stdlib `///` module coverage (26/26), curated `samples/README.md` tracks, and 5-track `/docs/index.html` website portal. Follows the completed `Stages S5–S9` roadmap ([`embedding-native-cli-lsp-and-vm-v2.md`](embedding-native-cli-lsp-and-vm-v2.md), commits `44f8f27` → `92f0fc9`).
 
 > [!NOTE]
 > **Goal:** Eliminate legacy/overlapping tools (`tools/run.mini`, `tools/mini-eval.mini`, flat repo scripts clashing with user tools), establish a crisp `cargo`/`rustup`-style CLI & directory taxonomy, and overhaul Mini's user-facing documentation, samples, stdlib `///` coverage, and `/docs/` website portal so newcomers and embedders have a cohesive, accurate, end-to-end experience.
@@ -46,7 +46,7 @@ bin/mini (Router & Discovery: mini.json, stdlib, --pkg, native vs. Node, version
 ```
 
 ### Non-Negotiables & Backward Compatibility
-1. **Zero loss of freestanding purity:** `libs/compiler/vm.mini`, `tools/mini-run-ir.mini`, `tools/mini-run-vm.mini`, and `embed/libminivm.mini` remain strictly `MiniRT`-only (zero `core/file`, `core/path`, or `process_spawn`), passing `-ffreestanding -DMINI_FREESTANDING -DMINI_MULTI_INSTANCE -Werror`.
+1. **Zero loss of freestanding purity:** `libs/mini/vm/vm.mini`, `tools/mini-run-ir.mini`, `tools/mini-run-vm.mini`, and `embed/libminivm.mini` remain strictly `MiniRT`-only (zero `core/file`, `core/path`, or `process_spawn`), passing `-ffreestanding -DMINI_FREESTANDING -DMINI_MULTI_INSTANCE -Werror`.
 2. **All existing `bin/` commands keep working:** `bin/mini`, `bin/mini-run`, `bin/mini-check`, `bin/mini-format`, `bin/mini-compile`, `bin/minic`, `bin/mini-test`, `bin/mini-verify`, `bin/mini-bench`, `bin/mini-release`, `bin/mini-lang-server`, `bin/mini-document`, `bin/mini-help`, plus new `bin/mini-run-ir` and `bin/mini-run-vm`.
 3. **Full hosted parity for `mini-run`:** `mini-run` executes 100% of Mini programs (including `file_*`, `path_*`, `directory_*`, `process_env`, `process_spawn`, `process_script_path`, `process_exec_path`) in-process on `MiniVM` — zero temp `.js` files, identical behavior in JS and native C11, and `--gas N` support everywhere.
 4. **Zero external/predecessor project references** anywhere in docs, code, or plans.
@@ -55,17 +55,17 @@ bin/mini (Router & Discovery: mini.json, stdlib, --pkg, native vs. Node, version
 
 ## 2. Stage T1 — Unified Execution Family (`mini-run`, `mini-run-ir`, `mini-run-vm`, `embed/libminivm.mini`)
 
-Retire legacy temp-file `tools/run.mini` + `libs/tools/run.mini` and ad-hoc `tools/mini-eval.mini` in favor of one clean, 3-tier execution family (`T1.1 -> T1.2 -> T1.3 -> T1.4`).
+Retire legacy temp-file `tools/run.mini` + `libs/mini/tools/run.mini` and ad-hoc `tools/mini-eval.mini` in favor of one clean, 3-tier execution family (`T1.1 -> T1.2 -> T1.3 -> T1.4`).
 
 ### Step T1.1 — Cooperative Hosted Dispatch Hook in `MiniVM` (Preserving Freestanding Purity)
-- **Step T1.1.a — Add `yield_host_calls` mode to `libs/compiler/vm.mini`:**
+- **Step T1.1.a — Add `yield_host_calls` mode to `libs/mini/vm/vm.mini`:**
   - **Step T1.1.a.i:** Accept `yield_host_calls` boolean option in `minivm_init(module, args, options)` (defaults to `false`, preserving 100% backward compatibility).
   - **Step T1.1.a.ii:** In `OP_CALL_HOST` and `OP_CALL_HOST_POP`, when a host function is outside `MiniRT` and `yield_host_calls` is `true`, suspend execution without panicking and return `{ status: "host_call", host_name, host_args, discard_result }`.
   - **Step T1.1.a.iii:** Implement `minivm_resume_host(vm, value)` to push `value` onto the operand stack (unless `discard_result` is `true`), clear the pending host-call state, and resume `minivm_step`.
-- **Step T1.1.b — Add `libs/compiler/vm-host-std.mini` (hosted `MiniSTD` dispatcher):**
+- **Step T1.1.b — Add `libs/mini/vm/host-std.mini` (hosted `MiniSTD` dispatcher):**
   - **Step T1.1.b.i:** Implement pure-Mini dispatch for all 16 hosted `MiniSTD` intrinsics: `file_read`, `file_read_bytes`, `file_write`, `file_write_bytes`, `directory_create`, `directory_list`, `path_copy`, `path_is_directory`, `path_is_exists`, `path_is_file`, `path_remove`, `path_temp_directory`, `process_env`, `process_exec_path`, `process_script_path`, and `process_spawn`.
   - **Step T1.1.b.ii:** Bind `process_script_path()` to return the resolved target `.mini` source path passed to `mini-run` (matching `samples/process/script-path`).
-  - **Step T1.1.b.iii:** Keep `vm-host-std.mini` imported exclusively by hosted `tools/mini-run.mini` — never by freestanding `vm.mini`, `mini-run-ir.mini`, `mini-run-vm.mini`, or `embed/libminivm.mini`.
+  - **Step T1.1.b.iii:** Keep `host-std.mini` imported exclusively by hosted `tools/mini-run.mini` — never by freestanding `vm.mini`, `mini-run-ir.mini`, `mini-run-vm.mini`, or `embed/libminivm.mini`.
 
 ### Step T1.2 — Create / Rename Execution Entry Points & Retire Legacy `run`
 - **Step T1.2.a — Create `tools/mini-run.mini`:**
@@ -78,16 +78,16 @@ Retire legacy temp-file `tools/run.mini` + `libs/tools/run.mini` and ad-hoc `too
 - **Step T1.2.c — Relocate C11 embedding library entry point:**
   - **Step T1.2.c.i:** Move `tools/libminivm.mini` → `embed/libminivm.mini` right beside [`embed/minivm.h`](../../embed/minivm.h).
 - **Step T1.2.d — Retire legacy wrappers:**
-  - **Step T1.2.d.i:** Remove `tools/run.mini`, `libs/tools/run.mini`, and `tools/mini-eval.mini`.
+  - **Step T1.2.d.i:** Remove `tools/run.mini`, `libs/mini/tools/run.mini`, and `tools/mini-eval.mini`.
 
 ### Step T1.3 — Wire Router, Manifest, Native Build & Site References
-- **Step T1.3.a — Update `libs/tools/mini.mini`:**
+- **Step T1.3.a — Update `libs/mini/tools/mini.mini`:**
   - **Step T1.3.a.i:** Route `mini run --ir ...` → `mini-run-ir`, `mini run --vm ...` → `mini-run-vm`, and `mini run ...` → `mini-run` (uniformly in both JS and native mode).
   - **Step T1.3.a.ii:** Route standalone `bin/mini-run`, `bin/mini-run-ir`, and `bin/mini-run-vm`.
   - **Step T1.3.a.iii:** Update `mini_run_project_tests` to invoke `mini-run` in both JS and native mode.
-- **Step T1.3.b — Update `tools/mini-tools.json`, `libs/tools/build.mini`, and `site/build.ts`:**
+- **Step T1.3.b — Update `tools/mini-tools.json`, `libs/mini/tools/build.mini`, and `site/build.ts`:**
   - **Step T1.3.b.i:** Register `tools/mini-run.mini` → `dist/mini-run.js`, `tools/mini-run-ir.mini` → `dist/mini-run-ir.js`, `tools/mini-run-vm.mini` → `dist/mini-run-vm.js`, and launchers `mini-run`, `mini-run-ir`, `mini-run-vm` in `tools/mini-tools.json`.
-  - **Step T1.3.b.ii:** Update `build_native` in `libs/tools/build.mini` to build `mini-run`, `mini-run-ir`, and `mini-run-vm`.
+  - **Step T1.3.b.ii:** Update `build_native` in `libs/mini/tools/build.mini` to build `mini-run`, `mini-run-ir`, and `mini-run-vm`.
   - **Step T1.3.b.iii:** Update `site/build.ts` to bundle `dist/mini-run-vm.js` into `playground/vm.js`.
 
 ### Step T1.4 — Update Tests & Verify Hosted + Freestanding Parity
@@ -124,8 +124,8 @@ Eliminate flat-directory sprawl and name collisions (`doc.mini` vs. `docs.mini`,
 
 ### Step T2.2 — Update Manifest, Bootstrap, CI, Site & Router Paths
 - **Step T2.2.a:** Update `"source"` paths in `tools/mini-tools.json` (and rename `dist/docs.js` → `dist/site-docs.js`, updating `site/mini-uri.ts` and `site/build.ts` in lockstep).
-- **Step T2.2.b:** Update internal path references in `libs/tools/bootstrap.mini` (`tools/dev/build.mini`), `libs/tools/test.mini` (`tools/dev/test-pool.ts`), `tools/dev/c-bootstrap.ts` (`tools/dev/bootstrap.mini`), and `.github/workflows/ci.yml` (`node tools/dev/c-bootstrap.ts`).
-- **Step T2.2.c:** Update `libs/tools/mini.mini` to add `mini lsp` routing (to `mini-lang-server` in native mode and `dist/lang-server.js` in JS mode) and refresh `mini_help()` + `cases/tooling/cli-help.stdout`.
+- **Step T2.2.b:** Update internal path references in `libs/mini/tools/bootstrap.mini` (`tools/dev/build.mini`), `libs/mini/tools/test.mini` (`tools/dev/test-pool.ts`), `tools/dev/c-bootstrap.ts` (`tools/dev/bootstrap.mini`), and `.github/workflows/ci.yml` (`node tools/dev/c-bootstrap.ts`).
+- **Step T2.2.c:** Update `libs/mini/tools/mini.mini` to add `mini lsp` routing (to `mini-lang-server` in native mode and `dist/lang-server.js` in JS mode) and refresh `mini_help()` + `cases/tooling/cli-help.stdout`.
 
 ### Step T2.3 — Refresh Bootstrap Seed & Verify Fixed Point
 - **Step T2.3.a:** Run `./bin/bootstrap`, update tracked `bin/bootstrap` from `dist/bootstrap.js`, re-run `./bin/bootstrap`, and update `cases/tooling/verify-bootstrap.stdout`.

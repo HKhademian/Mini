@@ -225,7 +225,7 @@ When adding a language feature, stdlib helper, or `#intrinsic`:
 1. Read [evolving-language.md](evolving-language.md) and
    [compiler.md](compiler.md) to plan a small, atomic increment.
 2. Add focused tests under `cases/` or `test/`.
-3. Update the compiler modules in `libs/compiler/` (preserving parity across
+3. Update the compiler modules in `libs/mini/compiler/` (preserving parity across
    JS, C11, and `MiniVM`).
 4. Rebuild and verify both JS and C11 fixed points:
    ```text

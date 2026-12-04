@@ -10,10 +10,10 @@ All numbers below were measured on macOS arm64, Node.js v26.14.0, Apple Clang (`
 
 | Area | v1 Baseline (`7a94787`) | Current Pipeline | Notes |
 |---|---:|---:|---|
-| Core compiler (`libs/compiler/*.mini`) | 6 files / 2,759 LOC | 15 files / ~7,150 LOC | Typed `MiniAST`, `MiniModules` (multi-root + early-cutoff cache), `project-config`, `MiniCheck`, `MiniIR` + validator, `lower`, `opt`, `emit-js`, `emit-c`, `MiniCode`, `MiniVM` (gas + stepper) |
-| JS host overrides (`libs/compiler/emit-js/`) | 15 files / 1,304 LOC | 15 files / 1,439 LOC | Cached BMP/scalar `$mini_text` fast path + `#intrinsic` `text_find_from` |
-| C11 host overrides (`libs/compiler/emit-c/`) | 15 files / 3,598 LOC | 17 files / ~4,650 LOC | Pure-C11 `number.mini`, demand-filtered freestanding `MiniRT`, 24B 14B-SSO `mini_text`, 64-bit SWAR UTF-8 + 256-entry 4-way size-protected cursor cache |
-| Tool libraries (`libs/tools/`) | 15 files / 4,301 LOC | 17 files / ~5,930 LOC | Shared in-process v2 frontend for formatter/checker/LSP + `links.mini` & `docs.mini` |
+| Core compiler (`libs/mini/compiler/*.mini`) | 6 files / 2,759 LOC | 15 files / ~7,150 LOC | Typed `MiniAST`, `MiniModules` (multi-root + early-cutoff cache), `project-config`, `MiniCheck`, `MiniIR` + validator, `lower`, `opt`, `emit-js`, `emit-c`, `MiniCode`, `MiniVM` (gas + stepper) |
+| JS host overrides (`libs/mini/compiler/emit-js/`) | 15 files / 1,304 LOC | 15 files / 1,439 LOC | Cached BMP/scalar `$mini_text` fast path + `#intrinsic` `text_find_from` |
+| C11 host overrides (`libs/mini/compiler/emit-c/`) | 15 files / 3,598 LOC | 17 files / ~4,650 LOC | Pure-C11 `number.mini`, demand-filtered freestanding `MiniRT`, 24B 14B-SSO `mini_text`, 64-bit SWAR UTF-8 + 256-entry 4-way size-protected cursor cache |
+| Tool libraries (`libs/mini/tools/`) | 15 files / 4,301 LOC | 17 files / ~5,930 LOC | Shared in-process v2 frontend for formatter/checker/LSP + `links.mini` & `docs.mini` |
 
 ---
 

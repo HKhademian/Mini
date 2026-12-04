@@ -1,6 +1,6 @@
 # MiniIR and MiniCode Bytecode Reference
 
-Mini compiles validated source programs through a single structured intermediate representation (**MiniIR**) that feeds every execution backend: JavaScript ([`libs/compiler/emit-js.mini`](../libs/compiler/emit-js.mini)), C11 ([`libs/compiler/emit-c.mini`](../libs/compiler/emit-c.mini)), and portable stack bytecode (**MiniCode**, [`libs/compiler/bytecode.mini`](../libs/compiler/bytecode.mini)).
+Mini compiles validated source programs through a single structured intermediate representation (**MiniIR**) that feeds every execution backend: JavaScript ([`libs/mini/compiler/emit-js.mini`](../libs/mini/compiler/emit-js.mini)), C11 ([`libs/mini/compiler/emit-c.mini`](../libs/mini/compiler/emit-c.mini)), and portable stack bytecode (**MiniCode**, [`libs/mini/vm/bytecode.mini`](../libs/mini/vm/bytecode.mini)).
 
 ```text
 Source (.mini)
@@ -16,7 +16,7 @@ Source (.mini)
 
 ## 1. MiniIR (`0.1.0-alpha.1`)
 
-Implemented in [`libs/compiler/mir.mini`](../libs/compiler/mir.mini) and lowered in [`libs/compiler/lower.mini`](../libs/compiler/lower.mini).
+Implemented in [`libs/mini/compiler/mir.mini`](../libs/mini/compiler/mir.mini) and lowered in [`libs/mini/compiler/lower.mini`](../libs/mini/compiler/lower.mini).
 
 ### 1.1 Design Goals
 - **Strictly structured control flow:** Only `if` (`MIR_IF`) and `while` (`MIR_WHILE`) — no flat basic-block CFG and no `goto` instructions. Both JavaScript and C11 emit directly from the tree without reconstructing loops.
@@ -64,7 +64,7 @@ A MiniIR program map has the following top-level fields:
 
 ### 1.5 Semantic MiniIR Optimizer (`opt.mini`), Validation, and CLI Inspection
 
-Implemented in [`libs/compiler/opt.mini`](../libs/compiler/opt.mini), `mir_optimize(mir_prog)` runs a stack-safe, evaluation-order-preserving pass over structured MiniIR before validation and code generation:
+Implemented in [`libs/mini/compiler/opt.mini`](../libs/mini/compiler/opt.mini), `mir_optimize(mir_prog)` runs a stack-safe, evaluation-order-preserving pass over structured MiniIR before validation and code generation:
 - **Constant folding:** Evaluates pure safe-integer arithmetic (`+`, `-`), comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`), text concatenation (`+`), boolean negation (`!`), and `check_bool` on known boolean constants while preserving faulting non-boolean conditions verbatim.
 - **Dead-branch & post-`return` DCE:** Eliminates statically dead `if true` / `if false` branches, `while false` loops (when `cond_prelude` is empty), unreachable statements after `return`, and pure unused expression statements.
 - **Single-use `$tN` temp folding:** Inlines pure compiler-generated ANF temporaries (`$t0`, `$t1`, ...) that are read once in the immediately following statement without crossing any intervening side effect.
@@ -92,7 +92,7 @@ Implemented in [`libs/compiler/opt.mini`](../libs/compiler/opt.mini), `mir_optim
 
 ## 2. MiniCode Bytecode (`MICO` v2)
 
-Implemented in [`libs/compiler/bytecode.mini`](../libs/compiler/bytecode.mini). MiniCode compiles structured MiniIR into a compact, portable stack-machine bytecode with a deterministic binary encoding, jump-safe peephole superinstructions, optional debug line tables, and a human-readable disassembler.
+Implemented in [`libs/mini/vm/bytecode.mini`](../libs/mini/vm/bytecode.mini). MiniCode compiles structured MiniIR into a compact, portable stack-machine bytecode with a deterministic binary encoding, jump-safe peephole superinstructions, optional debug line tables, and a human-readable disassembler.
 
 ### 2.1 Instruction Set Architecture (23 Core Opcodes + 5 Peephole Superinstructions)
 
@@ -131,7 +131,7 @@ Every instruction is encoded as an opcode integer followed by 0, 1, 2, or 3 inte
 
 ### 2.2 Jump-Safe Peephole Superinstructions
 
-The peephole pass in [`libs/compiler/bytecode.mini`](../libs/compiler/bytecode.mini) fuses hot loop and host-call sequences (`ADD_ASSIGN_LOCAL`, `ADD_LOCAL_CONST`, `LT_LOCAL_CONST_JF`, `LT_LOCAL_LOCAL_JF`, `CALL_HOST_POP`) while preserving exact Mini semantics:
+The peephole pass in [`libs/mini/vm/bytecode.mini`](../libs/mini/vm/bytecode.mini) fuses hot loop and host-call sequences (`ADD_ASSIGN_LOCAL`, `ADD_LOCAL_CONST`, `LT_LOCAL_CONST_JF`, `LT_LOCAL_LOCAL_JF`, `CALL_HOST_POP`) while preserving exact Mini semantics:
 - **Jump-target safety:** Every `JUMP` / `JUMP_IF_FALSE` target is collected before fusion so no fused sequence ever crosses an interior jump target, and all jump targets and debug line PCs are remapped cleanly after fusion.
 - **Polymorphic `+`:** `ADD_ASSIGN_LOCAL` and `ADD_LOCAL_CONST` delegate directly to Mini's own `+` operator so both numeric addition and text concatenation (with full type checks) behave identically to unfused bytecode.
 - Pass `--no-fuse` to disable superinstruction fusion for comparison or debugging. On a tight loop (`20,000` iterations on native C11 `minivm`), superinstructions cut runtime from `64.58 ms` to **`35.96 ms` (`1.80×` faster)** while also shrinking `.mico` bytecode size.

@@ -100,6 +100,7 @@ test("site build publishes /docs/ and emits valid relative links for both / and 
     const importsJs = readFileSync(join(siteDir, "playground", "imports.js"), "utf8");
     assert.ok(importsJs.includes('"libs/core/list.mini"'));
     assert.ok(importsJs.includes('"libs/extra/canvas.mini"'));
+    assert.ok(!importsJs.includes('"libs/mini/'));
     assert.ok(!importsJs.includes('"libs/compiler/'));
     assert.ok(!importsJs.includes('"libs/tools/'));
 

@@ -6,7 +6,7 @@ Mini programs can be deployed as standalone ahead-of-time (AOT) native C11 execu
 
 ## 1. Runtime Layering: Layer 1, MiniRT (Layer 2), and MiniSTD (Layer 3)
 
-Generated C11 code ([`libs/compiler/emit-c.mini`](../libs/compiler/emit-c.mini) and [`libs/compiler/emit-c/freestanding.mini`](../libs/compiler/emit-c/freestanding.mini)) is strictly partitioned into three layers:
+Generated C11 code ([`libs/mini/compiler/emit-c.mini`](../libs/mini/compiler/emit-c.mini) and [`libs/mini/compiler/emit-c/freestanding.mini`](../libs/mini/compiler/emit-c/freestanding.mini)) is strictly partitioned into three layers:
 
 ### Layer 1 — Platform Edge (5 Host Hooks)
 When compiled with `-ffreestanding -DMINI_FREESTANDING`, generated C11 includes **zero `libc` headers** (only freestanding ISO C11 `<stddef.h>`, `<stdint.h>`, `<limits.h>`, `<float.h>`) and requires the host to provide only five C symbols:
@@ -25,7 +25,7 @@ In hosted builds (without `MINI_FREESTANDING`), default adapters delegate these 
 Always available in both hosted and `-ffreestanding -DMINI_FREESTANDING` builds:
 - **64-bit word-fast memory & search primitives:** `memcpy`, `memmove`, `memset`, `memcmp`, `strlen`, SWAR `memchr`, and `memmem`.
 - **Freelist allocator with zero-leak arena reset:** `MINI_ID(alloc)`, `MINI_ID(calloc)`, `MINI_ID(realloc)`, `MINI_ID(free)`, and public `void MINI_ID(arena_reset)(void)` to reclaim every block allocated across an invocation so repeated calls inside a game loop or server handler execute with zero heap growth.
-- **Demand-filtered `MiniRT` emission:** [`libs/compiler/emit-c/registry.mini`](../libs/compiler/emit-c/registry.mini) emits only the runtime/host groups actually referenced by the compiled program (shrinking minimal programs to ~49 KB `.c` / ~52 KB binary and Tier 3 `minivm` to ~174 KB).
+- **Demand-filtered `MiniRT` emission:** [`libs/mini/compiler/emit-c/registry.mini`](../libs/mini/compiler/emit-c/registry.mini) emits only the runtime/host groups actually referenced by the compiled program (shrinking minimal programs to ~49 KB `.c` / ~52 KB binary and Tier 3 `minivm` to ~174 KB).
 - **24-byte `MINI_ID(text)` with 14-byte inline SSO (`sizeof(mini_text) == 24`, `sizeof(mini_value) == 32`):** Short strings up to 14 UTF-8 bytes live inline with `buffer == NULL` (zero arena allocations, 2-word `uint64_t` SSO equality, 1-instruction SWAR ASCII check); longer strings point into `context.buffer` or the compile-time deduplicated static string literal pool (`MINI_ID(str_pool)`).
 - **64-bit SWAR UTF-8 scanner & size-protected 4-way cursor cache:** `MINI_ID(utf8_count_cps)` counts UTF-8 scalar values at 8 bytes/iteration with pure-ASCII fast skip; `MINI_ID(text_scalar_offset)` uses a 256-entry 4-way set-associative `utf8_cache` that protects large (`>= 4096 B`) non-ASCII documents from eviction by tiny slices and bypasses the cache for SSO / `< 64 B` strings.
 - **Pure-C11 math & formatting (zero `<math.h>` / `snprintf` / `strtod`):** `number_add/sub/mul/div/mod/min/max/floor/pow/to_text/from_text` using exact safe-integer decimal formatting (`i64_to_str` / `str_to_i64`).
@@ -116,7 +116,7 @@ cc -std=c11 -O3 /tmp/mini-run-ir.c -o /tmp/mini-run-ir
 ./bin/mini compile --dump-ir --json samples/programs/fibonacci.mini | /tmp/mini-run-ir --gas 50000
 ```
 
-### Gas Metering, Resumable Stepping, and Breakpoints (`libs/compiler/vm.mini`)
+### Gas Metering, Resumable Stepping, and Breakpoints (`libs/mini/vm/vm.mini`)
 
 `MiniVM` uses an explicit heap call-frame stack rather than host recursion, exposing a deterministic debugger and sandbox API:
 - **`minivm_init(module, args, options)`**: Initializes a VM instance with optional `gas_limit` (`>= 0`, or `-1` unlimited), `breakpoints` (map of `"<fn_idx>:<pc>" -> true`), `trap_errors` (`true` returns structured `{ status: "error", error }` instead of panicking), and `host_dispatch`.
@@ -189,7 +189,7 @@ Because `libminivm.c` has zero `libc` headers and zero mutable file-scope global
 
 ## 5. Embedding MiniVM as a Lua-Like Game Logic Companion
 
-Because [`libs/compiler/vm.mini`](../libs/compiler/vm.mini) depends strictly on `MiniRT` and compiles cleanly to a freestanding, multi-instance C11 `--library`, a game engine or native host can use Mini as a deterministic, sandboxed scripting companion:
+Because [`libs/mini/vm/vm.mini`](../libs/mini/vm/vm.mini) depends strictly on `MiniRT` and compiles cleanly to a freestanding, multi-instance C11 `--library`, a game engine or native host can use Mini as a deterministic, sandboxed scripting companion:
 
 1. **Link `libminivm.o` once into the engine:** Instantiate as many `mini_vm` contexts as needed, each with its own memory slab (`mem_grow`), logger (`write`), frame clock (`clock_ms`), and registered C callbacks (`mini_vm_register` invoked via `host_ext_call`).
 2. **Ship precompiled `.mico` bytecode assets (not the compiler):** Author game scripts in `.mini` (locally or in the online [Playground](website-and-linkage.md#4-online-playground)), inspect their MiniIR and MiniCode live, and export compact `.mico` bytecode blobs (optionally with `--strip-debug`) as game assets or mods.

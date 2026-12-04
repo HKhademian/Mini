@@ -15,8 +15,8 @@ tooling performance data.
 
 ## What emission adds
 
-Inspecting `libs/compiler/parser.mini` and
-`libs/compiler/emit-js` shows target-specific host replacements:
+Inspecting `libs/mini/compiler/parser.mini` and
+`libs/mini/compiler/emit-js` shows target-specific host replacements:
 
 - mini functions become ordinary functions; calls pass ordinary JS arguments.
 - Bindings, arithmetic, conditions, and loops become native TS statements.

@@ -112,7 +112,7 @@ test("Stage S4.2: per-module early-cutoff AST cache skips unchanged imports and 
             [
                 'map := import "core/map";',
                 'io := import "core/io";',
-                'modules := import "compiler/modules";',
+                'modules := import "mini/compiler/modules";',
                 "",
                 "cache := modules.modules_cache_new();",
                 "sources := map.new();",

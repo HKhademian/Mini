@@ -37,10 +37,10 @@ Atomic commit order across stages:
 
 ## 3. Stage S1 — `MiniVM` Gas Metering, Single-Step Debugger & Interactive REPL
 
-Add bounded execution, live stepping, and an interactive REPL on top of [`libs/compiler/vm.mini`](../../libs/compiler/vm.mini) so `MiniVM` becomes both a safe sandboxed companion runtime and an interactive teaching/debugging tool (`S1.1 -> S1.2 -> S1.3`).
+Add bounded execution, live stepping, and an interactive REPL on top of [`libs/mini/vm/vm.mini`](../../libs/mini/vm/vm.mini) so `MiniVM` becomes both a safe sandboxed companion runtime and an interactive teaching/debugging tool (`S1.1 -> S1.2 -> S1.3`).
 
-### Step S1.1 — Resumable VM State, Gas Budgets & Breakpoints (`libs/compiler/vm.mini`)
-- Refactor `minivm_exec_fn` and `minivm_run` in [`libs/compiler/vm.mini`](../../libs/compiler/vm.mini) around an explicit resumable execution state (`minivm_init(mod, program_args, options)`):
+### Step S1.1 — Resumable VM State, Gas Budgets & Breakpoints (`libs/mini/vm/vm.mini`)
+- Refactor `minivm_exec_fn` and `minivm_run` in [`libs/mini/vm/vm.mini`](../../libs/mini/vm/vm.mini) around an explicit resumable execution state (`minivm_init(mod, program_args, options)`):
   - Explicit call-frame stack (`frames`) instead of host recursion so `minivm_step(vm)` can step **one `MICO` opcode at a time** across function calls and returns cleanly!
   - `minivm_step(vm)`: executes exactly one `MICO` opcode and returns `{ status, pc, fn_idx, steps, gas_left, value, error }` (`status` in `"running"`, `"halted"`, `"paused"`, `"out_of_gas"`, `"error"`).
   - `minivm_run_budgeted(vm, gas_limit, breakpoints)`: runs until halt, breakpoint hit, gas exhaustion, or runtime error.
@@ -69,10 +69,10 @@ Add bounded execution, live stepping, and an interactive REPL on top of [`libs/c
 
 ## 4. Stage S2 — `MiniIR` Semantic Optimization Pass (`opt.mini`) & Single-Use Temp Folding
 
-Add a compact, target-agnostic optimization pass over [`libs/compiler/mir.mini`](../../libs/compiler/mir.mini) running once for all 3 backends (`JS`, `C11`, `MiniCode`) (`S2.1 -> S2.2`).
+Add a compact, target-agnostic optimization pass over [`libs/mini/compiler/mir.mini`](../../libs/mini/compiler/mir.mini) running once for all 3 backends (`JS`, `C11`, `MiniCode`) (`S2.1 -> S2.2`).
 
-### Step S2.1 — Target-Agnostic `libs/compiler/opt.mini` (`mir_optimize`)
-- Create `libs/compiler/opt.mini` running strictly between [`libs/compiler/lower.mini`](../../libs/compiler/lower.mini) and `mir_validate`:
+### Step S2.1 — Target-Agnostic `libs/mini/compiler/opt.mini` (`mir_optimize`)
+- Create `libs/mini/compiler/opt.mini` running strictly between [`libs/mini/compiler/lower.mini`](../../libs/mini/compiler/lower.mini) and `mir_validate`:
   1. **Constant folding & algebraic simplification:** Fold pure constant unary/binary ops (`+`, `-`, `*`, `/`, `%`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `not`, constant text `+`) while preserving exact Mini division-by-zero / type-error runtime behavior (never fold faulting expressions).
   2. **Dead-branch & unreachable-statement elimination (DCE):** Simplify `if (true)` / `if (false)` to the taken branch, drop `while (false)`, and prune statements strictly following an unconditional `return` in the same block.
   3. **Single-use ANF temporary folding:** When a compiler-synthesized ANF temp `_tN` is declared/assigned once and immediately consumed in the next statement's sole use with no intervening side effects or aliasing writes, fold its expression inline — eliminating redundant `_t0 = expr; x = _t0;` chatter in generated JS, `-O0` C11, and `MiniCode` bytecode while strictly preserving left-to-right evaluation order.
@@ -90,21 +90,21 @@ Add a compact, target-agnostic optimization pass over [`libs/compiler/mir.mini`]
 
 ## 5. Stage S3 — 16-Byte SSO `mini_str`, 64-Bit SWAR UTF-8, Size-Protected Cache & Demand-Filtered `MiniRT`
 
-Upgrade the C11 runtime internals in [`libs/compiler/emit-c/`](../../libs/compiler/emit-c/) for faster C11 execution and dramatically smaller standalone C11 output with zero changes to Mini's syntax or JS semantics (`S3.1 -> S3.2 -> S3.3`).
+Upgrade the C11 runtime internals in [`libs/mini/compiler/emit-c/`](../../libs/mini/compiler/emit-c/) for faster C11 execution and dramatically smaller standalone C11 output with zero changes to Mini's syntax or JS semantics (`S3.1 -> S3.2 -> S3.3`).
 
 ### Step S3.1 — 16-Byte Tagged-Union `mini_str` (14-Byte SSO + Static Pool)
-- Upgrade `mini_string` in [`libs/compiler/emit-c/value.mini`](../../libs/compiler/emit-c/value.mini) and [`libs/compiler/emit-c/text.mini`](../../libs/compiler/emit-c/text.mini) to a 16-byte register-passed value layout (`sizeof(mini_str) == 16`, little-endian byte 15 bit 7 as SSO/external discriminator):
+- Upgrade `mini_string` in [`libs/mini/compiler/emit-c/value.mini`](../../libs/mini/compiler/emit-c/value.mini) and [`libs/mini/compiler/emit-c/text.mini`](../../libs/mini/compiler/emit-c/text.mini) to a 16-byte register-passed value layout (`sizeof(mini_str) == 16`, little-endian byte 15 bit 7 as SSO/external discriminator):
   - **SSO (`len <= 14`, bit 7 = `0`):** inline `char buf[15]` + `uint8_t tag` (low 4 bits = byte length, NUL-terminated) → **zero arena allocations** for single-char `text_at`, tokens, keywords, short map keys, and short slices.
   - **External / Static Pool (`len > 14`, bit 7 = `1`):** `const char *data; uint32_t byte_len; uint32_t meta;` (bit 31 = `1`, bits `0..30` = known `cp_len` or `0x7FFFFFFF` lazy).
   - **Fast paths:** 2-word `uint64_t` equality for SSO, 1-instruction SWAR ASCII check `((w0 | w1) & 0x8080808080808080ULL) == 0`, and compile-time `cp_len` stamped onto every static string pool literal.
 
 ### Step S3.2 — 64-Bit SWAR UTF-8 Engine, Size-Protected Cursor Cache & Freestanding `mini_memchr`/`mini_memmem`
-- Add portable ISO C11 64-bit SWAR `mini_utf8_count_cps(const char *p, size_t n)` (8 bytes/iteration, pure-ASCII fast skip, branchless continuation-byte counting) in [`libs/compiler/emit-c/text.mini`](../../libs/compiler/emit-c/text.mini).
+- Add portable ISO C11 64-bit SWAR `mini_utf8_count_cps(const char *p, size_t n)` (8 bytes/iteration, pure-ASCII fast skip, branchless continuation-byte counting) in [`libs/mini/compiler/emit-c/text.mini`](../../libs/mini/compiler/emit-c/text.mini).
 - Upgrade the 16-slot MRU cursor cache to a **size-protected 4-way set-associative cache** (protecting large `>= 4096 B` non-ASCII documents from eviction by tiny token slices and bypassing the cache for `< 64 B` / SSO strings).
-- Add freestanding word-at-a-time `mini_memchr` / `mini_memmem` and freestanding `mini_i64_to_str` in [`libs/compiler/emit-c/freestanding.mini`](../../libs/compiler/emit-c/freestanding.mini) for fast substring search and zero-`libc` integer formatting (retaining hosted `snprintf`/`strtod` only for floats where hosted `libc` is available).
+- Add freestanding word-at-a-time `mini_memchr` / `mini_memmem` and freestanding `mini_i64_to_str` in [`libs/mini/compiler/emit-c/freestanding.mini`](../../libs/mini/compiler/emit-c/freestanding.mini) for fast substring search and zero-`libc` integer formatting (retaining hosted `snprintf`/`strtod` only for floats where hosted `libc` is available).
 
 ### Step S3.3 — Demand-Filtered `MiniRT` Emission & Regression/Benchmark Gate
-- Track used `MiniRT` helper groups in [`libs/compiler/emit-c.mini`](../../libs/compiler/emit-c.mini) and [`libs/compiler/emit-c/registry.mini`](../../libs/compiler/emit-c/registry.mini) so small programs and Tier 3 `minivm` omit unused runtime groups (file, process, path, time, display, map/list when unused), shrinking generated C11 by 40–70% on small programs.
+- Track used `MiniRT` helper groups in [`libs/mini/compiler/emit-c.mini`](../../libs/mini/compiler/emit-c.mini) and [`libs/mini/compiler/emit-c/registry.mini`](../../libs/mini/compiler/emit-c/registry.mini) so small programs and Tier 3 `minivm` omit unused runtime groups (file, process, path, time, display, map/list when unused), shrinking generated C11 by 40–70% on small programs.
 - Add focused C11 regression tests covering SSO boundaries (`0, 1, 13, 14, 15, 16, 63, 64` bytes), multi-byte UTF-8 straddling 8-byte SWAR boundaries, large non-ASCII document + 10,000 tiny-slice interleaving (proving zero $O(N^2)$ thrashing), and `-ffreestanding -DMINI_FREESTANDING -Werror` in `test/freestanding.test.ts`.
 - Benchmark C11 `-O3` self-compilation (`tools/compiler.mini` → JS and C11) and Tier 3 `MiniVM` before/after in [`docs/benchmarks.md`](../../docs/benchmarks.md).
 
@@ -119,7 +119,7 @@ Upgrade the C11 runtime internals in [`libs/compiler/emit-c/`](../../libs/compil
 Make Mini effortless to use outside its own repository checkout and faster during iterative editing/LSP sessions (`S4.1 -> S4.2`).
 
 ### Step S4.1 — Explicit Multi-Root Resolution, Optional `mini.json` & `./bin/mini new`
-- Upgrade [`libs/compiler/modules.mini`](../../libs/compiler/modules.mini) and [`tools/compiler.mini`](../../tools/compiler.mini) to accept explicit roots (`--stdlib <dir>`, `--project <dir>`, `--pkg name=dir`, plus `MINI_STDLIB_DIR` env var) instead of assuming repository-relative `libs/` layout.
+- Upgrade [`libs/mini/compiler/modules.mini`](../../libs/mini/compiler/modules.mini) and [`tools/compiler.mini`](../../tools/compiler.mini) to accept explicit roots (`--stdlib <dir>`, `--project <dir>`, `--pkg name=dir`, plus `MINI_STDLIB_DIR` env var) instead of assuming repository-relative `libs/` layout.
 - Add optional `mini.json` project manifest discovery (parsed with Mini's built-in [`libs/core/json.mini`](../../libs/core/json.mini) — zero new parsers):
   ```json
   {
@@ -133,9 +133,9 @@ Make Mini effortless to use outside its own repository checkout and faster durin
 - Add `./bin/mini new <name>` (`tools/new.mini`) scaffolding a runnable standalone project (`mini.json`, `src/main.mini`, `test/main.test.mini`).
 
 ### Step S4.2 — Per-Module Early-Cutoff AST Cache & SDK Documentation
-- Add a per-module source-hash + export-signature ("early cutoff") AST cache in [`libs/compiler/modules.mini`](../../libs/compiler/modules.mini) so repeated checks and [`tools/lang-server.mini`](../../tools/lang-server.mini) (LSP) sessions skip re-lexing and re-parsing unchanged `libs/core/*` imports.
+- Add a per-module source-hash + export-signature ("early cutoff") AST cache in [`libs/mini/compiler/modules.mini`](../../libs/mini/compiler/modules.mini) so repeated checks and [`tools/lang-server.mini`](../../tools/lang-server.mini) (LSP) sessions skip re-lexing and re-parsing unchanged `libs/core/*` imports.
 - Add an isolated external-directory integration test (`/tmp/mini-ext-demo` outside the Mini checkout) verifying `mini new` → `mini check` → `mini test` → `mini run` → `mini compile --target c`.
-- Document the project manifest, multi-root flags, REPL, `--gas`, `--no-opt`, and programmatic `libs/compiler/*` SDK usage across [`docs/tooling.md`](../../docs/tooling.md), [`docs/compiler.md`](../../docs/compiler.md), [`docs/mir-and-bytecode.md`](../../docs/mir-and-bytecode.md), [`docs/portable-vm-and-embedding.md`](../../docs/portable-vm-and-embedding.md), and [`docs/benchmarks.md`](../../docs/benchmarks.md).
+- Document the project manifest, multi-root flags, REPL, `--gas`, `--no-opt`, and programmatic `libs/mini/compiler/*` SDK usage across [`docs/tooling.md`](../../docs/tooling.md), [`docs/compiler.md`](../../docs/compiler.md), [`docs/mir-and-bytecode.md`](../../docs/mir-and-bytecode.md), [`docs/portable-vm-and-embedding.md`](../../docs/portable-vm-and-embedding.md), and [`docs/benchmarks.md`](../../docs/benchmarks.md).
 
 ### Gate S4
 - External isolated-directory project test passes cleanly outside the Mini repository.
@@ -149,6 +149,6 @@ Make Mini effortless to use outside its own repository checkout and faster durin
 | Stage | Steps | Primary Deliverable | Key Outcome | Exit Gate |
 |---|---|---|---|---|
 | **Stage S1** | `S1.1–S1.3` | `MiniVM` gas + `minivm_step` + `./bin/mini repl` + Playground Stepper | Safe sandboxed VM scripting, interactive REPL, live browser opcode stepper | **Gate S1:** Gas/step/REPL tests green; Tier 3 `minivm ≤ 60 KB` |
-| **Stage S2** | `S2.1–S2.2` | `libs/compiler/opt.mini` (fold + DCE + single-use temp fold) | Cleaner, smaller JS/C11/`MiniCode` output across all 3 backends | **Gate S2:** `mir_validate`, eval-order parity, JS+C11 fixed points green |
+| **Stage S2** | `S2.1–S2.2` | `libs/mini/compiler/opt.mini` (fold + DCE + single-use temp fold) | Cleaner, smaller JS/C11/`MiniCode` output across all 3 backends | **Gate S2:** `mir_validate`, eval-order parity, JS+C11 fixed points green |
 | **Stage S3** | `S3.1–S3.3` | 16-byte SSO `mini_str` + 64-bit SWAR + size-protected cache + demand `MiniRT` | Faster C11 self-compile & UTF-8 scanning, 40–70% smaller standalone C11 output | **Gate S3:** Freestanding `-Werror`, full `-O3` C bootstrap, benchmarks updated |
 | **Stage S4** | `S4.1–S4.2` | Multi-root imports, optional `mini.json`, `mini new`, early-cutoff cache | Standalone projects anywhere on disk + faster incremental check/LSP | **Gate S4:** Isolated external project e2e test + full check/bootstrap green |
