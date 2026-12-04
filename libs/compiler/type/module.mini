@@ -1,0 +1,435 @@
+/// Typed record accessors and field keys for module graph loading, DeclIndex, and Program records.
+
+list := import "core/list";
+map := import "core/map";
+ast_type := import "./ast";
+
+// Loader, cache, module, declaration, and program field keys
+KEY_OK := "ok";
+KEY_TEXT := "text";
+KEY_SOURCES := "sources";
+KEY_READ_DISK := "read_disk";
+KEY_LIBS_ROOT := "libs_root";
+KEY_EXTRA_LIBS := "extra_libs";
+KEY_PKG_ROOTS := "pkg_roots";
+KEY_MODULE_CACHE := "module_cache";
+KEY_DISPLAY_NAME := "display_name";
+KEY_ENTRIES := "entries";
+KEY_HITS := "hits";
+KEY_MISSES := "misses";
+KEY_CUTOFFS := "cutoffs";
+KEY_CACHE_HITS := "cache_hits";
+KEY_CACHE_MISSES := "cache_misses";
+KEY_CACHE_CUTOFFS := "cache_cutoffs";
+KEY_VISITED := "visited";
+KEY_MODULES := "modules";
+KEY_ORDER := "order";
+KEY_DIAGNOSTICS := "diagnostics";
+KEY_SOURCE := "source";
+KEY_AST := "ast";
+KEY_LEX_DIAGS := "lex_diags";
+KEY_PARSE_DIAGS := "parse_diags";
+KEY_EXPORT_SIG := "export_sig";
+KEY_CANONICAL_PATH := "canonical_path";
+KEY_LOGICAL_PATH := "logical_path";
+KEY_IMPORTS := "imports";
+KEY_DOC := "doc";
+KEY_HAS_SHEBANG := "has_shebang";
+KEY_FUNCTIONS := "functions";
+KEY_GLOBALS := "globals";
+KEY_FUNCTIONS_BY_KEY := "functions_by_key";
+KEY_GLOBALS_BY_KEY := "globals_by_key";
+KEY_MODULE_EXPORTS := "module_exports";
+KEY_DECLARATIONS := "declarations";
+KEY_ENTRY := "entry";
+KEY_MAIN_SOURCE := "main_source";
+KEY_DECL_INDEX := "decl_index";
+KEY_PROGRAM := "program";
+
+// DeclInfo record keys
+KEY_KIND := "kind";
+KEY_NAME := "name";
+KEY_QKEY := "qkey";
+KEY_CANONICAL_MODULE := "canonical_module";
+KEY_LOGICAL_MODULE := "logical_module";
+KEY_PARAMETERS := "parameters";
+KEY_ARITY := "arity";
+KEY_INTRINSIC_KIND := "intrinsic_kind";
+KEY_SIGNATURE := "signature";
+KEY_LINE := "line";
+KEY_COLUMN := "column";
+KEY_START := "start";
+KEY_END := "end";
+KEY_NAME_TOKEN := "name_token";
+KEY_NODE := "node";
+KEY_RESULT_KIND := "result_kind";
+KEY_CAPTURES_ARGUMENTS := "captures_arguments";
+
+// Library doc export keys
+KEY_GROUP := "group";
+KEY_SOURCE_PATH := "source_path";
+KEY_ROUTE := "route";
+
+/// Create a source-read result {ok, text}.
+fn new_read_result(ok, content) {
+    res := map.new();
+    map.set(res, KEY_OK, ok);
+    map.set(res, KEY_TEXT, content);
+    return res;
+}
+
+/// Create a reusable per-module early-cutoff AST cache.
+fn new_cache() {
+    cache := map.new();
+    map.set(cache, KEY_ENTRIES, map.new());
+    map.set(cache, KEY_HITS, 0);
+    map.set(cache, KEY_MISSES, 0);
+    map.set(cache, KEY_CUTOFFS, 0);
+    return cache;
+}
+
+/// Create a parsed cache entry record.
+fn new_cache_entry(source_text, display_name, ast_mod, lex_diags, parse_diags) {
+    entry := map.new();
+    map.set(entry, KEY_SOURCE, source_text);
+    map.set(entry, KEY_DISPLAY_NAME, display_name);
+    map.set(entry, KEY_AST, ast_mod);
+    map.set(entry, KEY_LEX_DIAGS, lex_diags);
+    map.set(entry, KEY_PARSE_DIAGS, parse_diags);
+    return entry;
+}
+
+/// Create a loader state record.
+fn new_loader(sources, read_disk, libs_root, extra_libs, pkg_roots, module_cache) {
+    loader := map.new();
+    map.set(loader, KEY_SOURCES, sources);
+    map.set(loader, KEY_READ_DISK, read_disk);
+    map.set(loader, KEY_LIBS_ROOT, libs_root);
+    map.set(loader, KEY_EXTRA_LIBS, extra_libs);
+    map.set(loader, KEY_PKG_ROOTS, pkg_roots);
+    map.set(loader, KEY_MODULE_CACHE, module_cache);
+    map.set(loader, KEY_CACHE_HITS, 0);
+    map.set(loader, KEY_CACHE_MISSES, 0);
+    map.set(loader, KEY_CACHE_CUTOFFS, 0);
+    map.set(loader, KEY_VISITED, map.new());
+    map.set(loader, KEY_MODULES, map.new());
+    map.set(loader, KEY_ORDER, list.new());
+    map.set(loader, KEY_DIAGNOSTICS, list.new());
+    return loader;
+}
+
+/// Create one loaded module record.
+fn new_module_record(
+    canonical_path,
+    logical_path,
+    display_name,
+    source_text,
+    ast_mod,
+    resolved_imports,
+    order_index
+) {
+    rec := map.new();
+    map.set(rec, KEY_CANONICAL_PATH, canonical_path);
+    map.set(rec, KEY_LOGICAL_PATH, logical_path);
+    map.set(rec, KEY_DISPLAY_NAME, display_name);
+    map.set(rec, KEY_SOURCE, source_text);
+    map.set(rec, KEY_AST, ast_mod);
+    map.set(rec, KEY_IMPORTS, resolved_imports);
+    map.set(rec, KEY_DOC, ast_type.get_doc(ast_mod));
+    map.set(rec, KEY_ORDER, order_index);
+    map.set(rec, KEY_HAS_SHEBANG, ast_type.get_has_shebang(ast_mod));
+    return rec;
+}
+
+/// Create a per-module exports record {functions, globals}.
+fn new_module_exports(functions, globals) {
+    exp := map.new();
+    map.set(exp, KEY_FUNCTIONS, functions);
+    map.set(exp, KEY_GLOBALS, globals);
+    return exp;
+}
+
+/// Create a DeclIndex record.
+fn new_decl_index(functions_by_key, globals_by_key, module_exports, declarations) {
+    index := map.new();
+    map.set(index, KEY_FUNCTIONS_BY_KEY, functions_by_key);
+    map.set(index, KEY_GLOBALS_BY_KEY, globals_by_key);
+    map.set(index, KEY_MODULE_EXPORTS, module_exports);
+    map.set(index, KEY_DECLARATIONS, declarations);
+    return index;
+}
+
+/// Create a Program record.
+fn new_program(entry, main_source, has_shebang, order, modules_map, decl_index) {
+    program := map.new();
+    map.set(program, ast_type.KEY_NODE_KIND, ast_type.KIND_PROGRAM);
+    map.set(program, ast_type.KEY_SCHEMA_VERSION, ast_type.SCHEMA_VERSION);
+    map.set(program, KEY_ENTRY, entry);
+    map.set(program, KEY_MAIN_SOURCE, main_source);
+    map.set(program, KEY_HAS_SHEBANG, has_shebang);
+    map.set(program, KEY_ORDER, order);
+    map.set(program, KEY_MODULES, modules_map);
+    map.set(program, KEY_DECL_INDEX, decl_index);
+    return program;
+}
+
+/// Create a modules_load result record.
+fn new_load_result(ok, program, diagnostics, loader) {
+    res := map.new();
+    map.set(res, KEY_OK, ok);
+    map.set(res, KEY_PROGRAM, program);
+    map.set(res, KEY_DIAGNOSTICS, diagnostics);
+    map.set(res, KEY_CACHE_HITS, map.get(loader, KEY_CACHE_HITS));
+    map.set(res, KEY_CACHE_MISSES, map.get(loader, KEY_CACHE_MISSES));
+    map.set(res, KEY_CACHE_CUTOFFS, map.get(loader, KEY_CACHE_CUTOFFS));
+    return res;
+}
+
+/// Return whether a read or load result succeeded.
+fn is_ok(res) {
+    return map.get(res, KEY_OK);
+}
+
+/// Return the source text from a read result.
+fn get_text(read_res) {
+    return map.get(read_res, KEY_TEXT);
+}
+
+/// Return the diagnostics list on a loader or load result.
+fn get_diagnostics(rec) {
+    return map.get(rec, KEY_DIAGNOSTICS);
+}
+
+/// Return the module cache handle on a loader.
+fn get_module_cache(loader) {
+    return map.get(loader, KEY_MODULE_CACHE);
+}
+
+/// Return the entries map on a module cache.
+fn get_cache_entries(cache) {
+    return map.get(cache, KEY_ENTRIES);
+}
+
+/// Increment cache hit counters on both cache and loader.
+fn bump_cache_hit(cache, loader) {
+    map.set(cache, KEY_HITS, map.get(cache, KEY_HITS) + 1);
+    map.set(loader, KEY_CACHE_HITS, map.get(loader, KEY_CACHE_HITS) + 1);
+    return 0;
+}
+
+/// Increment cache miss counters on both cache and loader.
+fn bump_cache_miss(cache, loader) {
+    map.set(cache, KEY_MISSES, map.get(cache, KEY_MISSES) + 1);
+    map.set(loader, KEY_CACHE_MISSES, map.get(loader, KEY_CACHE_MISSES) + 1);
+    return 0;
+}
+
+/// Increment early-cutoff counters on both cache and loader.
+fn bump_cache_cutoff(cache, loader) {
+    map.set(cache, KEY_CUTOFFS, map.get(cache, KEY_CUTOFFS) + 1);
+    map.set(loader, KEY_CACHE_CUTOFFS, map.get(loader, KEY_CACHE_CUTOFFS) + 1);
+    return 0;
+}
+
+/// Return the export signature on a cache entry.
+fn get_export_sig(entry) {
+    return map.get(entry, KEY_EXPORT_SIG);
+}
+
+/// Set the export signature on a cache entry.
+fn set_export_sig(entry, sig) {
+    map.set(entry, KEY_EXPORT_SIG, sig);
+    return 0;
+}
+
+/// Return the source text on a module record or cache entry.
+fn get_source(rec) {
+    return map.get(rec, KEY_SOURCE);
+}
+
+/// Return the display name on a module record or cache entry.
+fn get_display_name(rec) {
+    return map.get(rec, KEY_DISPLAY_NAME);
+}
+
+/// Return the AST module node on a module record or cache entry.
+fn get_ast(rec) {
+    return map.get(rec, KEY_AST);
+}
+
+/// Return lex diagnostics on a cache entry.
+fn get_lex_diags(entry) {
+    return map.get(entry, KEY_LEX_DIAGS);
+}
+
+/// Return parse diagnostics on a cache entry.
+fn get_parse_diags(entry) {
+    return map.get(entry, KEY_PARSE_DIAGS);
+}
+
+/// Return the visited-module map on a loader.
+fn get_visited(loader) {
+    return map.get(loader, KEY_VISITED);
+}
+
+/// Return the in-memory sources map on a loader.
+fn get_sources(loader) {
+    return map.get(loader, KEY_SOURCES);
+}
+
+/// Return whether disk reads are enabled on a loader.
+fn get_read_disk(loader) {
+    return map.get(loader, KEY_READ_DISK);
+}
+
+/// Return the libs root path on a loader.
+fn get_libs_root(loader) {
+    return map.get(loader, KEY_LIBS_ROOT);
+}
+
+/// Return extra library directories on a loader.
+fn get_extra_libs(loader) {
+    return map.get(loader, KEY_EXTRA_LIBS);
+}
+
+/// Return package root mappings on a loader.
+fn get_pkg_roots(loader) {
+    return map.get(loader, KEY_PKG_ROOTS);
+}
+
+/// Return the canonical_path on a module record.
+fn get_canonical_path(rec) {
+    return map.get(rec, KEY_CANONICAL_PATH);
+}
+
+/// Return the logical_path on a module record.
+fn get_logical_path(rec) {
+    return map.get(rec, KEY_LOGICAL_PATH);
+}
+
+/// Return whether a module record or program has a leading shebang.
+fn get_has_shebang(rec) {
+    return map.get(rec, KEY_HAS_SHEBANG);
+}
+
+/// Return the modules map on a loader or Program record.
+fn get_modules(rec) {
+    return map.get(rec, KEY_MODULES);
+}
+
+/// Return the postorder module list on a loader or Program record.
+fn get_order(rec) {
+    return map.get(rec, KEY_ORDER);
+}
+
+/// Return the entry canonical path on a Program record.
+fn get_entry(program) {
+    return map.get(program, KEY_ENTRY);
+}
+
+/// Return the main_source display name on a Program record.
+fn get_main_source(program) {
+    return map.get(program, KEY_MAIN_SOURCE);
+}
+
+/// Return the DeclIndex on a Program or CheckedProgram record.
+fn get_decl_index(rec) {
+    return map.get(rec, KEY_DECL_INDEX);
+}
+
+/// Return the Program record from a load result or CheckedProgram.
+fn get_program(rec) {
+    return map.get(rec, KEY_PROGRAM);
+}
+
+/// Return functions_by_key on a DeclIndex.
+fn get_functions_by_key(decl_index) {
+    return map.get(decl_index, KEY_FUNCTIONS_BY_KEY);
+}
+
+/// Return module_exports on a DeclIndex.
+fn get_module_exports(decl_index) {
+    return map.get(decl_index, KEY_MODULE_EXPORTS);
+}
+
+/// Return declarations list on a DeclIndex.
+fn get_declarations(decl_index) {
+    return map.get(decl_index, KEY_DECLARATIONS);
+}
+
+/// Return exported functions map on a ModuleExports record.
+fn get_export_functions(mod_exp) {
+    return map.get(mod_exp, KEY_FUNCTIONS);
+}
+
+/// Return exported globals map on a ModuleExports record.
+fn get_export_globals(mod_exp) {
+    return map.get(mod_exp, KEY_GLOBALS);
+}
+
+/// Return the declaration kind enum on a DeclInfo record.
+fn get_decl_kind(info) {
+    return map.get(info, KEY_KIND);
+}
+
+/// Return the declaration name on a DeclInfo record.
+fn get_decl_name(info) {
+    return map.get(info, KEY_NAME);
+}
+
+/// Return the qualified key (`canonical::name`) on a DeclInfo record.
+fn get_decl_qkey(info) {
+    return map.get(info, KEY_QKEY);
+}
+
+/// Return the canonical_module on a DeclInfo record.
+fn get_decl_canonical_module(info) {
+    return map.get(info, KEY_CANONICAL_MODULE);
+}
+
+/// Return the logical_module on a DeclInfo record.
+fn get_decl_logical_module(info) {
+    return map.get(info, KEY_LOGICAL_MODULE);
+}
+
+/// Return the AST node on a DeclInfo record.
+fn get_decl_node(info) {
+    return map.get(info, KEY_NODE);
+}
+
+/// Return the signature text on a DeclInfo record.
+fn get_decl_signature(info) {
+    return map.get(info, KEY_SIGNATURE);
+}
+
+/// Return the intrinsic_kind on a DeclInfo record.
+fn get_decl_intrinsic_kind(info) {
+    return map.get(info, KEY_INTRINSIC_KIND);
+}
+
+/// Return the doc comment list on a DeclInfo record.
+fn get_decl_doc(info) {
+    return map.get(info, KEY_DOC);
+}
+
+/// Return whether a DeclInfo has an inferred result_kind field.
+fn has_decl_result_kind(info) {
+    return map.has(info, KEY_RESULT_KIND);
+}
+
+/// Return the inferred result_kind on a DeclInfo record.
+fn get_decl_result_kind(info) {
+    return map.get(info, KEY_RESULT_KIND);
+}
+
+/// Set the inferred result_kind on a DeclInfo record.
+fn set_decl_result_kind(info, kind) {
+    map.set(info, KEY_RESULT_KIND, kind);
+    return 0;
+}
+
+/// Set whether a DeclInfo function captures variadic arguments.
+fn set_decl_captures_arguments(info, flag) {
+    map.set(info, KEY_CAPTURES_ARGUMENTS, flag);
+    return 0;
+}

@@ -5,90 +5,99 @@ list := import "core/list";
 map := import "core/map";
 number := import "core/number";
 value := import "core/value";
-ast := import "./ast";
 diag := import "./diagnostic";
+ast_type := import "./type/ast";
+check_type := import "./type/check";
+diag_type := import "./type/diagnostic";
+mod_type := import "./type/module";
+symbols := import "./type/symbols";
+token_type := import "./type/token";
 
 DEFAULT_LINT_MAX_FN_LINES := 100;
 DEFAULT_LINT_MAX_FN_SYMBOLS := 500;
 
 /// Return whether kind can participate in addition.
 fn check_additive_kind(kind) {
-    return kind == "number" || kind == "text" || kind == "unknown";
+    return kind == symbols.VAL_NUMBER || kind == symbols.VAL_TEXT || kind == symbols.VAL_UNKNOWN;
 }
 
 /// Record a semantic error diagnostic anchored to an AST node or token.
 fn check_error(state, anchor, message) {
-    diag.diag_push_error(map.get(state, "diagnostics"), "check", anchor, message);
+    diag.diag_push_error(check_type.get_diagnostics(state), diag_type.PHASE_CHECK, anchor, message);
     return 0;
 }
 
 /// Record a semantic warning diagnostic anchored to an AST node or token.
 fn check_warn(state, anchor, message) {
-    if map.get(state, "warn") {
-        diag.diag_push_warning(map.get(state, "diagnostics"), "check", anchor, message);
+    if check_type.get_warn(state) {
+        diag.diag_push_warning(check_type.get_diagnostics(state), diag_type.PHASE_CHECK, anchor, message);
     }
     return 0;
 }
 
 /// Check operand kinds for one binary operator and return the inferred result kind.
 fn check_binary_op(state, anchor, op, left_kind, right_kind) {
-    if op == "||" || op == "&&" {
-        if (left_kind != "boolean" && left_kind != "unknown") || (right_kind != "boolean" && right_kind != "unknown") {
+    if symbols.is_logical_op(op) {
+        if (left_kind != symbols.VAL_BOOLEAN && left_kind != symbols.VAL_UNKNOWN)
+            || (right_kind != symbols.VAL_BOOLEAN && right_kind != symbols.VAL_UNKNOWN) {
             check_error(state, anchor, op + " needs booleans");
         }
-        return "boolean";
+        return symbols.VAL_BOOLEAN;
     }
-    if op == "==" || op == "!=" {
-        if left_kind == "list" || right_kind == "list" || left_kind == "map" || right_kind == "map"
-            || (left_kind != "unknown" && right_kind != "unknown" && left_kind != right_kind) {
+    if symbols.is_equality_op(op) {
+        if left_kind == symbols.VAL_LIST || right_kind == symbols.VAL_LIST
+            || left_kind == symbols.VAL_MAP || right_kind == symbols.VAL_MAP
+            || (left_kind != symbols.VAL_UNKNOWN && right_kind != symbols.VAL_UNKNOWN && left_kind != right_kind) {
             check_error(state, anchor, "equality needs matching scalar kinds");
         }
-        return "boolean";
+        return symbols.VAL_BOOLEAN;
     }
-    if op == "<" || op == "<=" || op == ">" || op == ">=" {
-        if (left_kind != "number" && left_kind != "unknown") || (right_kind != "number" && right_kind != "unknown") {
+    if symbols.is_comparison_op(op) {
+        if (left_kind != symbols.VAL_NUMBER && left_kind != symbols.VAL_UNKNOWN)
+            || (right_kind != symbols.VAL_NUMBER && right_kind != symbols.VAL_UNKNOWN) {
             check_error(state, anchor, "comparison needs numbers");
         }
-        return "boolean";
+        return symbols.VAL_BOOLEAN;
     }
-    if op == "-" {
-        if (left_kind != "number" && left_kind != "unknown") || (right_kind != "number" && right_kind != "unknown") {
+    if op == symbols.OP_SUB {
+        if (left_kind != symbols.VAL_NUMBER && left_kind != symbols.VAL_UNKNOWN)
+            || (right_kind != symbols.VAL_NUMBER && right_kind != symbols.VAL_UNKNOWN) {
             check_error(state, anchor, "- needs two numbers");
         }
-        return "number";
+        return symbols.VAL_NUMBER;
     }
-    if op == "+" {
+    if op == symbols.OP_ADD {
         if !check_additive_kind(left_kind) || !check_additive_kind(right_kind)
-            || (left_kind != "unknown" && right_kind != "unknown" && left_kind != right_kind) {
+            || (left_kind != symbols.VAL_UNKNOWN && right_kind != symbols.VAL_UNKNOWN && left_kind != right_kind) {
             check_error(state, anchor, "+ needs two numbers or two texts");
         }
-        if left_kind == "unknown" {
+        if left_kind == symbols.VAL_UNKNOWN {
             return right_kind;
         }
         return left_kind;
     }
-    return "unknown";
+    return symbols.VAL_UNKNOWN;
 }
 
 /// Iteratively check a left-associative binary expression chain.
 fn check_binary_chain(state, node) {
     chain := list.new();
     cur := node;
-    while cur != 0 && value.is_map(cur) && map.get(cur, "node_kind") == ast.AST_BINARY {
+    while cur != 0 && value.is_map(cur) && ast_type.get_kind(cur) == ast_type.KIND_BINARY {
         list.push_back(chain, cur);
-        cur = map.get(cur, "left");
+        cur = ast_type.get_left(cur);
     }
     left_kind := check_expression(state, cur);
     idx := list.length(chain) - 1;
     while idx >= 0 {
         bnode := list.get(chain, idx);
-        right_kind := check_expression(state, map.get(bnode, "right"));
+        right_kind := check_expression(state, ast_type.get_right(bnode));
         anchor := bnode;
-        if map.has(bnode, "operator_token") {
-            anchor = map.get(bnode, "operator_token");
+        if ast_type.has_operator_token(bnode) {
+            anchor = ast_type.get_operator_token(bnode);
         }
-        res_kind := check_binary_op(state, anchor, map.get(bnode, "operator"), left_kind, right_kind);
-        map.set(bnode, "value_kind", res_kind);
+        res_kind := check_binary_op(state, anchor, ast_type.get_operator(bnode), left_kind, right_kind);
+        ast_type.set_value_kind(bnode, res_kind);
         left_kind = res_kind;
         idx = idx - 1;
     }
@@ -97,11 +106,11 @@ fn check_binary_chain(state, node) {
 
 /// Look up an exported function in a module's export table, or return 0.
 fn lookup_module_fn(state, canonical_module, callee) {
-    module_exports := map.get(state, "module_exports");
+    module_exports := check_type.get_module_exports(state);
     if !map.has(module_exports, canonical_module) {
         return 0;
     }
-    fns := map.get(map.get(module_exports, canonical_module), "functions");
+    fns := mod_type.get_export_functions(map.get(module_exports, canonical_module));
     if map.has(fns, callee) {
         return map.get(fns, callee);
     }
@@ -110,184 +119,186 @@ fn lookup_module_fn(state, canonical_module, callee) {
 
 /// Resolve and check a function call expression (local or dot-qualified).
 fn check_call_expr(state, node) {
-    callee := map.get(node, "callee");
+    callee := ast_type.get_callee(node);
     anchor := node;
-    if map.has(node, "callee_token") {
-        anchor = map.get(node, "callee_token");
+    if ast_type.has_callee_token(node) {
+        anchor = ast_type.get_callee_token(node);
     }
     alias := "";
-    if map.has(node, "module_alias") {
-        alias = map.get(node, "module_alias");
+    if ast_type.has_module_alias(node) {
+        alias = ast_type.get_module_alias(node);
     }
     found_fn := 0;
     if alias != "" {
-        aliases := map.get(state, "module_aliases");
+        aliases := check_type.get_module_aliases(state);
         mod_tok := anchor;
-        if map.has(node, "module_token") {
-            mod_tok = map.get(node, "module_token");
+        if ast_type.has_module_token(node) {
+            mod_tok = ast_type.get_module_token(node);
         }
         if !map.has(aliases, alias) {
             check_error(state, mod_tok, "'" + alias + "' is not a module alias");
         } else {
-            target_canon := map.get(map.get(aliases, alias), "canonical_module");
+            target_canon := check_type.get_alias_canonical(map.get(aliases, alias));
             found_fn = lookup_module_fn(state, target_canon, callee);
             if found_fn == 0 {
                 check_error(state, anchor, "unknown function " + alias + "." + callee);
             }
         }
     } else {
-        found_fn = lookup_module_fn(state, map.get(state, "current_module"), callee);
+        found_fn = lookup_module_fn(state, check_type.get_current_module(state), callee);
         if found_fn == 0 {
             check_error(state, anchor, "unknown function " + callee);
         }
     }
-    result_kind := "unknown";
+    result_kind := symbols.VAL_UNKNOWN;
     if found_fn != 0 {
-        map.set(node, "resolved_module", map.get(found_fn, "canonical_module"));
-        map.set(node, "resolved_name", callee);
-        map.set(node, "resolved_qkey", map.get(found_fn, "qkey"));
-        if map.has(found_fn, "result_kind") {
-            result_kind = map.get(found_fn, "result_kind");
+        ast_type.set_resolved_target(
+            node,
+            mod_type.get_decl_canonical_module(found_fn),
+            callee,
+            mod_type.get_decl_qkey(found_fn)
+        );
+        if mod_type.has_decl_result_kind(found_fn) {
+            result_kind = mod_type.get_decl_result_kind(found_fn);
         }
     }
-    args := map.get(node, "arguments");
+    args := ast_type.get_arguments(node);
     i := 0;
     while i < list.length(args) {
         check_expression(state, list.get(args, i));
         i = i + 1;
     }
-    map.set(node, "value_kind", result_kind);
+    ast_type.set_value_kind(node, result_kind);
     return result_kind;
 }
 
 /// Resolve and check a dot-qualified module member read (`alias.member`).
 fn check_member_expr(state, node) {
-    alias := map.get(node, "module_alias");
-    member := map.get(node, "member");
+    alias := ast_type.get_module_alias(node);
+    member := ast_type.get_member(node);
     mod_tok := node;
-    if map.has(node, "module_token") {
-        mod_tok = map.get(node, "module_token");
+    if ast_type.has_module_token(node) {
+        mod_tok = ast_type.get_module_token(node);
     }
     mem_tok := node;
-    if map.has(node, "member_token") {
-        mem_tok = map.get(node, "member_token");
+    if ast_type.has_member_token(node) {
+        mem_tok = ast_type.get_member_token(node);
     }
-    aliases := map.get(state, "module_aliases");
-    map.set(node, "value_kind", "unknown");
+    aliases := check_type.get_module_aliases(state);
+    ast_type.set_value_kind(node, symbols.VAL_UNKNOWN);
     if !map.has(aliases, alias) {
         check_error(state, mod_tok, "'" + alias + "' is not a module alias");
-        return "unknown";
+        return symbols.VAL_UNKNOWN;
     }
     alias_info := map.get(aliases, alias);
-    target_canon := map.get(alias_info, "canonical_module");
-    spec := map.get(alias_info, "path");
-    module_exports := map.get(state, "module_exports");
+    target_canon := check_type.get_alias_canonical(alias_info);
+    spec := check_type.get_alias_path(alias_info);
+    module_exports := check_type.get_module_exports(state);
     if map.has(module_exports, target_canon) {
         exp := map.get(module_exports, target_canon);
-        target_globals := map.get(exp, "globals");
+        target_globals := mod_type.get_export_globals(exp);
         if map.has(target_globals, member) {
             ginfo := map.get(target_globals, member);
-            map.set(node, "resolved_module", target_canon);
-            map.set(node, "resolved_name", member);
-            map.set(node, "resolved_qkey", map.get(ginfo, "qkey"));
-            return "unknown";
+            ast_type.set_resolved_target(node, target_canon, member, mod_type.get_decl_qkey(ginfo));
+            return symbols.VAL_UNKNOWN;
         }
-        if map.has(map.get(exp, "functions"), member) {
+        if map.has(mod_type.get_export_functions(exp), member) {
             check_error(state, mem_tok, "module member '" + alias + "." + member + "' is a function and must be called");
-            return "unknown";
+            return symbols.VAL_UNKNOWN;
         }
     }
     check_error(state, mem_tok, "module '" + spec + "' has no member '" + member + "'");
-    return "unknown";
+    return symbols.VAL_UNKNOWN;
 }
 
 /// Check an identifier expression, enforcing compile-time-only module aliases.
 fn check_name_expr(state, node) {
-    name := map.get(node, "name");
-    if map.has(map.get(state, "module_aliases"), name) {
+    name := ast_type.get_name(node);
+    if map.has(check_type.get_module_aliases(state), name) {
         check_error(state, node, "module alias '" + name + "' is compile-time only and cannot be used as a value");
-        map.set(node, "value_kind", "unknown");
-        return "unknown";
+        ast_type.set_value_kind(node, symbols.VAL_UNKNOWN);
+        return symbols.VAL_UNKNOWN;
     }
-    variables := map.get(state, "variables");
+    variables := check_type.get_variables(state);
     if !map.has(variables, name) {
         check_error(state, node, "expected expression");
-        map.set(node, "value_kind", "unknown");
-        return "unknown";
+        ast_type.set_value_kind(node, symbols.VAL_UNKNOWN);
+        return symbols.VAL_UNKNOWN;
     }
     vk := map.get(variables, name);
-    map.set(node, "value_kind", vk);
+    ast_type.set_value_kind(node, vk);
     return vk;
 }
 
 /// Check one expression node, annotate its value_kind, and return the inferred kind.
 fn check_expression(state, node) {
     if node == 0 || !value.is_map(node) {
-        return "unknown";
+        return symbols.VAL_UNKNOWN;
     }
-    kind := map.get(node, "node_kind");
-    if kind == ast.AST_LITERAL {
-        lit_kind := map.get(node, "literal_kind");
-        if lit_kind == "number" || lit_kind == "text" || lit_kind == "boolean" {
-            map.set(node, "value_kind", lit_kind);
+    kind := ast_type.get_kind(node);
+    if kind == ast_type.KIND_LITERAL {
+        lit_kind := ast_type.get_literal_kind(node);
+        if lit_kind == symbols.VAL_NUMBER || lit_kind == symbols.VAL_TEXT || lit_kind == symbols.VAL_BOOLEAN {
+            ast_type.set_value_kind(node, lit_kind);
             return lit_kind;
         }
-        map.set(node, "value_kind", "unknown");
-        return "unknown";
+        ast_type.set_value_kind(node, symbols.VAL_UNKNOWN);
+        return symbols.VAL_UNKNOWN;
     }
-    if kind == ast.AST_GROUP {
-        inner_kind := check_expression(state, map.get(node, "expression"));
-        map.set(node, "value_kind", inner_kind);
+    if kind == ast_type.KIND_GROUP {
+        inner_kind := check_expression(state, ast_type.get_expression(node));
+        ast_type.set_value_kind(node, inner_kind);
         return inner_kind;
     }
-    if kind == ast.AST_UNARY {
-        operand_kind := check_expression(state, map.get(node, "operand"));
-        if map.get(node, "operator") == "!" && operand_kind != "boolean" && operand_kind != "unknown" {
+    if kind == ast_type.KIND_UNARY {
+        operand_kind := check_expression(state, ast_type.get_operand(node));
+        if ast_type.get_operator(node) == symbols.OP_NOT
+            && operand_kind != symbols.VAL_BOOLEAN && operand_kind != symbols.VAL_UNKNOWN {
             check_error(state, node, "! needs a boolean");
         }
-        map.set(node, "value_kind", "boolean");
-        return "boolean";
+        ast_type.set_value_kind(node, symbols.VAL_BOOLEAN);
+        return symbols.VAL_BOOLEAN;
     }
-    if kind == ast.AST_BINARY {
+    if kind == ast_type.KIND_BINARY {
         return check_binary_chain(state, node);
     }
-    if kind == ast.AST_FN_ARGS {
-        in_fn := map.get(state, "in_function");
-        map.set(node, "captures", in_fn);
+    if kind == ast_type.KIND_FN_ARGS {
+        in_fn := check_type.is_in_function(state);
+        ast_type.set_captures(node, in_fn);
         if in_fn {
-            current := map.get(state, "current_function");
+            current := check_type.get_current_function(state);
             if current != 0 {
-                map.set(current, "captures_arguments", true);
+                ast_type.set_captures_arguments(current, true);
             }
         }
-        map.set(node, "value_kind", "list");
-        return "list";
+        ast_type.set_value_kind(node, symbols.VAL_LIST);
+        return symbols.VAL_LIST;
     }
-    if kind == ast.AST_CALL {
+    if kind == ast_type.KIND_CALL {
         return check_call_expr(state, node);
     }
-    if kind == ast.AST_MEMBER {
+    if kind == ast_type.KIND_MEMBER {
         return check_member_expr(state, node);
     }
-    if kind == ast.AST_NAME {
+    if kind == ast_type.KIND_NAME {
         return check_name_expr(state, node);
     }
-    map.set(node, "value_kind", "unknown");
-    return "unknown";
+    ast_type.set_value_kind(node, symbols.VAL_UNKNOWN);
+    return symbols.VAL_UNKNOWN;
 }
 
 /// Check an if or while condition expression and emit unnecessary-parentheses warning.
 fn check_condition(state, node) {
-    cond := map.get(node, "condition");
+    cond := ast_type.get_condition(node);
     anchor := cond;
-    if map.has(node, "condition_token") {
-        anchor = map.get(node, "condition_token");
+    if ast_type.has_condition_token(node) {
+        anchor = ast_type.get_condition_token(node);
     }
-    if value.is_map(cond) && map.get(cond, "node_kind") == ast.AST_GROUP {
+    if value.is_map(cond) && ast_type.get_kind(cond) == ast_type.KIND_GROUP {
         check_warn(state, anchor, "unnecessary condition parentheses");
     }
     vk := check_expression(state, cond);
-    if vk != "boolean" && vk != "unknown" {
+    if vk != symbols.VAL_BOOLEAN && vk != symbols.VAL_UNKNOWN {
         check_error(state, anchor, "condition must be boolean");
     }
     return 0;
@@ -298,48 +309,49 @@ fn check_block(state, block) {
     if block == 0 || !value.is_map(block) {
         return 0;
     }
-    outer_vars := map.get(state, "variables");
-    outer_decl := map.get(state, "declared");
-    map.set(state, "variables", map.copy(outer_vars));
-    map.set(state, "declared", map.new());
-    map.set(state, "depth", map.get(state, "depth") + 1);
-    statements := map.get(block, "statements");
+    outer_vars := check_type.get_variables(state);
+    outer_decl := check_type.get_declared(state);
+    check_type.set_variables(state, map.copy(outer_vars));
+    check_type.set_declared(state, map.new());
+    check_type.inc_depth(state);
+    statements := ast_type.get_statements(block);
     i := 0;
     while i < list.length(statements) {
         check_statement(state, list.get(statements, i));
         i = i + 1;
     }
-    map.set(state, "depth", map.get(state, "depth") - 1);
-    map.set(state, "variables", outer_vars);
-    map.set(state, "declared", outer_decl);
+    check_type.dec_depth(state);
+    check_type.set_variables(state, outer_vars);
+    check_type.set_declared(state, outer_decl);
     return 0;
 }
 
 /// Emit optional function-level lint warnings (documentation, line length, symbol count).
 fn check_function_lint(state, stmt) {
-    if !map.get(state, "warn") {
+    if !check_type.get_warn(state) {
         return 0;
     }
-    if !map.get(state, "warn_all_modules") && map.get(state, "current_module") != map.get(state, "entry_module") {
+    if !check_type.get_warn_all_modules(state)
+        && check_type.get_current_module(state) != check_type.get_entry_module(state) {
         return 0;
     }
-    name := map.get(stmt, "name");
+    name := ast_type.get_name(stmt);
     if name == "" {
         return 0;
     }
     anchor := stmt;
-    if map.has(stmt, "name_token") && value.is_map(map.get(stmt, "name_token")) {
-        anchor = map.get(stmt, "name_token");
+    if ast_type.has_name_token(stmt) && value.is_map(ast_type.get_name_token(stmt)) {
+        anchor = ast_type.get_name_token(stmt);
     }
-    if map.get(state, "warn_undocumented") {
-        doc := map.get(stmt, "doc");
+    if check_type.get_warn_undocumented(state) {
+        doc := ast_type.get_doc(stmt);
         if !value.is_list(doc) || list.length(doc) == 0 {
             check_warn(state, anchor, "function '" + name + "' is missing a /// doc comment");
         }
     }
-    max_lines := map.get(state, "max_fn_lines");
-    if max_lines > 0 && map.has(stmt, "line_count") {
-        lines := map.get(stmt, "line_count");
+    max_lines := check_type.get_max_fn_lines(state);
+    if max_lines > 0 && ast_type.has_line_count(stmt) {
+        lines := ast_type.get_line_count(stmt);
         if lines > max_lines {
             check_warn(
                 state,
@@ -349,14 +361,14 @@ fn check_function_lint(state, stmt) {
             );
         }
     }
-    max_symbols := map.get(state, "max_fn_symbols");
-    if max_symbols > 0 && map.has(stmt, "symbol_count") {
-        symbols := map.get(stmt, "symbol_count");
-        if symbols > max_symbols {
+    max_symbols := check_type.get_max_fn_symbols(state);
+    if max_symbols > 0 && ast_type.has_symbol_count(stmt) {
+        sym_count := ast_type.get_symbol_count(stmt);
+        if sym_count > max_symbols {
             check_warn(
                 state,
                 anchor,
-                "function '" + name + "' is too complex (" + number.to_text(symbols) + " symbols, max "
+                "function '" + name + "' is too complex (" + number.to_text(sym_count) + " symbols, max "
                 + number.to_text(max_symbols) + ")"
             );
         }
@@ -366,109 +378,109 @@ fn check_function_lint(state, stmt) {
 
 /// Check a top-level function declaration and record its inferred metadata.
 fn check_function_stmt(state, stmt) {
-    name := map.get(stmt, "name");
-    aliases := map.get(state, "module_aliases");
+    name := ast_type.get_name(stmt);
+    aliases := check_type.get_module_aliases(state);
     if name != "" && map.has(aliases, name) {
         check_error(state, stmt, "cannot shadow module alias '" + name + "'");
     }
     check_function_lint(state, stmt);
-    body := map.get(stmt, "body");
-    map.set(stmt, "captures_arguments", false);
-    map.set(stmt, "result_kind", "unknown");
+    body := ast_type.get_body(stmt);
+    ast_type.set_captures_arguments(stmt, false);
+    ast_type.set_result_kind(stmt, symbols.VAL_UNKNOWN);
     if body == 0 {
-        map.set(stmt, "has_final_return", false);
+        ast_type.set_has_final_return(stmt, false);
         return 0;
     }
-    outer_vars := map.get(state, "variables");
-    outer_decl := map.get(state, "declared");
-    outer_in_fn := map.get(state, "in_function");
-    outer_fn := map.get(state, "current_function");
+    outer_vars := check_type.get_variables(state);
+    outer_decl := check_type.get_declared(state);
+    outer_in_fn := check_type.is_in_function(state);
+    outer_fn := check_type.get_current_function(state);
     fn_vars := map.copy(outer_vars);
-    params := map.get(stmt, "parameters");
+    params := ast_type.get_parameters(stmt);
     p := 0;
     while p < list.length(params) {
         pnode := list.get(params, p);
-        pname := map.get(pnode, "name");
+        pname := ast_type.get_name(pnode);
         if map.has(aliases, pname) {
             check_error(state, pnode, "cannot shadow module alias '" + pname + "'");
         }
-        map.set(fn_vars, pname, "unknown");
+        map.set(fn_vars, pname, symbols.VAL_UNKNOWN);
         p = p + 1;
     }
-    map.set(state, "variables", fn_vars);
-    map.set(state, "declared", map.new());
-    map.set(state, "in_function", true);
-    map.set(state, "current_function", stmt);
+    check_type.set_variables(state, fn_vars);
+    check_type.set_declared(state, map.new());
+    check_type.set_in_function(state, true);
+    check_type.set_current_function(state, stmt);
     check_block(state, body);
-    map.set(stmt, "has_final_return", map.get(body, "ends_with_return"));
-    fn_info := lookup_module_fn(state, map.get(state, "current_module"), name);
+    ast_type.set_has_final_return(stmt, ast_type.get_ends_with_return(body));
+    fn_info := lookup_module_fn(state, check_type.get_current_module(state), name);
     if fn_info != 0 {
-        map.set(fn_info, "result_kind", map.get(stmt, "result_kind"));
-        map.set(fn_info, "captures_arguments", map.get(stmt, "captures_arguments"));
+        mod_type.set_decl_result_kind(fn_info, ast_type.get_result_kind(stmt));
+        mod_type.set_decl_captures_arguments(fn_info, ast_type.get_captures_arguments(stmt));
     }
-    map.set(state, "variables", outer_vars);
-    map.set(state, "declared", outer_decl);
-    map.set(state, "in_function", outer_in_fn);
-    map.set(state, "current_function", outer_fn);
+    check_type.set_variables(state, outer_vars);
+    check_type.set_declared(state, outer_decl);
+    check_type.set_in_function(state, outer_in_fn);
+    check_type.set_current_function(state, outer_fn);
     return 0;
 }
 
 /// Check a binding declaration (`name := expr;`).
 fn check_binding_stmt(state, stmt) {
-    name := map.get(stmt, "name");
-    if map.has(map.get(state, "module_aliases"), name) {
+    name := ast_type.get_name(stmt);
+    if map.has(check_type.get_module_aliases(state), name) {
         check_error(state, stmt, "cannot shadow module alias '" + name + "'");
     }
-    declared := map.get(state, "declared");
+    declared := check_type.get_declared(state);
     if map.has(declared, name) {
         check_error(state, stmt, "duplicate binding " + name);
     }
-    vk := check_expression(state, map.get(stmt, "initializer"));
-    map.set(map.get(state, "variables"), name, vk);
+    vk := check_expression(state, ast_type.get_initializer(stmt));
+    map.set(check_type.get_variables(state), name, vk);
     map.set(declared, name, true);
-    map.set(stmt, "value_kind", vk);
+    ast_type.set_value_kind(stmt, vk);
     return 0;
 }
 
 /// Check an assignment statement (`name = expr;` or rejected `alias.member = expr;`).
 fn check_assignment_stmt(state, stmt) {
-    name := map.get(stmt, "name");
-    aliases := map.get(state, "module_aliases");
-    has_value := !map.get(stmt, "missing_equals");
-    if map.has(stmt, "module_alias") && map.get(stmt, "module_alias") != "" {
-        alias := map.get(stmt, "module_alias");
+    name := ast_type.get_name(stmt);
+    aliases := check_type.get_module_aliases(state);
+    has_value := !ast_type.is_missing_equals(stmt);
+    if ast_type.has_module_alias(stmt) && ast_type.get_module_alias(stmt) != "" {
+        alias := ast_type.get_module_alias(stmt);
         if map.has(aliases, alias) {
             check_error(state, stmt, "cannot mutate variable '" + name + "' of imported module '" + alias + "'");
         } else {
             check_error(state, stmt, "'" + alias + "' is not a module alias");
         }
         if has_value {
-            check_expression(state, map.get(stmt, "value"));
+            check_expression(state, ast_type.get_value(stmt));
         }
         return 0;
     }
     if map.has(aliases, name) {
         check_error(state, stmt, "module alias '" + name + "' is compile-time only and cannot be assigned");
         if has_value {
-            check_expression(state, map.get(stmt, "value"));
+            check_expression(state, ast_type.get_value(stmt));
         }
         return 0;
     }
-    variables := map.get(state, "variables");
+    variables := check_type.get_variables(state);
     if !map.has(variables, name) {
         check_error(state, stmt, "unknown binding " + name);
         if has_value {
-            check_expression(state, map.get(stmt, "value"));
+            check_expression(state, ast_type.get_value(stmt));
         }
         return 0;
     }
     if !has_value {
-        check_error(state, map.get(stmt, "equals_token"), "expected =");
+        check_error(state, ast_type.get_equals_token(stmt), "expected =");
         return 0;
     }
-    vk := check_expression(state, map.get(stmt, "value"));
+    vk := check_expression(state, ast_type.get_value(stmt));
     map.set(variables, name, vk);
-    map.set(stmt, "value_kind", vk);
+    ast_type.set_value_kind(stmt, vk);
     return 0;
 }
 
@@ -477,22 +489,22 @@ fn check_statement(state, stmt) {
     if stmt == 0 || !value.is_map(stmt) {
         return 0;
     }
-    kind := map.get(stmt, "node_kind");
-    if kind == ast.AST_IMPORT {
+    kind := ast_type.get_kind(stmt);
+    if kind == ast_type.KIND_IMPORT {
         return 0;
     }
-    if kind == ast.AST_WHILE {
+    if kind == ast_type.KIND_WHILE {
         check_condition(state, stmt);
-        check_block(state, map.get(stmt, "body"));
+        check_block(state, ast_type.get_body(stmt));
         return 0;
     }
-    if kind == ast.AST_IF {
+    if kind == ast_type.KIND_IF {
         check_condition(state, stmt);
-        check_block(state, map.get(stmt, "consequent"));
-        if map.has(stmt, "alternate") {
-            alt := map.get(stmt, "alternate");
+        check_block(state, ast_type.get_consequent(stmt));
+        if ast_type.has_alternate(stmt) {
+            alt := ast_type.get_alternate(stmt);
             if value.is_map(alt) {
-                if map.get(alt, "node_kind") == ast.AST_IF {
+                if ast_type.get_kind(alt) == ast_type.KIND_IF {
                     check_statement(state, alt);
                 } else {
                     check_block(state, alt);
@@ -501,28 +513,28 @@ fn check_statement(state, stmt) {
         }
         return 0;
     }
-    if kind == ast.AST_FUNCTION {
+    if kind == ast_type.KIND_FUNCTION {
         return check_function_stmt(state, stmt);
     }
-    if kind == ast.AST_RETURN {
-        if !map.get(state, "in_function") {
+    if kind == ast_type.KIND_RETURN {
+        if !check_type.is_in_function(state) {
             check_error(state, stmt, "return outside function");
         }
-        rk := check_expression(state, map.get(stmt, "value"));
-        current := map.get(state, "current_function");
+        rk := check_expression(state, ast_type.get_value(stmt));
+        current := check_type.get_current_function(state);
         if current != 0 {
-            map.set(current, "result_kind", rk);
+            ast_type.set_result_kind(current, rk);
         }
         return 0;
     }
-    if kind == ast.AST_CALL_STATEMENT {
-        check_expression(state, map.get(stmt, "expression"));
+    if kind == ast_type.KIND_CALL_STATEMENT {
+        check_expression(state, ast_type.get_expression(stmt));
         return 0;
     }
-    if kind == ast.AST_BINDING {
+    if kind == ast_type.KIND_BINDING {
         return check_binding_stmt(state, stmt);
     }
-    if kind == ast.AST_ASSIGNMENT {
+    if kind == ast_type.KIND_ASSIGNMENT {
         return check_assignment_stmt(state, stmt);
     }
     return 0;
@@ -535,19 +547,19 @@ fn collect_module_aliases(state, imports) {
     while ii < list.length(imports) {
         imp := list.get(imports, ii);
         alias := "";
-        if map.has(imp, "alias") {
-            alias = map.get(imp, "alias");
+        if ast_type.has_alias(imp) {
+            alias = ast_type.get_alias(imp);
         }
         if alias == "" {
             check_error(state, imp, "import must bind a local alias: alias := import \"path\";");
         } else if map.has(aliases, alias) {
             check_error(state, imp, "duplicate import alias '" + alias + "'");
         } else {
-            ainfo := map.new();
-            map.set(ainfo, "canonical_module", map.get(imp, "resolved_path"));
-            map.set(ainfo, "path", map.get(imp, "path"));
-            map.set(ainfo, "node", imp);
-            map.set(aliases, alias, ainfo);
+            map.set(
+                aliases,
+                alias,
+                check_type.new_alias_info(ast_type.get_resolved_path(imp), ast_type.get_path(imp), imp)
+            );
         }
         ii = ii + 1;
     }
@@ -560,13 +572,13 @@ fn init_module_globals(module_exports, canonical, aliases) {
     if !map.has(module_exports, canonical) {
         return variables;
     }
-    own_globals := map.get(map.get(module_exports, canonical), "globals");
+    own_globals := mod_type.get_export_globals(map.get(module_exports, canonical));
     own_keys := map.keys(own_globals);
     gi := 0;
     while gi < list.length(own_keys) {
         gname := list.get(own_keys, gi);
         if !map.has(aliases, gname) {
-            map.set(variables, gname, "unknown");
+            map.set(variables, gname, symbols.VAL_UNKNOWN);
         }
         gi = gi + 1;
     }
@@ -575,13 +587,13 @@ fn init_module_globals(module_exports, canonical, aliases) {
 
 /// Check every top-level statement in one loaded module record.
 fn check_module(state, canonical, record, module_exports) {
-    ast_mod := map.get(record, "ast");
-    aliases := collect_module_aliases(state, map.get(ast_mod, "imports"));
-    map.set(state, "current_module", canonical);
-    map.set(state, "module_aliases", aliases);
-    map.set(state, "variables", init_module_globals(module_exports, canonical, aliases));
-    map.set(state, "declared", map.new());
-    body := map.get(ast_mod, "body");
+    ast_mod := mod_type.get_ast(record);
+    aliases := collect_module_aliases(state, ast_type.get_imports(ast_mod));
+    check_type.set_current_module(state, canonical);
+    check_type.set_module_aliases(state, aliases);
+    check_type.set_variables(state, init_module_globals(module_exports, canonical, aliases));
+    check_type.set_declared(state, map.new());
+    body := ast_type.get_body(ast_mod);
     s := 0;
     while s < list.length(body) {
         check_statement(state, list.get(body, s));
@@ -598,44 +610,37 @@ fn check_program(program, options) {
     warn_undocumented := false;
     warn_all_modules := false;
     if value.is_map(options) {
-        if map.has(options, "warn") {
-            warn = map.get(options, "warn");
+        if map.has(options, check_type.KEY_WARN) {
+            warn = map.get(options, check_type.KEY_WARN);
         }
-        if map.has(options, "max_fn_lines") {
-            max_fn_lines = map.get(options, "max_fn_lines");
+        if map.has(options, check_type.KEY_MAX_FN_LINES) {
+            max_fn_lines = map.get(options, check_type.KEY_MAX_FN_LINES);
         }
-        if map.has(options, "max_fn_symbols") {
-            max_fn_symbols = map.get(options, "max_fn_symbols");
+        if map.has(options, check_type.KEY_MAX_FN_SYMBOLS) {
+            max_fn_symbols = map.get(options, check_type.KEY_MAX_FN_SYMBOLS);
         }
-        if map.has(options, "warn_undocumented") {
-            warn_undocumented = map.get(options, "warn_undocumented");
+        if map.has(options, check_type.KEY_WARN_UNDOCUMENTED) {
+            warn_undocumented = map.get(options, check_type.KEY_WARN_UNDOCUMENTED);
         }
-        if map.has(options, "warn_all_modules") {
-            warn_all_modules = map.get(options, "warn_all_modules");
+        if map.has(options, check_type.KEY_WARN_ALL_MODULES) {
+            warn_all_modules = map.get(options, check_type.KEY_WARN_ALL_MODULES);
         }
     }
-    decl_index := map.get(program, "decl_index");
-    module_exports := map.get(decl_index, "module_exports");
+    decl_index := mod_type.get_decl_index(program);
+    module_exports := mod_type.get_module_exports(decl_index);
 
-    state := map.new();
-    map.set(state, "module_exports", module_exports);
-    map.set(state, "entry_module", map.get(program, "entry"));
-    map.set(state, "current_module", "");
-    map.set(state, "module_aliases", map.new());
-    map.set(state, "variables", map.new());
-    map.set(state, "declared", map.new());
-    map.set(state, "diagnostics", list.new());
-    map.set(state, "warn", warn);
-    map.set(state, "max_fn_lines", max_fn_lines);
-    map.set(state, "max_fn_symbols", max_fn_symbols);
-    map.set(state, "warn_undocumented", warn_undocumented);
-    map.set(state, "warn_all_modules", warn_all_modules);
-    map.set(state, "depth", 0);
-    map.set(state, "in_function", false);
-    map.set(state, "current_function", 0);
+    state := check_type.new_state(
+        module_exports,
+        mod_type.get_entry(program),
+        warn,
+        max_fn_lines,
+        max_fn_symbols,
+        warn_undocumented,
+        warn_all_modules
+    );
 
-    modules_map := map.get(program, "modules");
-    order := map.get(program, "order");
+    modules_map := mod_type.get_modules(program);
+    order := mod_type.get_order(program);
     m := 0;
     while m < list.length(order) {
         canonical := list.get(order, m);
@@ -643,28 +648,19 @@ fn check_program(program, options) {
         m = m + 1;
     }
 
-    diagnostics := map.get(state, "diagnostics");
-    checked := map.new();
-    map.set(checked, "program", program);
-    map.set(checked, "decl_index", decl_index);
-    map.set(checked, "diagnostics", diagnostics);
-
-    result := map.new();
-    map.set(result, "ok", !diag.diag_has_errors(diagnostics));
-    map.set(result, "checked", checked);
-    map.set(result, "diagnostics", diagnostics);
-    return result;
+    diagnostics := check_type.get_diagnostics(state);
+    checked := check_type.new_checked(program, decl_index, diagnostics);
+    return check_type.new_result(!diag.diag_has_errors(diagnostics), checked, diagnostics);
 }
 
 /// Return all top-level declarations defined in one module for editor outline/completion.
 fn check_symbols(checked, canonical_path) {
-    decl_index := map.get(checked, "decl_index");
-    all := map.get(decl_index, "declarations");
+    all := mod_type.get_declarations(mod_type.get_decl_index(checked));
     out := list.new();
     i := 0;
     while i < list.length(all) {
         decl := list.get(all, i);
-        if canonical_path == "" || map.get(decl, "canonical_module") == canonical_path {
+        if canonical_path == "" || mod_type.get_decl_canonical_module(decl) == canonical_path {
             list.push_back(out, decl);
         }
         i = i + 1;
@@ -674,17 +670,15 @@ fn check_symbols(checked, canonical_path) {
 
 /// Return the identifier token covering byte/char offset in a module, or 0.
 fn check_identifier_token_at(checked, canonical_path, offset) {
-    program := map.get(checked, "program");
-    modules_map := map.get(program, "modules");
+    modules_map := mod_type.get_modules(mod_type.get_program(checked));
     if !map.has(modules_map, canonical_path) {
         return 0;
     }
-    record := map.get(modules_map, canonical_path);
-    tokens := map.get(map.get(record, "ast"), "tokens");
+    tokens := ast_type.get_tokens(mod_type.get_ast(map.get(modules_map, canonical_path)));
     i := 0;
     while i < list.length(tokens) {
         tok := list.get(tokens, i);
-        if map.get(tok, "kind") == "identifier" && map.get(tok, "start") <= offset && offset < map.get(tok, "end") {
+        if token_type.is_identifier(tok) && token_type.get_start(tok) <= offset && offset < token_type.get_end(tok) {
             return tok;
         }
         i = i + 1;
@@ -694,19 +688,17 @@ fn check_identifier_token_at(checked, canonical_path, offset) {
 
 /// Resolve the declaration targeted by an identifier at offset in canonical_path, or 0.
 fn check_definition_at(checked, canonical_path, offset) {
-    program := map.get(checked, "program");
-    modules_map := map.get(program, "modules");
+    modules_map := mod_type.get_modules(mod_type.get_program(checked));
     if !map.has(modules_map, canonical_path) {
         return 0;
     }
-    record := map.get(modules_map, canonical_path);
-    ast_mod := map.get(record, "ast");
-    tokens := map.get(ast_mod, "tokens");
+    ast_mod := mod_type.get_ast(map.get(modules_map, canonical_path));
+    tokens := ast_type.get_tokens(ast_mod);
     idx := -1;
     i := 0;
     while i < list.length(tokens) {
         tok := list.get(tokens, i);
-        if map.get(tok, "kind") == "identifier" && map.get(tok, "start") <= offset && offset < map.get(tok, "end") {
+        if token_type.is_identifier(tok) && token_type.get_start(tok) <= offset && offset < token_type.get_end(tok) {
             idx = i;
         }
         i = i + 1;
@@ -714,18 +706,18 @@ fn check_definition_at(checked, canonical_path, offset) {
     if idx < 0 {
         return 0;
     }
-    name := map.get(list.get(tokens, idx), "text");
+    name := token_type.get_text(list.get(tokens, idx));
     target_mod := canonical_path;
-    if idx >= 2 && map.get(list.get(tokens, idx - 1), "text") == "."
-        && map.get(list.get(tokens, idx - 2), "kind") == "identifier" {
-        alias := map.get(list.get(tokens, idx - 2), "text");
+    if idx >= 2 && token_type.has_text(list.get(tokens, idx - 1), symbols.SYM_DOT)
+        && token_type.is_identifier(list.get(tokens, idx - 2)) {
+        alias := token_type.get_text(list.get(tokens, idx - 2));
         target_mod = "";
-        imports := map.get(ast_mod, "imports");
+        imports := ast_type.get_imports(ast_mod);
         ii := 0;
         while ii < list.length(imports) {
             imp := list.get(imports, ii);
-            if map.has(imp, "alias") && map.get(imp, "alias") == alias {
-                target_mod = map.get(imp, "resolved_path");
+            if ast_type.has_alias(imp) && ast_type.get_alias(imp) == alias {
+                target_mod = ast_type.get_resolved_path(imp);
             }
             ii = ii + 1;
         }
@@ -733,17 +725,16 @@ fn check_definition_at(checked, canonical_path, offset) {
             return 0;
         }
     }
-    decl_index := map.get(checked, "decl_index");
-    module_exports := map.get(decl_index, "module_exports");
+    module_exports := mod_type.get_module_exports(mod_type.get_decl_index(checked));
     if !map.has(module_exports, target_mod) {
         return 0;
     }
     exp := map.get(module_exports, target_mod);
-    fns := map.get(exp, "functions");
+    fns := mod_type.get_export_functions(exp);
     if map.has(fns, name) {
         return map.get(fns, name);
     }
-    globals := map.get(exp, "globals");
+    globals := mod_type.get_export_globals(exp);
     if map.has(globals, name) {
         return map.get(globals, name);
     }
@@ -760,14 +751,14 @@ fn check_hover_at(checked, canonical_path, offset) {
     if decl == 0 {
         return 0;
     }
-    hover := map.new();
-    map.set(hover, "name", map.get(decl, "name"));
-    map.set(hover, "kind", map.get(decl, "kind"));
-    map.set(hover, "signature", map.get(decl, "signature"));
-    map.set(hover, "intrinsic_kind", map.get(decl, "intrinsic_kind"));
-    map.set(hover, "doc", map.get(decl, "doc"));
-    map.set(hover, "canonical_module", map.get(decl, "canonical_module"));
-    map.set(hover, "logical_module", map.get(decl, "logical_module"));
-    map.set(hover, "token", tok);
-    return hover;
+    return check_type.new_hover(
+        mod_type.get_decl_name(decl),
+        mod_type.get_decl_kind(decl),
+        mod_type.get_decl_signature(decl),
+        mod_type.get_decl_intrinsic_kind(decl),
+        mod_type.get_decl_doc(decl),
+        mod_type.get_decl_canonical_module(decl),
+        mod_type.get_decl_logical_module(decl),
+        tok
+    );
 }

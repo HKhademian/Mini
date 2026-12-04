@@ -1,0 +1,233 @@
+/// Typed record accessors and field keys for semantic checker state, results, and hover records.
+
+list := import "core/list";
+map := import "core/map";
+
+// Checker state, options, result, alias, and hover field keys
+KEY_MODULE_EXPORTS := "module_exports";
+KEY_ENTRY_MODULE := "entry_module";
+KEY_CURRENT_MODULE := "current_module";
+KEY_MODULE_ALIASES := "module_aliases";
+KEY_VARIABLES := "variables";
+KEY_DECLARED := "declared";
+KEY_DIAGNOSTICS := "diagnostics";
+KEY_WARN := "warn";
+KEY_MAX_FN_LINES := "max_fn_lines";
+KEY_MAX_FN_SYMBOLS := "max_fn_symbols";
+KEY_WARN_UNDOCUMENTED := "warn_undocumented";
+KEY_WARN_ALL_MODULES := "warn_all_modules";
+KEY_DEPTH := "depth";
+KEY_IN_FUNCTION := "in_function";
+KEY_CURRENT_FUNCTION := "current_function";
+KEY_CANONICAL_MODULE := "canonical_module";
+KEY_LOGICAL_MODULE := "logical_module";
+KEY_PATH := "path";
+KEY_NODE := "node";
+KEY_PROGRAM := "program";
+KEY_DECL_INDEX := "decl_index";
+KEY_OK := "ok";
+KEY_CHECKED := "checked";
+KEY_NAME := "name";
+KEY_KIND := "kind";
+KEY_SIGNATURE := "signature";
+KEY_INTRINSIC_KIND := "intrinsic_kind";
+KEY_DOC := "doc";
+KEY_TOKEN := "token";
+
+/// Create a fresh semantic checker state record.
+fn new_state(
+    module_exports,
+    entry_module,
+    warn,
+    max_fn_lines,
+    max_fn_symbols,
+    warn_undocumented,
+    warn_all_modules
+) {
+    state := map.new();
+    map.set(state, KEY_MODULE_EXPORTS, module_exports);
+    map.set(state, KEY_ENTRY_MODULE, entry_module);
+    map.set(state, KEY_CURRENT_MODULE, "");
+    map.set(state, KEY_MODULE_ALIASES, map.new());
+    map.set(state, KEY_VARIABLES, map.new());
+    map.set(state, KEY_DECLARED, map.new());
+    map.set(state, KEY_DIAGNOSTICS, list.new());
+    map.set(state, KEY_WARN, warn);
+    map.set(state, KEY_MAX_FN_LINES, max_fn_lines);
+    map.set(state, KEY_MAX_FN_SYMBOLS, max_fn_symbols);
+    map.set(state, KEY_WARN_UNDOCUMENTED, warn_undocumented);
+    map.set(state, KEY_WARN_ALL_MODULES, warn_all_modules);
+    map.set(state, KEY_DEPTH, 0);
+    map.set(state, KEY_IN_FUNCTION, false);
+    map.set(state, KEY_CURRENT_FUNCTION, 0);
+    return state;
+}
+
+/// Create a module-import alias info record.
+fn new_alias_info(canonical_module, spec_path, import_node) {
+    info := map.new();
+    map.set(info, KEY_CANONICAL_MODULE, canonical_module);
+    map.set(info, KEY_PATH, spec_path);
+    map.set(info, KEY_NODE, import_node);
+    return info;
+}
+
+/// Create a CheckedProgram record.
+fn new_checked(program, decl_index, diagnostics) {
+    checked := map.new();
+    map.set(checked, KEY_PROGRAM, program);
+    map.set(checked, KEY_DECL_INDEX, decl_index);
+    map.set(checked, KEY_DIAGNOSTICS, diagnostics);
+    return checked;
+}
+
+/// Create a check_program result record {ok, checked, diagnostics}.
+fn new_result(ok, checked, diagnostics) {
+    res := map.new();
+    map.set(res, KEY_OK, ok);
+    map.set(res, KEY_CHECKED, checked);
+    map.set(res, KEY_DIAGNOSTICS, diagnostics);
+    return res;
+}
+
+/// Create a structured hover record for check_hover_at.
+fn new_hover(name, kind, signature, intrinsic_kind, doc, canonical_module, logical_module, tok) {
+    hover := map.new();
+    map.set(hover, KEY_NAME, name);
+    map.set(hover, KEY_KIND, kind);
+    map.set(hover, KEY_SIGNATURE, signature);
+    map.set(hover, KEY_INTRINSIC_KIND, intrinsic_kind);
+    map.set(hover, KEY_DOC, doc);
+    map.set(hover, KEY_CANONICAL_MODULE, canonical_module);
+    map.set(hover, KEY_LOGICAL_MODULE, logical_module);
+    map.set(hover, KEY_TOKEN, tok);
+    return hover;
+}
+
+/// Return the diagnostics list on a checker state, CheckedProgram, or result.
+fn get_diagnostics(rec) {
+    return map.get(rec, KEY_DIAGNOSTICS);
+}
+
+/// Return whether warnings are enabled on a checker state.
+fn get_warn(state) {
+    return map.get(state, KEY_WARN);
+}
+
+/// Return max_fn_lines threshold on a checker state.
+fn get_max_fn_lines(state) {
+    return map.get(state, KEY_MAX_FN_LINES);
+}
+
+/// Return max_fn_symbols threshold on a checker state.
+fn get_max_fn_symbols(state) {
+    return map.get(state, KEY_MAX_FN_SYMBOLS);
+}
+
+/// Return whether undocumented-function warnings are enabled on a checker state.
+fn get_warn_undocumented(state) {
+    return map.get(state, KEY_WARN_UNDOCUMENTED);
+}
+
+/// Return whether warnings apply to imported modules as well as the entry module.
+fn get_warn_all_modules(state) {
+    return map.get(state, KEY_WARN_ALL_MODULES);
+}
+
+/// Return the module_exports table on a checker state.
+fn get_module_exports(state) {
+    return map.get(state, KEY_MODULE_EXPORTS);
+}
+
+/// Return the entry module canonical path on a checker state.
+fn get_entry_module(state) {
+    return map.get(state, KEY_ENTRY_MODULE);
+}
+
+/// Return the current module canonical path on a checker state.
+fn get_current_module(state) {
+    return map.get(state, KEY_CURRENT_MODULE);
+}
+
+/// Set the current module canonical path on a checker state.
+fn set_current_module(state, canonical) {
+    map.set(state, KEY_CURRENT_MODULE, canonical);
+    return 0;
+}
+
+/// Return the active module_aliases map on a checker state.
+fn get_module_aliases(state) {
+    return map.get(state, KEY_MODULE_ALIASES);
+}
+
+/// Set the active module_aliases map on a checker state.
+fn set_module_aliases(state, aliases) {
+    map.set(state, KEY_MODULE_ALIASES, aliases);
+    return 0;
+}
+
+/// Return the active lexical variables map on a checker state.
+fn get_variables(state) {
+    return map.get(state, KEY_VARIABLES);
+}
+
+/// Set the active lexical variables map on a checker state.
+fn set_variables(state, variables) {
+    map.set(state, KEY_VARIABLES, variables);
+    return 0;
+}
+
+/// Return the current block's declared-names map on a checker state.
+fn get_declared(state) {
+    return map.get(state, KEY_DECLARED);
+}
+
+/// Set the current block's declared-names map on a checker state.
+fn set_declared(state, declared) {
+    map.set(state, KEY_DECLARED, declared);
+    return 0;
+}
+
+/// Increment block nesting depth on a checker state.
+fn inc_depth(state) {
+    map.set(state, KEY_DEPTH, map.get(state, KEY_DEPTH) + 1);
+    return 0;
+}
+
+/// Decrement block nesting depth on a checker state.
+fn dec_depth(state) {
+    map.set(state, KEY_DEPTH, map.get(state, KEY_DEPTH) - 1);
+    return 0;
+}
+
+/// Return whether checking is currently inside a function body.
+fn is_in_function(state) {
+    return map.get(state, KEY_IN_FUNCTION);
+}
+
+/// Set whether checking is currently inside a function body.
+fn set_in_function(state, flag) {
+    map.set(state, KEY_IN_FUNCTION, flag);
+    return 0;
+}
+
+/// Return the current enclosing function AST node, or 0.
+fn get_current_function(state) {
+    return map.get(state, KEY_CURRENT_FUNCTION);
+}
+
+/// Set the current enclosing function AST node.
+fn set_current_function(state, fn_node) {
+    map.set(state, KEY_CURRENT_FUNCTION, fn_node);
+    return 0;
+}
+
+/// Return the canonical target module path from an AliasInfo record.
+fn get_alias_canonical(alias_info) {
+    return map.get(alias_info, KEY_CANONICAL_MODULE);
+}
+
+/// Return the import specifier path from an AliasInfo record.
+fn get_alias_path(alias_info) {
+    return map.get(alias_info, KEY_PATH);
+}
