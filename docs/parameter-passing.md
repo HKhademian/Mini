@@ -20,7 +20,7 @@ Text concatenation produces a result value; it does not edit existing text.
 This model is often called pass-by-sharing. Sharing a collection is distinct
 from passing a reference to the caller's variable slot.
 
-For example, using the proposed map API:
+For example, using the map API:
 
 ```mini
 fn change(items) {
@@ -36,8 +36,8 @@ result := change(original);
 ```
 
 The original map's name becomes `"shared"`; `result` is `"local"`. Assigning
-`items` to a new map does not replace `original`. These operations are available;
-the parameter-rebinding contract itself remains under review.
+`items` to a new map does not replace `original`. This pass-by-sharing rule is
+enforced identically across JavaScript, C11, and MiniVM.
 
 ## Target-independent representation
 
@@ -60,7 +60,7 @@ In particular, passing text need not copy its character storage. Its immutable
 behavior is separate from whether its storage is shared. Lists/maps preserve
 their identity across assignment, calls, and returns, without implicit cloning.
 
-Ordinary JavaScript parameters already provide the proposed behavior. Literals
+Ordinary JavaScript parameters directly provide this pass-by-sharing behavior. Literals
 need no compiler-created reference cell. Calls still pass values/handles and use
 ordinary call storage; this is not a guarantee that no bytes are copied or that
 the runtime never allocates.
@@ -114,9 +114,9 @@ introduced. Trailing omission is now accepted: a missing user argument is `0`
 and an extra argument is discarded, so parameter count is not a compile error.
 See the [language contract](language.md) for the accepted rule.
 
-## Review cases
+## Verification cases
 
-Pending cases under [cases/language](../cases/language/) cover:
+Active cases under [cases/language](../cases/language/) enforce this contract:
 
 - `028-001`: scalar parameter reassignment leaves the caller unchanged; literals
   and expressions work as ordinary arguments.
@@ -126,8 +126,5 @@ Pending cases under [cases/language](../cases/language/) cover:
   rebinding the parameter to a new map stays local.
 - `028-004`: list mutation is shared while parameter rebinding stays local.
 
-No new syntax or rejection rule is proposed. Existing arity and operand-kind
-rejections remain covered by their current cases. This proposal does not select
-collection element kinds, missing values, reserve behavior, or broader scope rules.
-Approval must be followed by verification and activation of the applicable cases;
-pending cases do not establish implementation support.
+All four cases run actively and pass identically across JavaScript, C11, and
+MiniVM.

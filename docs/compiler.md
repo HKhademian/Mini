@@ -25,9 +25,10 @@ An unconditional binding read that the C target can identify before its file run
 rejects at compile time. Conditionally executed reads are checked at runtime; a
 read that actually occurs before initialization fails the native program.
 Additional supported functions, collections, and host operations are described
-below. The
-[C target and embedding direction](c-target-and-embedding.md) tracks later
-increments; the script interpreter and embedding API are not implemented yet.
+below. See [C target and embedding design](c-target-and-embedding.md) and
+[Portable VM and C11 embedding](portable-vm-and-embedding.md) for the
+freestanding C11 runtime, 3-tier `MiniVM` runners, and multi-instance
+`libminivm` C API.
 
 ## Shared AST, MiniIR, and backends
 
@@ -64,7 +65,7 @@ in-process LSP, the formatter, and the browser playground:
   [`bytecode.mini`](../libs/compiler/bytecode.mini) +
   [`vm.mini`](../libs/compiler/vm.mini) (`MiniCode` / `MiniVM` with gas
   metering, resumable stepping, breakpoints, and 3 tree-shaken deployment tiers:
-  `tools/mini-eval.mini`, `tools/mini-ir-run.mini`, and `tools/minivm.mini`).
+  `tools/mini-run.mini`, `tools/mini-run-ir.mini`, and `tools/mini-run-vm.mini`).
 
 See [`parser.md`](parser.md), [`ast.md`](ast.md),
 [`mir-and-bytecode.md`](mir-and-bytecode.md),

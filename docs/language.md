@@ -1,8 +1,10 @@
-# mini language draft
+# mini language specification
 
 Status: accepted syntax and built-in contracts are documented below.
-[Compiler increments](compiler.md) advance one
-feature per atomic commit. Typing and other open rules remain undecided.
+New to mini? Start with the [Beginner's guide](beginners-guide.md) or the
+one-page [Quick reference](quick-reference.md). [Compiler increments](compiler.md)
+advance one feature per atomic commit. Static typing and other open rules remain
+undecided.
 
 Unspecified behavior is undecided. Bootstrap implementation choices, including
 numeric normalization, JSON output, map representation, helper lowering, and
@@ -60,8 +62,8 @@ Keep mini source well documented. Use `///` for file purpose and immediately
 above functions to explain their responsibility, inputs, returned value, and
 shared-state changes where relevant. Use `//` for non-obvious implementation
 decisions. Prefer useful explanations to repeating the code. Documentation
-comments remain in source for readers and future tools; `mini doc` is not yet
-implemented, and no documentation tags or extraction format are selected.
+comments are extracted directly by `mini doc` / `mini-document` and surfaced in
+LSP hover tooltips and the `/modules/` website reference.
 
 The [comment sample](../samples/basics/comments.mini) demonstrates both forms.
 

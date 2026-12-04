@@ -41,7 +41,7 @@ POSIX/OS-backed modules excluded automatically when `MINI_FREESTANDING` is defin
 
 ## 2. Building a Freestanding C11 Library (`--library`)
 
-Compile any `MiniRT`-only Mini program (including `tools/minivm.mini` or a game script) into an embeddable `.c` + `.h` pair with no `main()` function:
+Compile any `MiniRT`-only Mini program (including `tools/mini-run-vm.mini` or a game script) into an embeddable `.c` + `.h` pair with no `main()` function:
 
 ```text
 # Emit demo.c and demo.h (exports mini_run_program + mini_arena_reset)
@@ -99,21 +99,21 @@ Instead of AOT-compiling every script to C11, Mini ships three self-hosted porta
 ### Running Each Tier
 
 ```text
-# Build Tier 3 MiniVM once as a native C11 binary
-./bin/mini compile --target c tools/minivm.mini /tmp/minivm.c
-cc -std=c11 -O3 /tmp/minivm.c -o /tmp/minivm
+# Build Tier 3 mini-run-vm once as a native C11 binary
+./bin/mini compile --target c tools/mini-run-vm.mini /tmp/mini-run-vm.c
+cc -std=c11 -O3 /tmp/mini-run-vm.c -o /tmp/mini-run-vm
 
 # Precompile a Mini script into a tiny portable .mico payload (224 B for fibonacci)
 ./bin/mini compile --dump-code --binary /tmp/fib.mico samples/programs/fibonacci.mini
 
-# Execute the portable .mico payload on MiniVM (with optional --gas N instruction budget)
-/tmp/minivm < /tmp/fib.mico
-/tmp/minivm --gas 50000 < /tmp/fib.mico
+# Execute the portable .mico payload on Tier 3 (with optional --gas N instruction budget)
+/tmp/mini-run-vm < /tmp/fib.mico
+/tmp/mini-run-vm --gas 50000 < /tmp/fib.mico
 
 # Or execute MiniIR JSON via Tier 2
-./bin/mini compile --target c tools/mini-ir-run.mini /tmp/mini-ir-run.c
-cc -std=c11 -O3 /tmp/mini-ir-run.c -o /tmp/mini-ir-run
-./bin/mini compile --dump-ir --json samples/programs/fibonacci.mini | /tmp/mini-ir-run --gas 50000
+./bin/mini compile --target c tools/mini-run-ir.mini /tmp/mini-run-ir.c
+cc -std=c11 -O3 /tmp/mini-run-ir.c -o /tmp/mini-run-ir
+./bin/mini compile --dump-ir --json samples/programs/fibonacci.mini | /tmp/mini-run-ir --gas 50000
 ```
 
 ### Gas Metering, Resumable Stepping, and Breakpoints (`libs/compiler/vm.mini`)
@@ -122,7 +122,7 @@ cc -std=c11 -O3 /tmp/mini-ir-run.c -o /tmp/mini-ir-run
 - **`minivm_init(module, args, options)`**: Initializes a VM instance with optional `gas_limit` (`>= 0`, or `-1` unlimited), `breakpoints` (map of `"<fn_idx>:<pc>" -> true`), `trap_errors` (`true` returns structured `{ status: "error", error }` instead of panicking), and `host_dispatch`.
 - **`minivm_step(vm, max_steps)` / `minivm_step_once(vm)`**: Advances execution by up to `max_steps` bytecode instructions, returning `{ status: "running" | "halted" | "gas_exhausted" | "breakpoint" | "error", steps_executed, ... }` so hosts can interleave script execution with frame rendering or UI ticks.
 - **`minivm_snapshot(vm)`**: Returns an inspectable debugger frame containing `{ status, fn_name, fn_idx, pc, stack, locals, call_depth, steps, gas_remaining, error }`.
-- **CLI `--gas N`:** Supported across `tools/minivm.mini`, `tools/mini-ir-run.mini`, `tools/mini-eval.mini`, and `./bin/mini repl --gas N` — exiting with code `124` and a structured diagnostic when a script exceeds its instruction budget.
+- **CLI `--gas N`:** Supported across `mini run` (`tools/mini-run.mini`), `mini run --ir` (`tools/mini-run-ir.mini`), `mini run --vm` (`tools/mini-run-vm.mini`), and `./bin/mini repl --gas N` — exiting with code `124` and a structured diagnostic when a script exceeds its instruction budget.
 
 ---
 
@@ -143,7 +143,7 @@ For game engines, plugin hosts, or multi-tenant runtimes that need **multiple in
   --export-fn vm_api_get_global \
   --export-fn vm_api_set_global \
   --export-fn vm_api_status \
-  tools/libminivm.mini libminivm.c
+  embed/libminivm.mini libminivm.c
 
 # Compile freestanding + multi-instance (zero libc, zero mutable globals)
 cc -std=c11 -O3 -Wall -Wextra -Werror -ffreestanding -DMINI_FREESTANDING -DMINI_MULTI_INSTANCE -c libminivm.c -o libminivm.o

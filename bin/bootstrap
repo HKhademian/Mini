@@ -1421,6 +1421,9 @@ function parser_prepare_tokens(raw_tokens = 0) {
     let code_tokens = list_new();
     let docs_before = map_new();
     let pending = list_new();
+    let file_doc = list_new();
+    let before_first_code = true;
+    let saw_plain_comment = false;
     let index = 0;
     let total = (raw_tokens).length;
     while ((index < total)) {
@@ -1432,6 +1435,22 @@ function parser_prepare_tokens(raw_tokens = 0) {
                 let prose = text_trim(text_slice(comment_text, 3, text_length(comment_text)));
                 list_push_back(pending, prose);
             } else {
+                let $sc13$13 = false;
+                if (before_first_code) {
+                    $sc13$13 = (!saw_plain_comment);
+                }
+                let $sc14$14 = false;
+                if ($sc13$13) {
+                    $sc14$14 = ((pending).length > 0);
+                }
+                let $sc15$15 = false;
+                if ($sc14$14) {
+                    $sc15$15 = ((file_doc).length === 0);
+                }
+                if ($sc15$15) {
+                    file_doc = pending;
+                }
+                saw_plain_comment = true;
                 pending = list_new();
             }
         } else {
@@ -1440,6 +1459,9 @@ function parser_prepare_tokens(raw_tokens = 0) {
                 map_set(docs_before, number_to_text(code_index), pending);
                 pending = list_new();
             }
+            if ((kind !== "shebang")) {
+                before_first_code = false;
+            }
             list_push_back(code_tokens, token);
         }
         index = (index + 1);
@@ -1447,6 +1469,7 @@ function parser_prepare_tokens(raw_tokens = 0) {
     let prepared = map_new();
     map_set(prepared, "tokens", code_tokens);
     map_set(prepared, "docs_before", docs_before);
+    map_set(prepared, "file_doc", file_doc);
     return prepared;
 }
 function parser_docs_at(parser = 0, index = 0) {
@@ -2051,7 +2074,7 @@ function parser_parse_file(raw_tokens = 0, source_name = 0) {
     }
     let body = list_new();
     let imports = list_new();
-    let module_doc = list_new();
+    let module_doc = map_get(prepared, "file_doc");
     let first_item = true;
     while ((map_get(parser_token(parser), "kind") !== "eof")) {
         let before_pos = map_get(parser, "position");
@@ -2059,19 +2082,23 @@ function parser_parse_file(raw_tokens = 0, source_name = 0) {
         if ((stmt !== 0)) {
             let $sc14$14 = false;
             if (first_item) {
-                let $t15$15 = map_get(stmt, "node_kind");
-                $sc14$14 = ($t15$15 === $mini_global($init_5, AST_IMPORT, "AST_IMPORT"));
+                $sc14$14 = ((module_doc).length === 0);
             }
-            let $sc16$16 = false;
+            let $sc15$15 = false;
             if ($sc14$14) {
-                $sc16$16 = ((map_get(stmt, "doc")).length > 0);
+                let $t16$16 = map_get(stmt, "node_kind");
+                $sc15$15 = ($t16$16 === $mini_global($init_5, AST_IMPORT, "AST_IMPORT"));
             }
-            if ($sc16$16) {
+            let $sc17$17 = false;
+            if ($sc15$15) {
+                $sc17$17 = ((map_get(stmt, "doc")).length > 0);
+            }
+            if ($sc17$17) {
                 module_doc = map_get(stmt, "doc");
             }
             first_item = false;
-            let $t17$17 = map_get(stmt, "node_kind");
-            if (($t17$17 === $mini_global($init_5, AST_IMPORT, "AST_IMPORT"))) {
+            let $t18$18 = map_get(stmt, "node_kind");
+            if (($t18$18 === $mini_global($init_5, AST_IMPORT, "AST_IMPORT"))) {
                 list_push_back(imports, stmt);
             }
             list_push_back(body, stmt);

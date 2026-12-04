@@ -14,6 +14,9 @@ fn parser_prepare_tokens(raw_tokens) {
     code_tokens := list_new();
     docs_before := map_new();
     pending := list_new();
+    file_doc := list_new();
+    before_first_code := true;
+    saw_plain_comment := false;
     index := 0;
     total := list_length(raw_tokens);
     while index < total {
@@ -25,6 +28,10 @@ fn parser_prepare_tokens(raw_tokens) {
                 prose := text_trim(text_slice(comment_text, 3, text_length(comment_text)));
                 list_push_back(pending, prose);
             } else {
+                if before_first_code && !saw_plain_comment && list_length(pending) > 0 && list_length(file_doc) == 0 {
+                    file_doc = pending;
+                }
+                saw_plain_comment = true;
                 pending = list_new();
             }
         } else {
@@ -33,6 +40,9 @@ fn parser_prepare_tokens(raw_tokens) {
                 map_set(docs_before, number_to_text(code_index), pending);
                 pending = list_new();
             }
+            if kind != "shebang" {
+                before_first_code = false;
+            }
             list_push_back(code_tokens, token);
         }
         index = index + 1;
@@ -40,6 +50,7 @@ fn parser_prepare_tokens(raw_tokens) {
     prepared := map_new();
     map_set(prepared, "tokens", code_tokens);
     map_set(prepared, "docs_before", docs_before);
+    map_set(prepared, "file_doc", file_doc);
     return prepared;
 }
 
@@ -577,14 +588,15 @@ fn parser_parse_file(raw_tokens, source_name) {
 
     body := list_new();
     imports := list_new();
-    module_doc := list_new();
+    module_doc := map_get(prepared, "file_doc");
     first_item := true;
 
     while map_get(parser_token(parser), "kind") != "eof" {
         before_pos := map_get(parser, "position");
         stmt := parser_statement(parser);
         if stmt != 0 {
-            if first_item && map_get(stmt, "node_kind") == AST_IMPORT && list_length(map_get(stmt, "doc")) > 0 {
+            if first_item && list_length(module_doc) == 0 && map_get(stmt, "node_kind") == AST_IMPORT
+                && list_length(map_get(stmt, "doc")) > 0 {
                 module_doc = map_get(stmt, "doc");
             }
             first_item = false;

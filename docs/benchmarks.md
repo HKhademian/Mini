@@ -52,9 +52,9 @@ Key gains:
 |---|---:|---:|---:|---:|
 | **Minimal AOT C11 (`hello.mini`, demand `MiniRT`)** | **49 KB** | **51.7 KB** | — | **~1.5 ms** |
 | **AOT C11** (`emit-c`, `fibonacci.mini`) | ~70 KB | ~85–106 KB | — | **1.6–2.1 ms** |
-| **Tier 3 — `MiniVM`** (`tools/minivm.mini`, freestanding + gas/step) | 563 KB | **174 KB** (−23% vs. 227 KB) | **224 B** (`.mico`) | **3.5 ms** |
-| **Tier 2 — `MiniIR Runner`** (`tools/mini-ir-run.mini`, freestanding) | 610 KB | ~227 KB | 4,612 B (`.mir.json`) | **4.3 ms** |
-| **Tier 1 — `MiniEval`** (`tools/mini-eval.mini`) | 1,444 KB | ~546 KB | source (`.mini`) | **13.9 ms** |
+| **Tier 3 — `mini-run-vm`** (`tools/mini-run-vm.mini`, freestanding + gas/step) | 563 KB | **174 KB** (−23% vs. 227 KB) | **224 B** (`.mico`) | **3.5 ms** |
+| **Tier 2 — `mini-run-ir`** (`tools/mini-run-ir.mini`, freestanding) | 610 KB | ~227 KB | 4,612 B (`.mir.json`) | **4.3 ms** |
+| **Tier 1 — `mini-run`** (`tools/mini-run.mini`, hosted `MiniSTD`) | 1,444 KB | ~546 KB | source (`.mini`) | **13.9 ms** |
 
 ---
 
@@ -72,8 +72,8 @@ Key gains:
 | `tooling.verify` (11 scenarios) | 8.91 s | **3.52 s** | **2.5× faster** |
 | Standalone `./bin/mini test` (606 scenarios, **0 pending**) | ~75 s | **~36 s** | **2.1× faster** |
 | `Run native bootstrap` (`c-bootstrap.ts`) | 4.61 s | **2.30 s** | **2.0× faster** |
-| `node tools/c-bootstrap.ts --fast` (`-O3`, 4-way SHA-256) | 27.06 s | **~21 s** | **−6 s** (demand `MiniRT` + `-O3`) |
-| Full `node tools/c-bootstrap.ts` (1,204 scenarios + 4-way matrix) | 194.0 s (`18bf45d`) / 143.1 s (`2148883`) | **73.80 s** | **2.6× faster** vs. `18bf45d` (C workers `52.74 s` beat JS `53.71 s`) |
+| `node tools/dev/c-bootstrap.ts --fast` (`-O3`, 4-way SHA-256) | 27.06 s | **~21 s** | **−6 s** (demand `MiniRT` + `-O3`) |
+| Full `node tools/dev/c-bootstrap.ts` (1,204 scenarios + 4-way matrix) | 194.0 s (`18bf45d`) / 143.1 s (`2148883`) | **73.80 s** | **2.6× faster** vs. `18bf45d` (C workers `52.74 s` beat JS `53.71 s`) |
 
 ---
 
@@ -104,8 +104,8 @@ Micro-benchmarks in [`test/performance/runtime-performance.ts`](../test/performa
 ./bin/mini check
 ./bin/mini test
 ./bin/mini test --unit
-node tools/c-bootstrap.ts --fast
-node tools/c-bootstrap.ts
+node tools/dev/c-bootstrap.ts --fast
+node tools/dev/c-bootstrap.ts
 node --test test/embed.test.ts test/freestanding.test.ts test/tiers.test.ts test/project.test.ts test/lang-server.test.ts test/native-cli.test.ts test/doc-help.test.ts test/site-links.test.ts test/site-groups.test.ts
 node test/performance/application-performance.ts .cache/app-perf.json
 node test/performance/runtime-performance.ts .cache/runtime-perf.json

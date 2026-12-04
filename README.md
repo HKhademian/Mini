@@ -71,6 +71,7 @@ mini is alpha software, intended as a clean foundation to use or extend. Read
 - [Samples](samples/README.md): curated runnable programs and interactive canvas/audio games.
 
 ### Language & tooling reference
+- [Quick reference](docs/quick-reference.md): one-page syntax, operators, collection defaults, CLI flags, and `mini://` cheatsheet.
 - [Language specification](docs/language.md): normative syntax, operators, and built-in contracts.
 - [Parameter passing](docs/parameter-passing.md): accepted call-by-sharing contract across JS, C11, and MiniVM.
 - [Common functions](docs/functions.md): standard library organization (`libs/core`, `libs/util`, `libs/extra`) and `mini doc`.

@@ -321,16 +321,13 @@ Built-ins may lower directly to Node operations through small host adapters.
 Those adapters provide primitives, not a handwritten compiler implementation.
 The generated compiler must still run with Node alone.
 
-Functions expressible using existing language features and primitives can live
-in a standard library instead of adding syntax or compiler special cases.
-Prefer mini implementations where practical. No module/import syntax or
-standard-library API is selected yet.
+Functions expressible using existing language features and primitives live in
+mini's public standard library under `libs/` (`libs/core/`, `libs/util/`, and
+`libs/extra/`) rather than adding syntax or compiler special cases. Run
+`mini doc` (or browse `/modules/` on the website) to inspect every exported
+module, signature, and `///` documentation block.
 
-Standard-library source belongs under `std/`, with mini code in `.mini` files.
-Keep library verification manifests and streams under `cases/`. Create `std/`
-when its first implementation is added; do not add empty scaffolding.
-
-If a standard library is introduced, it has an independent `std` version and
-`std-vGROUP-vPRODUCT` release tags. Its version remains `null` until implemented and
-assigned. A compiler using it must ship the matching library source and include
-the required code in its generated bootstrap.
+Keep library verification manifests and streams under `cases/` and `test/`. If a
+separate `std` release stream is later assigned in `config/versions.json`, it
+uses `std-vGROUP-vPRODUCT` release tags; until then, `libs/` ships directly with
+every compiler distribution and native CLI bundle.

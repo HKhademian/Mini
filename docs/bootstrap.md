@@ -28,8 +28,8 @@ Code extension to `dist/rebuild/mini-GROUP-vVERSION.vsix`.
 To verify the parallel C bootstrap on a supported POSIX host with a C11 compiler:
 
 ```text
-node tools/c-bootstrap.ts
-node tools/c-bootstrap.ts --fast   # skip full test suite (~8 s C fixed-point check)
+node tools/dev/c-bootstrap.ts
+node tools/dev/c-bootstrap.ts --fast   # skip full test suite (~21 s C fixed-point check)
 ```
 
 The command copies the checkout to a temporary workspace, compiles the native
@@ -37,7 +37,7 @@ compiler with `-O3`, compares the JS and C compiler generations (using the same
 C output basename), runs the full test driver through JS and native workers, and
 builds and runs the native bootstrap.
 It prints the generated C source SHA-256 and retains the workspace on failure.
-The JS bootstrap remains the active compiler. `node tools/c-bootstrap.ts
+The JS bootstrap remains the active compiler. `node tools/dev/c-bootstrap.ts
 --test-comparison` checks that the byte comparison rejects a mismatch.
 
 `dist/` and generated `bin/` entries are ignored by Git. CI bootstraps before

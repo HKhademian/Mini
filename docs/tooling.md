@@ -1,20 +1,76 @@
-# Tooling direction
+# Tooling guide and architecture
 
-Status: source checking, single-file formatting, and language-server diagnostics
-and formatting are implemented. Document and help commands remain future and are
-not implemented, installed aliases, or assigned release versions. Their initial
-input/output contracts and focused cases accompany each implementation. They do
-not add language syntax.
+Status: all developer CLI tools are implemented in mini and ship identically in
+both JavaScript (`dist/*.js`) and zero-Node native C11 bundles
+(`mini build --native`).
 
-Existing tools cover compilation, checking, single-file formatting, language-server
-diagnostics and formatting, cases, bootstrap verification, benchmarks, and
-releases. See the [README](../README.md) for current commands. The CLI provides
-basic usage through `mini --help`; the editor has syntax highlighting and
-pairing, and can connect to the standalone language server.
-The `mini` dispatcher forwards command arguments to the owning tool. Each tool
-consumes its own options and passes remaining program arguments onward. The
-compile adapter also supplies a default output path and sets executable mode
-for generated scripts with a shebang.
+Mini's tooling follows a **`cargo`/`rustup`-style layered architecture**:
+1. **Top-level router & environment discovery (`mini`):** Discovers `mini.json`,
+   standard library roots (`libs/`, `MINI_STDLIB_DIR`, `--stdlib`, `<exec_dir>/../libs`),
+   named `--pkg` packages, native vs. Node execution mode, and component
+   versions, then forwards subcommands cleanly.
+2. **Unified 3-tier execution family (`mini-run`, `mini-run-ir`, `mini-run-vm`):**
+   Consistent execution commands with `--gas N` budgets and zero legacy
+   temp-file JS wrappers.
+3. **Single-purpose user developer tools (`tools/`):** `compile`, `check-source`,
+   `format`, `new`, `repl`, `doc`, `help`, and `lang-server`.
+4. **C11 embedding entry point (`embed/`) & repo-maintainer scripts (`tools/dev/`):**
+   Cleanly separated from end-user CLI tools so repo plumbing (`check-repo`,
+   `site-docs`, `bootstrap`, `build`, `verify`, `bench`, `release`, `ci`) never
+   clashes with end-user commands (`check`, `doc`, `help`).
+
+---
+
+## Complete tool inventory
+
+### 1. User developer toolchain (`tools/`)
+
+Every file directly under `tools/` is a single-purpose user-facing entry point
+(plus [`tools/mini-tools.json`](../tools/mini-tools.json)). All 12 ship in
+`mini build --native`:
+
+| Source | Command / Aliases | Implementation library | Role & why it exists separately |
+|---|---|---|---|
+| [`tools/mini.mini`](../tools/mini.mini) | `mini` (router) | [`libs/tools/mini.mini`](../libs/tools/mini.mini) | Top-level CLI router, version/project discovery, and native vs. Node dispatch. |
+| [`tools/compiler.mini`](../tools/compiler.mini) | `mini compile`, `mini-compile`, `minic` | `libs/compiler/*` | Self-hosted compiler (`--target js\|c`, `--library`, `--export-fn`, `--dump-*`, `--export-docs`). |
+| [`tools/mini-run.mini`](../tools/mini-run.mini) | `mini run`, `mini-run` | [`libs/compiler/vm.mini`](../libs/compiler/vm.mini) + [`vm-host-std.mini`](../libs/compiler/vm-host-std.mini) | **Tier 1** hosted runner: compiles `.mini` → `.mico` in-process and runs on `MiniVM` with full `MiniSTD` (`file_*`, `path_*`, `process_*`) and `--gas N`. |
+| [`tools/mini-run-ir.mini`](../tools/mini-run-ir.mini) | `mini run --ir`, `mini-run-ir` | [`libs/compiler/mir.mini`](../libs/compiler/mir.mini) + [`vm.mini`](../libs/compiler/vm.mini) | **Tier 2** freestanding `MiniRT`-only runner executing `.mir.json` from stdin. |
+| [`tools/mini-run-vm.mini`](../tools/mini-run-vm.mini) | `mini run --vm`, `mini-run-vm` | [`libs/compiler/bytecode.mini`](../libs/compiler/bytecode.mini) + [`vm.mini`](../libs/compiler/vm.mini) | **Tier 3** freestanding `MiniRT`-only bytecode VM executing `.mico` from stdin (also bundled into the browser Playground stepper). |
+| [`tools/check-source.mini`](../tools/check-source.mini) | `mini check SRC`, `mini-check SRC` | `libs/compiler/*` | Fast end-user single-file / stdin / `mini.json` checker (zero repo/git/TypeScript dependencies). |
+| [`tools/format.mini`](../tools/format.mini) | `mini fmt`, `mini-format` | [`libs/tools/format.mini`](../libs/tools/format.mini) | Canonical 120-column formatter (`--write`, `--check`, stdin `-`). |
+| [`tools/new.mini`](../tools/new.mini) | `mini new NAME` | [`libs/compiler/project-config.mini`](../libs/compiler/project-config.mini) | Scaffolds standalone `mini.json` projects (`src/main.mini`, `test/main.test.mini`). |
+| [`tools/repl.mini`](../tools/repl.mini) | `mini repl [--gas N]` | `libs/compiler/*` | Interactive `MiniVM` REPL with persistent bindings/functions, `:ir`, `:code`, `:gas`, `:reset`. |
+| [`tools/doc.mini`](../tools/doc.mini) | `mini doc`, `mini-document` | [`libs/tools/doc.mini`](../libs/tools/doc.mini) | Deterministic plain-text & `--json` reference generator from `///` comments. |
+| [`tools/help.mini`](../tools/help.mini) | `mini help`, `mini-help` | [`libs/tools/doc.mini`](../libs/tools/doc.mini) | Offline topic lookup over CLI commands, `docs/*.md` guides/sections, and stdlib symbols. |
+| [`tools/lang-server.mini`](../tools/lang-server.mini) | `mini lsp`, `mini-lang-server` | [`libs/tools/lang-server.mini`](../libs/tools/lang-server.mini) | Multi-file LSP 3.17 server over stdio (hover, go-to-def, `documentSymbol`, `references`, formatting). |
+
+### 2. C11 embedding surface (`embed/`)
+
+| Source | Role |
+|---|---|
+| [`embed/libminivm.mini`](../embed/libminivm.mini) | Freestanding multi-instance C11 `--library` entry point exporting `vm_api_*` functions. |
+| [`embed/minivm.h`](../embed/minivm.h) | Single-header zero-global C11 embedding facade (`mini_vm_init`, `mini_vm_register`, `mini_vm_load_mico`, `mini_vm_call`, `mini_vm_step`, `mini_vm_reset`, `mini_vm_destroy`). |
+
+### 3. Repository maintainer, CI & website plumbing (`tools/dev/`)
+
+Scripts under `tools/dev/` maintain, verify, benchmark, package, and publish the
+Mini repository itself (distinct from end-user developer tools):
+
+| Source | Command / Invoker | Implementation library | Role |
+|---|---|---|---|
+| [`tools/dev/bootstrap.mini`](../tools/dev/bootstrap.mini) | `./bin/bootstrap` | [`libs/tools/bootstrap.mini`](../libs/tools/bootstrap.mini) | Zero-setup bootstrapper: compiles `tools/compiler.mini` → `dist/compile.js`, then builds manifest tools and `bin/` launchers. |
+| [`tools/dev/build.mini`](../tools/dev/build.mini) | `mini build [--check \| --native]` | [`libs/tools/build.mini`](../libs/tools/build.mini) | Regenerates or verifies `mini-tools.json` JS artifacts, or compiles the zero-Node C11 native CLI bundle. |
+| [`tools/dev/check-repo.mini`](../tools/dev/check-repo.mini) | `mini check [--docs]` (in repo) | [`libs/tools/check.mini`](../libs/tools/check.mini) | Repo-wide check: `tsc`, `build --check`, seed match, versions, cases, docs, `mini://` links, portable paths, and bootstrap fixed point. |
+| [`tools/dev/site-docs.mini`](../tools/dev/site-docs.mini) | `node dist/site-docs.js ...` | [`libs/tools/links.mini`](../libs/tools/links.mini) + [`docs.mini`](../libs/tools/docs.mini) | Website & link-checker plumbing (`index`, `resolve`, `check-links`, `render`) consumed by [`site/build.ts`](../site/build.ts). |
+| [`tools/dev/test.mini`](../tools/dev/test.mini) | `mini test [--unit]`, `mini-test` | [`libs/tools/test.mini`](../libs/tools/test.mini) | Runs language/tooling JSON cases and `--unit` tests (delegates parallel execution to `test-pool.ts`). |
+| [`tools/dev/verify.mini`](../tools/dev/verify.mini) | `mini verify`, `mini-verify` | [`libs/tools/verify.mini`](../libs/tools/verify.mini) | 4-generation JS bootstrap fixed-point and case verifier. |
+| [`tools/dev/bench.mini`](../tools/dev/bench.mini) | `mini bench`, `mini-bench` | [`libs/tools/bench.mini`](../libs/tools/bench.mini) | Case-based timing benchmark harness. |
+| [`tools/dev/release.mini`](../tools/dev/release.mini) | `mini release`, `mini-release` | [`libs/tools/release.mini`](../libs/tools/release.mini) | Packages clean committed revisions into tarballs, VSIX, `RELEASE.json`, release notes, and `SHA256SUMS`. |
+| [`tools/dev/ci.mini`](../tools/dev/ci.mini) | `shell: node dist/ci.js {0}` | [`libs/tools/ci.mini`](../libs/tools/ci.mini) | GitHub Actions workflow task runner (`install`, `check`, `test`, `bench`, `package`, `publish`). |
+| [`tools/dev/test-pool.ts`](../tools/dev/test-pool.ts) | Spawned by `dist/test.js` | Node TypeScript | Non-blocking parallel worker pool with bounded heavy-release concurrency (`maxHeavy`). |
+| [`tools/dev/c-bootstrap.ts`](../tools/dev/c-bootstrap.ts) | `node tools/dev/c-bootstrap.ts` | Node TypeScript | 4-way cross-compiler C11 `-O3` fixed-point verifier (`JS→JS == JS→C == C→JS == C→C`). |
+
+---
 
 ## Command contracts
 
@@ -303,40 +359,21 @@ tool differs. A generated tool is self-contained and runs with Node alone.
 
 ## Implementation boundaries
 
-Self-hosting remains a requirement for the compiler path only. These tools may
-start and remain in direct Node TypeScript. A language server's protocol code,
-for example, need not be expressible in the first mini subset.
+All user-facing developer tools and nearly all repository tools are self-hosted
+in mini, importing the shared v2 compiler libraries (`libs/compiler/*`) directly
+in-process rather than spawning subprocesses for parsing, checking, formatting,
+or hover/definition queries. Only two async/cross-toolchain orchestration
+harnesses remain in Node TypeScript ([`tools/dev/test-pool.ts`](../tools/dev/test-pool.ts)
+and [`tools/dev/c-bootstrap.ts`](../tools/dev/c-bootstrap.ts)).
 
-After bootstrap replacement, authoritative parsing, checking, and emission
-behavior must live in mini. Tool integration reuses that behavior through the
-active compiler's `tokens --comments` and `compile` commands; the language server
-does not import handwritten compiler modules. Common-function signatures for
-hover and completion come from declarations in `libs/core`.
-The compiler parser now returns a shared AST with source spans and semantic
-kinds; the JavaScript emitter consumes it. AST dumps and LSP analysis can use
-the same representation. A formatter also needs source text and token/trivia
-because the AST does not encode comments or whitespace. No persistent compiler
-service is implied by this shared representation.
+Follow the established layout:
+- `bin/` — generated extensionless launchers (`bin/bootstrap` is the only tracked seed)
+- `tools/` — end-user developer CLI entry points + `mini-tools.json`
+- `tools/dev/` — repository maintenance, CI, and website plumbing scripts
+- `embed/` — multi-instance C11 embedding header (`minivm.h`) and library entry point (`libminivm.mini`)
+- `libs/` — reusable mini libraries (`core/`, `util/`, `extra/`, `compiler/`, `tools/`)
+- `cases/` & `test/` — verification cases, unit tests, and integration tests
 
-Follow the existing layout: extensionless Node commands in `bin/`, tool
-implementations in `tools/`, mini library source in `std/` when introduced, and
-verification sources/manifests/streams in `cases/`. Create files and directories
-when implementation begins, without empty placeholders.
-
-Each tool gets its own version stream and annotated release tags when it has a
-verified implementation. Future stream names must be registered in the version
-registry, release selector, packaging, and checks together; this guide does not
-reserve working tags or change the registry. The dispatcher changes under its
-own CLI version. See [versioning](versioning.md) and [releases](releases.md).
-
-The [version inventory](versioning.md#current-inventory) also records proposed
-stream names. The browser playground is implemented in the showcase under
-`site/`; its `play` product stream and version remain unassigned. It pins the
-compiler/language/library selection used by shared programs. Docs and help
-content identify the versions they describe separately from the tools that
-generate or present them.
-
-Implement and verify each tool independently. Useful initial checks are formatter
-idempotence and unchanged execution, exact generated documentation/help output,
-and a small language-server session with edited source and updated diagnostics.
-Tool changes must preserve the [bootstrap fixed point](bootstrap.md).
+Each versioned product stream uses grouped release tags (`COMPONENT-vGROUP-vPRODUCT`).
+See [versioning](versioning.md), [releases](releases.md), and the
+[bootstrap fixed point](bootstrap.md).
