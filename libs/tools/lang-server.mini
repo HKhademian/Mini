@@ -17,6 +17,7 @@ import "util/list";
 import "compiler/diagnostic";
 import "compiler/lexer";
 import "compiler/modules";
+import "compiler/project-config";
 import "compiler/check";
 import "util/result";
 import "./format";
@@ -155,18 +156,25 @@ fn lsp_uri_to_path(uri) {
     return uri;
 }
 
+LSP_MODULE_CACHE := modules_cache_new();
+
 /// Analyze one document completely in-process using the compiler frontend (zero subprocesses).
+/// Uses the shared early-cutoff AST cache (`LSP_MODULE_CACHE`) to skip unchanged imports.
 fn lsp_analyze(text, name) {
-    root := lsp_root();
     lexed := lex_tokenize_opts(text, name, true, false);
     tokens := map_get(lexed, "tokens");
     sources := map_new();
     entry := lsp_uri_to_path(name);
     map_set(sources, entry, text);
     map_set(sources, path_normalize(entry), text);
+    disc := project_discover_dir("", entry);
+    mf := project_load_manifest(disc);
     opts := map_new();
     map_set(opts, "read_disk", true);
-    map_set(opts, "libs_root", path_join(root, "libs"));
+    map_set(opts, "libs_root", project_resolve_stdlib(""));
+    map_set(opts, "extra_libs", map_get(mf, "libs"));
+    map_set(opts, "pkg_roots", map_get(mf, "packages"));
+    map_set(opts, "module_cache", LSP_MODULE_CACHE);
     map_set(opts, "display_name", name);
     loaded := modules_load(entry, sources, opts);
     diagnostics := list_copy(map_get(loaded, "diagnostics"));
@@ -185,6 +193,18 @@ fn lsp_analyze(text, name) {
     map_set(result, "tokens", tokens);
     map_set(result, "diagnostics", diagnostics);
     return result;
+}
+
+/// Return cached analysis outcome for an open document when text is unchanged.
+fn lsp_analyze_document(document, uri) {
+    text := map_get(document, "text");
+    if map_has(document, "cached_text") && map_get(document, "cached_text") == text && map_has(document, "cached_outcome") {
+        return map_get(document, "cached_outcome");
+    }
+    outcome := lsp_analyze(text, uri);
+    map_set(document, "cached_text", text);
+    map_set(document, "cached_outcome", outcome);
+    return outcome;
 }
 
 /// Return whether a token is a comment.
@@ -526,7 +546,7 @@ fn lsp_diagnose(documents, uri, text, version) {
     if !value_is_map(document) || map_get(document, "version") != version {
         return 0;
     }
-    outcome := lsp_analyze(text, uri);
+    outcome := lsp_analyze_document(document, uri);
     if map_get(map_get(documents, uri), "version") != version {
         return 0;
     }
@@ -559,7 +579,7 @@ fn lsp_formatting(documents, params) {
         return "null";
     }
     text := map_get(document, "text");
-    outcome := lsp_analyze(text, uri);
+    outcome := lsp_analyze_document(document, uri);
     if list_length(map_get(outcome, "diagnostics")) > 0 {
         return "null";
     }
@@ -593,7 +613,7 @@ fn lsp_hover_reply(documents, params) {
         return "null";
     }
     text := map_get(document, "text");
-    outcome := lsp_analyze(text, map_get(text_document, "uri"));
+    outcome := lsp_analyze_document(document, map_get(text_document, "uri"));
     hover := lsp_hover(map_get(outcome, "tokens"), lsp_offset_at(text, position));
     if hover == 0 {
         return "null";
@@ -613,7 +633,7 @@ fn lsp_completion_reply(documents, params) {
         return "{\"isIncomplete\":false,\"items\":[]}";
     }
     text := map_get(document, "text");
-    outcome := lsp_analyze(text, map_get(text_document, "uri"));
+    outcome := lsp_analyze_document(document, map_get(text_document, "uri"));
     reply := map_new();
     map_set(reply, "isIncomplete", false);
     map_set(
@@ -636,7 +656,7 @@ fn lsp_definition_reply(documents, params) {
         return "null";
     }
     text := map_get(document, "text");
-    outcome := lsp_analyze(text, map_get(text_document, "uri"));
+    outcome := lsp_analyze_document(document, map_get(text_document, "uri"));
     declaration := lsp_definition(map_get(outcome, "tokens"), lsp_offset_at(text, position));
     if declaration == 0 {
         return "null";

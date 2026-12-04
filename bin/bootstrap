@@ -2309,6 +2309,37 @@ function modules_parameter_names(node = 0) {
     }
     return names;
 }
+function modules_export_signature(ast_mod = 0) {
+    let parts = list_new();
+    let imports = map_get(ast_mod, "imports");
+    let i = 0;
+    while ((i < (imports).length)) {
+        list_push_back(parts, ("imp:" + map_get(list_get(imports, i), "path")));
+        i = (i + 1);
+    }
+    let body = map_get(ast_mod, "body");
+    let j = 0;
+    while ((j < (body).length)) {
+        let stmt = list_get(body, j);
+        let kind = map_get(stmt, "node_kind");
+        if ((kind === $mini_global($init_7, AST_FUNCTION, "AST_FUNCTION"))) {
+            let ikind = map_get(stmt, "intrinsic_kind");
+            let arity = number_to_text((map_get(stmt, "parameters")).length);
+            let $t10$10 = (("fn:" + ikind) + ":");
+            list_push_back(parts, ((($t10$10 + map_get(stmt, "name")) + "/") + arity));
+        } else {
+            let $sc11$11 = false;
+            if ((kind === $mini_global($init_11, AST_BINDING, "AST_BINDING"))) {
+                $sc11$11 = $mini_bool(map_get(stmt, "top_level"));
+            }
+            if ($sc11$11) {
+                list_push_back(parts, ("var:" + map_get(stmt, "name")));
+            }
+        }
+        j = (j + 1);
+    }
+    return list_join("|", parts);
+}
 function modules_visit(loader = 0, canonical_path = 0, display_name = 0, is_entry = 0, import_node = 0) {
     let visited = map_get(loader, "visited");
     if ($mini_bool(map_has(visited, canonical_path))) {
@@ -2329,8 +2360,58 @@ function modules_visit(loader = 0, canonical_path = 0, display_name = 0, is_entr
         return 0;
     }
     let source_text = map_get(read, "text");
-    let lexed = lex_tokenize_result(source_text, display_name, false);
-    let lex_diags = map_get(lexed, "diagnostics");
+    let mod_cache = map_get(loader, "module_cache");
+    let cache_hit = false;
+    let lex_diags = list_new();
+    let parse_diags = list_new();
+    let ast_mod = 0;
+    if (value_is_map(mod_cache)) {
+        let entries = map_get(mod_cache, "entries");
+        if ($mini_bool(map_has(entries, canonical_path))) {
+            let cached = map_get(entries, canonical_path);
+            let $sc19$19 = false;
+            if ((map_get(cached, "source") === source_text)) {
+                $sc19$19 = (map_get(cached, "display_name") === display_name);
+            }
+            if ($sc19$19) {
+                cache_hit = true;
+                ast_mod = map_get(cached, "ast");
+                lex_diags = map_get(cached, "lex_diags");
+                parse_diags = map_get(cached, "parse_diags");
+                map_set(mod_cache, "hits", (map_get(mod_cache, "hits") + 1));
+                map_set(loader, "cache_hits", (map_get(loader, "cache_hits") + 1));
+            }
+        }
+    }
+    if ((!cache_hit)) {
+        let lexed = lex_tokenize_result(source_text, display_name, false);
+        lex_diags = map_get(lexed, "diagnostics");
+        let parsed = parser_parse_file(map_get(lexed, "tokens"), display_name);
+        parse_diags = map_get(parsed, "diagnostics");
+        ast_mod = map_get(parsed, "module");
+        map_set(ast_mod, "file", canonical_path);
+        if (value_is_map(mod_cache)) {
+            let entries$22 = map_get(mod_cache, "entries");
+            let new_sig = modules_export_signature(ast_mod);
+            if ($mini_bool(map_has(entries$22, canonical_path))) {
+                let prev = map_get(entries$22, canonical_path);
+                if ((map_get(prev, "export_sig") === new_sig)) {
+                    map_set(mod_cache, "cutoffs", (map_get(mod_cache, "cutoffs") + 1));
+                    map_set(loader, "cache_cutoffs", (map_get(loader, "cache_cutoffs") + 1));
+                }
+            }
+            map_set(mod_cache, "misses", (map_get(mod_cache, "misses") + 1));
+            map_set(loader, "cache_misses", (map_get(loader, "cache_misses") + 1));
+            let entry = map_new();
+            map_set(entry, "source", source_text);
+            map_set(entry, "display_name", display_name);
+            map_set(entry, "ast", ast_mod);
+            map_set(entry, "lex_diags", lex_diags);
+            map_set(entry, "parse_diags", parse_diags);
+            map_set(entry, "export_sig", new_sig);
+            map_set(entries$22, canonical_path, entry);
+        }
+    }
     let i = 0;
     while ((i < (lex_diags).length)) {
         let d = list_get(lex_diags, i);
@@ -2338,26 +2419,23 @@ function modules_visit(loader = 0, canonical_path = 0, display_name = 0, is_entr
         list_push_back(map_get(loader, "diagnostics"), d);
         i = (i + 1);
     }
-    let parsed = parser_parse_file(map_get(lexed, "tokens"), display_name);
-    let parse_diags = map_get(parsed, "diagnostics");
     i = 0;
     while ((i < (parse_diags).length)) {
-        let d$18 = list_get(parse_diags, i);
-        map_set(d$18, "file", canonical_path);
-        list_push_back(map_get(loader, "diagnostics"), d$18);
+        let d$28 = list_get(parse_diags, i);
+        map_set(d$28, "file", canonical_path);
+        list_push_back(map_get(loader, "diagnostics"), d$28);
         i = (i + 1);
     }
-    let ast_mod = map_get(parsed, "module");
     map_set(ast_mod, "file", canonical_path);
-    let $sc20$20 = false;
+    let $sc29$29 = false;
     if ((!$mini_bool(is_entry))) {
-        $sc20$20 = $mini_bool(map_get(ast_mod, "has_shebang"));
+        $sc29$29 = $mini_bool(map_get(ast_mod, "has_shebang"));
     }
-    let $sc21$21 = false;
-    if ($sc20$20) {
-        $sc21$21 = (import_node !== 0);
+    let $sc30$30 = false;
+    if ($sc29$29) {
+        $sc30$30 = (import_node !== 0);
     }
-    if ($sc21$21) {
+    if ($sc30$30) {
         diag_push_error(map_get(loader, "diagnostics"), "module", import_node, "imported file must not have a shebang");
     }
     let imports = map_get(ast_mod, "imports");
@@ -2478,6 +2556,7 @@ function modules_load(entry_path = 0, sources = 0, options = 0) {
     let libs_root = "libs";
     let extra_libs = list_new();
     let pkg_roots = map_new();
+    let module_cache = 0;
     let display_name = entry_path;
     if (value_is_map(options)) {
         if ($mini_bool(map_has(options, "read_disk"))) {
@@ -2492,6 +2571,9 @@ function modules_load(entry_path = 0, sources = 0, options = 0) {
         if ($mini_bool(map_has(options, "pkg_roots"))) {
             pkg_roots = map_get(options, "pkg_roots");
         }
+        if ($mini_bool(map_has(options, "module_cache"))) {
+            module_cache = map_get(options, "module_cache");
+        }
         if ($mini_bool(map_has(options, "display_name"))) {
             display_name = map_get(options, "display_name");
         }
@@ -2503,6 +2585,10 @@ function modules_load(entry_path = 0, sources = 0, options = 0) {
     map_set(loader, "libs_root", libs_root);
     map_set(loader, "extra_libs", extra_libs);
     map_set(loader, "pkg_roots", pkg_roots);
+    map_set(loader, "module_cache", module_cache);
+    map_set(loader, "cache_hits", 0);
+    map_set(loader, "cache_misses", 0);
+    map_set(loader, "cache_cutoffs", 0);
     map_set(loader, "visited", map_new());
     map_set(loader, "modules", map_new());
     map_set(loader, "order", list_new());
@@ -2529,6 +2615,9 @@ function modules_load(entry_path = 0, sources = 0, options = 0) {
     map_set(result, "ok", (!diag_has_errors(diagnostics)));
     map_set(result, "program", program);
     map_set(result, "diagnostics", diagnostics);
+    map_set(result, "cache_hits", map_get(loader, "cache_hits"));
+    map_set(result, "cache_misses", map_get(loader, "cache_misses"));
+    map_set(result, "cache_cutoffs", map_get(loader, "cache_cutoffs"));
     return result;
 }
 function check_additive_kind(kind = 0) {

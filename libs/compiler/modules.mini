@@ -4,6 +4,7 @@
 import "core/file";
 import "core/list";
 import "core/map";
+import "core/number";
 import "core/path";
 import "core/text";
 import "core/value";
@@ -177,6 +178,43 @@ fn modules_parameter_names(node) {
     return names;
 }
 
+/// Create a reusable per-module early-cutoff AST cache for repeated loads / LSP sessions.
+fn modules_cache_new() {
+    cache := map_new();
+    map_set(cache, "entries", map_new());
+    map_set(cache, "hits", 0);
+    map_set(cache, "misses", 0);
+    map_set(cache, "cutoffs", 0);
+    return cache;
+}
+
+/// Compute a deterministic export-interface signature for early-cutoff invalidation.
+/// Captures import specifiers, top-level function names/arities/intrinsic kinds, and globals.
+fn modules_export_signature(ast_mod) {
+    parts := list_new();
+    imports := map_get(ast_mod, "imports");
+    i := 0;
+    while i < list_length(imports) {
+        list_push_back(parts, "imp:" + map_get(list_get(imports, i), "path"));
+        i = i + 1;
+    }
+    body := map_get(ast_mod, "body");
+    j := 0;
+    while j < list_length(body) {
+        stmt := list_get(body, j);
+        kind := map_get(stmt, "node_kind");
+        if kind == AST_FUNCTION {
+            ikind := map_get(stmt, "intrinsic_kind");
+            arity := number_to_text(list_length(map_get(stmt, "parameters")));
+            list_push_back(parts, "fn:" + ikind + ":" + map_get(stmt, "name") + "/" + arity);
+        } else if kind == AST_BINDING && map_get(stmt, "top_level") {
+            list_push_back(parts, "var:" + map_get(stmt, "name"));
+        }
+        j = j + 1;
+    }
+    return list_join("|", parts);
+}
+
 /// Recursively load one module and its imports in depth-first postorder.
 fn modules_visit(loader, canonical_path, display_name, is_entry, import_node) {
     visited := map_get(loader, "visited");
@@ -202,8 +240,54 @@ fn modules_visit(loader, canonical_path, display_name, is_entry, import_node) {
     }
 
     source_text := map_get(read, "text");
-    lexed := lex_tokenize_result(source_text, display_name, false);
-    lex_diags := map_get(lexed, "diagnostics");
+    mod_cache := map_get(loader, "module_cache");
+    cache_hit := false;
+    lex_diags := list_new();
+    parse_diags := list_new();
+    ast_mod := 0;
+    if value_is_map(mod_cache) {
+        entries := map_get(mod_cache, "entries");
+        if map_has(entries, canonical_path) {
+            cached := map_get(entries, canonical_path);
+            if map_get(cached, "source") == source_text && map_get(cached, "display_name") == display_name {
+                cache_hit = true;
+                ast_mod = map_get(cached, "ast");
+                lex_diags = map_get(cached, "lex_diags");
+                parse_diags = map_get(cached, "parse_diags");
+                map_set(mod_cache, "hits", map_get(mod_cache, "hits") + 1);
+                map_set(loader, "cache_hits", map_get(loader, "cache_hits") + 1);
+            }
+        }
+    }
+    if !cache_hit {
+        lexed := lex_tokenize_result(source_text, display_name, false);
+        lex_diags = map_get(lexed, "diagnostics");
+        parsed := parser_parse_file(map_get(lexed, "tokens"), display_name);
+        parse_diags = map_get(parsed, "diagnostics");
+        ast_mod = map_get(parsed, "module");
+        map_set(ast_mod, "file", canonical_path);
+        if value_is_map(mod_cache) {
+            entries := map_get(mod_cache, "entries");
+            new_sig := modules_export_signature(ast_mod);
+            if map_has(entries, canonical_path) {
+                prev := map_get(entries, canonical_path);
+                if map_get(prev, "export_sig") == new_sig {
+                    map_set(mod_cache, "cutoffs", map_get(mod_cache, "cutoffs") + 1);
+                    map_set(loader, "cache_cutoffs", map_get(loader, "cache_cutoffs") + 1);
+                }
+            }
+            map_set(mod_cache, "misses", map_get(mod_cache, "misses") + 1);
+            map_set(loader, "cache_misses", map_get(loader, "cache_misses") + 1);
+            entry := map_new();
+            map_set(entry, "source", source_text);
+            map_set(entry, "display_name", display_name);
+            map_set(entry, "ast", ast_mod);
+            map_set(entry, "lex_diags", lex_diags);
+            map_set(entry, "parse_diags", parse_diags);
+            map_set(entry, "export_sig", new_sig);
+            map_set(entries, canonical_path, entry);
+        }
+    }
     i := 0;
     while i < list_length(lex_diags) {
         d := list_get(lex_diags, i);
@@ -211,9 +295,6 @@ fn modules_visit(loader, canonical_path, display_name, is_entry, import_node) {
         list_push_back(map_get(loader, "diagnostics"), d);
         i = i + 1;
     }
-
-    parsed := parser_parse_file(map_get(lexed, "tokens"), display_name);
-    parse_diags := map_get(parsed, "diagnostics");
     i = 0;
     while i < list_length(parse_diags) {
         d := list_get(parse_diags, i);
@@ -221,8 +302,6 @@ fn modules_visit(loader, canonical_path, display_name, is_entry, import_node) {
         list_push_back(map_get(loader, "diagnostics"), d);
         i = i + 1;
     }
-
-    ast_mod := map_get(parsed, "module");
     map_set(ast_mod, "file", canonical_path);
     if !is_entry && map_get(ast_mod, "has_shebang") && import_node != 0 {
         diag_push_error(
@@ -361,6 +440,7 @@ fn modules_load(entry_path, sources, options) {
     libs_root := "libs";
     extra_libs := list_new();
     pkg_roots := map_new();
+    module_cache := 0;
     display_name := entry_path;
     if value_is_map(options) {
         if map_has(options, "read_disk") {
@@ -375,6 +455,9 @@ fn modules_load(entry_path, sources, options) {
         if map_has(options, "pkg_roots") {
             pkg_roots = map_get(options, "pkg_roots");
         }
+        if map_has(options, "module_cache") {
+            module_cache = map_get(options, "module_cache");
+        }
         if map_has(options, "display_name") {
             display_name = map_get(options, "display_name");
         }
@@ -386,6 +469,10 @@ fn modules_load(entry_path, sources, options) {
     map_set(loader, "libs_root", libs_root);
     map_set(loader, "extra_libs", extra_libs);
     map_set(loader, "pkg_roots", pkg_roots);
+    map_set(loader, "module_cache", module_cache);
+    map_set(loader, "cache_hits", 0);
+    map_set(loader, "cache_misses", 0);
+    map_set(loader, "cache_cutoffs", 0);
     map_set(loader, "visited", map_new());
     map_set(loader, "modules", map_new());
     map_set(loader, "order", list_new());
@@ -416,6 +503,9 @@ fn modules_load(entry_path, sources, options) {
     map_set(result, "ok", !diag_has_errors(diagnostics));
     map_set(result, "program", program);
     map_set(result, "diagnostics", diagnostics);
+    map_set(result, "cache_hits", map_get(loader, "cache_hits"));
+    map_set(result, "cache_misses", map_get(loader, "cache_misses"));
+    map_set(result, "cache_cutoffs", map_get(loader, "cache_cutoffs"));
     return result;
 }
 
