@@ -1,0 +1,431 @@
+#!/usr/bin/env node
+/// Offline topic help and reference lookup CLI (`mini help` / `mini-help`).
+/// Usage:
+///   mini help [TOPIC]
+
+import "core/file";
+import "core/io";
+import "core/list";
+import "core/map";
+import "core/path";
+import "core/process";
+import "core/text";
+import "core/value";
+import "util/list";
+import "util/path";
+import "compiler/modules";
+import "tools/doc";
+
+/// Build the registry of CLI subcommands with concise usage and reference links.
+fn help_commands() {
+    cmds := map_new();
+    map_set(
+        cmds,
+        "new",
+        list_of(
+            "mini new NAME",
+            "Scaffold a new standalone Mini project with mini.json, src/main.mini, and test/main.test.mini.",
+            "docs/getting-started.md"
+        )
+    );
+    map_set(
+        cmds,
+        "check",
+        list_of(
+            "mini check [--docs | SOURCE.mini | -]",
+            "Validate repository checks (--docs for docs only) or syntax/compile-check a Mini source file or stdin.",
+            "docs/tooling.md"
+        )
+    );
+    map_set(
+        cmds,
+        "fmt",
+        list_of(
+            "mini fmt [--write | --check] SOURCE.mini",
+            "Format a Mini source file canonically (alias: mini format, mini-format).",
+            "docs/tooling.md"
+        )
+    );
+    map_set(cmds, "format", map_get(cmds, "fmt"));
+    map_set(
+        cmds,
+        "run",
+        list_of(
+            "mini run [SOURCE.mini] [ARG]...",
+            "Compile and run a Mini program (or the active mini.json entry point).",
+            "docs/tooling.md"
+        )
+    );
+    map_set(
+        cmds,
+        "repl",
+        list_of(
+            "mini repl [--gas N]",
+            "Start an interactive MiniVM bytecode REPL with persistent state, :vars, :fns, :gas, and :reset.",
+            "docs/portable-vm-and-embedding.md"
+        )
+    );
+    map_set(
+        cmds,
+        "test",
+        list_of(
+            "mini test [--jobs N] [--verbose | --mute] [--unit] [FILTER]",
+            "Run the Mini test suite (language/tooling cases, --unit tests, or project test/*.test.mini).",
+            "docs/cases.md"
+        )
+    );
+    map_set(
+        cmds,
+        "bench",
+        list_of(
+            "mini bench OUTPUT [FILTER]",
+            "Run Mini benchmarks and write timing output.",
+            "docs/benchmarks.md"
+        )
+    );
+    map_set(
+        cmds,
+        "verify",
+        list_of(
+            "mini verify [--verbose] [CASE.json]",
+            "Verify bootstrap self-hosting equivalence and tooling cases.",
+            "docs/bootstrap.md"
+        )
+    );
+    map_set(
+        cmds,
+        "release",
+        list_of(
+            "mini release OUTPUT [TAG]",
+            "Prepare release archives and checksums for Mini.",
+            "docs/releases.md"
+        )
+    );
+    map_set(
+        cmds,
+        "compile",
+        list_of(
+            "mini compile [--target js|c] [--library] [--export-fn NAME] [SOURCE.mini] [OUTPUT]",
+            "Compile Mini source to JavaScript, C11, or inspect tokens/AST/MIR/MiniCode bytecode (alias: minic).",
+            "docs/compiler.md"
+        )
+    );
+    map_set(cmds, "minic", map_get(cmds, "compile"));
+    map_set(
+        cmds,
+        "build",
+        list_of(
+            "mini build [--check | --native [--out DIR]]",
+            "Build generated JS tools, verify them (--check), or compile a zero-Node native C11 CLI bundle (--native).",
+            "docs/tooling.md"
+        )
+    );
+    map_set(
+        cmds,
+        "doc",
+        list_of(
+            "mini doc [--json] [MODULE | SYMBOL | FILE.mini]",
+            "Generate or look up deterministic plain-text or JSON reference docs from /// comments (alias: mini-document).",
+            "docs/tooling.md"
+        )
+    );
+    map_set(cmds, "document", map_get(cmds, "doc"));
+    map_set(
+        cmds,
+        "help",
+        list_of(
+            "mini help [TOPIC]",
+            "Look up explanations for CLI commands, docs/*.md guides, headings, and stdlib modules or symbols.",
+            "docs/tooling.md"
+        )
+    );
+    map_set(
+        cmds,
+        "lsp",
+        list_of(
+            "mini-lang-server [--version]",
+            "Run the Mini Language Server (LSP) over stdio with cross-file hover, go-to-definition, documentSymbol, and references.",
+            "docs/tooling.md"
+        )
+    );
+    map_set(cmds, "lang-server", map_get(cmds, "lsp"));
+    map_set(
+        cmds,
+        "ci",
+        list_of(
+            "mini ci TASK_FILE",
+            "Run a repository CI task definition.",
+            "docs/tooling.md"
+        )
+    );
+    return cmds;
+}
+
+/// Return sorted list of doc slugs (without `.md`) under `<root>/docs`.
+fn help_doc_slugs(root) {
+    docs_dir := path_join(root, "docs");
+    out := list_new();
+    if !path_is_directory(docs_dir) {
+        return out;
+    }
+    entries := list_sorted_text(directory_list(docs_dir));
+    i := 0;
+    while i < list_length(entries) {
+        name := list_get(entries, i);
+        if text_ends_with(name, ".md") {
+            list_push_back(out, text_slice(name, 0, text_length(name) - 3));
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+/// Extract a Markdown section whose heading matches `section_query` (slug or substring), or "".
+fn help_extract_section(content, section_query) {
+    lines := text_split_lines(content);
+    q_low := doc_ascii_lower(section_query);
+    q_slug := doc_slugify(section_query);
+    start_idx := -1;
+    start_level := 0;
+    i := 0;
+    while i < list_length(lines) {
+        line := list_get(lines, i);
+        level := 0;
+        if text_starts_with(line, "### ") {
+            level = 3;
+        } else if text_starts_with(line, "## ") {
+            level = 2;
+        } else if text_starts_with(line, "# ") {
+            level = 1;
+        }
+        if level > 0 {
+            heading := text_trim(text_slice(line, level + 1, text_length(line)));
+            h_low := doc_ascii_lower(heading);
+            h_slug := doc_slugify(heading);
+            if h_low == q_low || h_slug == q_slug
+                || (q_low != "" && (text_find(h_low, q_low) >= 0 || (q_slug != "" && text_find(h_slug, q_slug) >= 0))) {
+                start_idx = i;
+                start_level = level;
+                i = list_length(lines);
+            }
+        }
+        i = i + 1;
+    }
+    if start_idx < 0 {
+        return "";
+    }
+    out := list_new();
+    list_push_back(out, list_get(lines, start_idx));
+    j := start_idx + 1;
+    while j < list_length(lines) {
+        line := list_get(lines, j);
+        level := 0;
+        if text_starts_with(line, "### ") {
+            level = 3;
+        } else if text_starts_with(line, "## ") {
+            level = 2;
+        } else if text_starts_with(line, "# ") {
+            level = 1;
+        }
+        if level > 0 && level <= start_level {
+            j = list_length(lines);
+        } else {
+            list_push_back(out, line);
+            j = j + 1;
+        }
+    }
+    while list_length(out) > 0 && text_trim(list_get(out, list_length(out) - 1)) == "" {
+        trimmed := list_new();
+        k := 0;
+        while k < list_length(out) - 1 {
+            list_push_back(trimmed, list_get(out, k));
+            k = k + 1;
+        }
+        out = trimmed;
+    }
+    return list_join("\n", out) + "\n";
+}
+
+/// Render a concise overview of a Markdown guide: title, intro block, and section headings.
+fn help_render_doc_overview(slug, content) {
+    lines := text_split_lines(content);
+    out := list_new();
+    headings := list_new();
+    in_intro := true;
+    intro_lines := 0;
+    i := 0;
+    while i < list_length(lines) {
+        line := list_get(lines, i);
+        if text_starts_with(line, "## ") {
+            in_intro = false;
+            list_push_back(headings, text_trim(text_slice(line, 3, text_length(line))));
+        } else if in_intro && intro_lines < 18 {
+            list_push_back(out, line);
+            intro_lines = intro_lines + 1;
+        }
+        i = i + 1;
+    }
+    while list_length(out) > 0 && text_trim(list_get(out, list_length(out) - 1)) == "" {
+        trimmed := list_new();
+        k := 0;
+        while k < list_length(out) - 1 {
+            list_push_back(trimmed, list_get(out, k));
+            k = k + 1;
+        }
+        out = trimmed;
+    }
+    if list_length(headings) > 0 {
+        list_push_back(out, "");
+        list_push_back(out, "Sections (use `mini help " + slug + "#<section>`):");
+        h := 0;
+        while h < list_length(headings) {
+            list_push_back(out, "  - " + list_get(headings, h));
+            h = h + 1;
+        }
+    }
+    list_push_back(out, "");
+    list_push_back(out, "source: docs/" + slug + ".md");
+    return list_join("\n", out) + "\n";
+}
+
+/// Print the top-level `mini help` topic directory.
+fn help_render_overview(root) {
+    lines := list_new();
+    list_push_back(lines, "mini help — offline reference for CLI commands, docs, and stdlib");
+    list_push_back(lines, "");
+    list_push_back(lines, "Usage: mini help [TOPIC]");
+    list_push_back(lines, "");
+    list_push_back(lines, "Commands:");
+    list_push_back(
+        lines,
+        "  new, check, fmt, run, repl, test, bench, verify, release, compile, build, doc, help, lsp, ci"
+    );
+    slugs := help_doc_slugs(root);
+    if list_length(slugs) > 0 {
+        list_push_back(lines, "");
+        list_push_back(lines, "Guides (docs/*.md):");
+        i := 0;
+        while i < list_length(slugs) {
+            list_push_back(lines, "  " + list_get(slugs, i));
+            i = i + 1;
+        }
+    }
+    list_push_back(lines, "");
+    list_push_back(lines, "Stdlib modules & symbols:");
+    list_push_back(lines, "  Pass any module (e.g. `core/list`) or symbol (e.g. `list_join`), or run `mini doc`.");
+    return list_join("\n", lines) + "\n";
+}
+
+/// CLI entry point for `mini help`.
+fn main(args) {
+    root := doc_resolve_root();
+    if list_length(args) == 0 || list_get(args, 0) == "--help" || list_get(args, 0) == "-h" {
+        io_write(help_render_overview(root));
+        return 0;
+    }
+
+    topic := list_join(" ", args);
+    topic_low := doc_ascii_lower(text_trim(topic));
+    cmds := help_commands();
+
+    // 1. CLI command match.
+    if map_has(cmds, topic_low) {
+        info := map_get(cmds, topic_low);
+        io_write("command: " + topic_low + "\n");
+        io_write("usage:   " + list_get(info, 0) + "\n");
+        io_write("\n" + list_get(info, 1) + "\n");
+        io_write("\nreference: " + list_get(info, 2) + "\n");
+        return 0;
+    }
+
+    // 2. Doc page or `slug#section` match.
+    slugs := help_doc_slugs(root);
+    hash_pos := text_find(topic, "#");
+    if hash_pos > 0 {
+        doc_part := doc_slugify(text_slice(topic, 0, hash_pos));
+        sec_part := text_trim(text_slice(topic, hash_pos + 1, text_length(topic)));
+        doc_path := path_join(path_join(root, "docs"), doc_part + ".md");
+        if path_is_file(doc_path) {
+            sec := help_extract_section(file_read(doc_path), sec_part);
+            if sec != "" {
+                io_write(sec);
+                io_write("\nsource: docs/" + doc_part + ".md\n");
+                return 0;
+            }
+        }
+    }
+
+    topic_slug := doc_slugify(topic);
+    if list_has_text(slugs, topic_slug) {
+        doc_path := path_join(path_join(root, "docs"), topic_slug + ".md");
+        io_write(help_render_doc_overview(topic_slug, file_read(doc_path)));
+        return 0;
+    }
+
+    // 3. Stdlib module or symbol match (reusing modules_export_library_docs).
+    exported := modules_export_library_docs(root);
+    mod_hit := doc_find_module(exported, topic);
+    if value_is_map(mod_hit) {
+        io_write(doc_render_module(mod_hit));
+        return 0;
+    }
+    sym_hit := doc_find_symbol(exported, topic);
+    if map_get(sym_hit, "found") {
+        io_write(doc_render_symbol(map_get(sym_hit, "module"), map_get(sym_hit, "decl")));
+        return 0;
+    }
+
+    // 4. Maintained docs/*.md heading match.
+    si := 0;
+    while si < list_length(slugs) {
+        slug := list_get(slugs, si);
+        doc_path := path_join(path_join(root, "docs"), slug + ".md");
+        sec := help_extract_section(file_read(doc_path), topic);
+        if sec != "" {
+            io_write(sec);
+            io_write("\nsource: docs/" + slug + ".md\n");
+            return 0;
+        }
+        si = si + 1;
+    }
+
+    // 5. Unknown topic: suggest closest matches and exit 1.
+    all_candidates := list_of(
+        "new",
+        "check",
+        "fmt",
+        "format",
+        "run",
+        "repl",
+        "test",
+        "bench",
+        "verify",
+        "release",
+        "compile",
+        "build",
+        "doc",
+        "help",
+        "lsp",
+        "ci"
+    );
+    di := 0;
+    while di < list_length(slugs) {
+        list_push_back(all_candidates, list_get(slugs, di));
+        di = di + 1;
+    }
+    lib_targets := doc_all_targets(exported);
+    li := 0;
+    while li < list_length(lib_targets) {
+        list_push_back(all_candidates, list_get(lib_targets, li));
+        li = li + 1;
+    }
+    suggestions := doc_suggest_from_list(all_candidates, topic, 5);
+    io_write_error("mini help: unknown topic: " + topic + "\n");
+    if list_length(suggestions) > 0 {
+        io_write_error("Closest topics: " + list_join(", ", suggestions) + "\n");
+    }
+    process_exit(1);
+    return 1;
+}
+
+main(fn_args());

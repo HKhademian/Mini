@@ -1,6 +1,7 @@
 /// Higher-level list operations built on the core list API.
 
 import "core/list";
+import "core/text";
 
 /// Join list items from an index with a separator.
 fn list_join_from(items, start, separator) {
@@ -50,4 +51,52 @@ fn list_push_front_list(destination) {
         list_index = list_index - 1;
     }
     return 0;
+}
+
+/// Compare two text values lexicographically by Unicode scalar code, returning -1, 0, or 1.
+fn list_text_compare(left, right) {
+    left_len := text_length(left);
+    right_len := text_length(right);
+    limit := left_len;
+    if right_len < limit {
+        limit = right_len;
+    }
+    i := 0;
+    while i < limit {
+        a := text_to_code(left, i);
+        b := text_to_code(right, i);
+        if a < b {
+            return -1;
+        }
+        if a > b {
+            return 1;
+        }
+        i = i + 1;
+    }
+    if left_len < right_len {
+        return -1;
+    }
+    if left_len > right_len {
+        return 1;
+    }
+    return 0;
+}
+
+/// Sort a list of text values lexicographically into a new list (portable across JS, C11, and MiniVM).
+fn list_sorted_text(items) {
+    result := list_copy(items);
+    position := 0;
+    while position < list_length(result) {
+        cursor := position + 1;
+        while cursor < list_length(result) {
+            if list_text_compare(list_get(result, cursor), list_get(result, position)) < 0 {
+                hold := list_get(result, position);
+                list_set(result, position, list_get(result, cursor));
+                list_set(result, cursor, hold);
+            }
+            cursor = cursor + 1;
+        }
+        position = position + 1;
+    }
+    return result;
 }
