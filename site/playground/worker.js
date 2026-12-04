@@ -108,6 +108,7 @@ async function compileSource(source, portable) {
     mir_optimize,
     mir_format,
     minicode_compile,
+    minicode_encode,
     minicode_format,
     emit_js_host_overrides,
     emit_js_from_mir,
@@ -142,6 +143,7 @@ async function compileSource(source, portable) {
         cSource: "",
         mir: "",
         minicode: "",
+        micoBytes: [],
         diagnostic: diag_format_all(allDiags),
         diagnostics: allDiags,
       };
@@ -174,7 +176,9 @@ async function compileSource(source, portable) {
     const reference = emit_js_from_mir(mirRef, { reference: true, program_only: false });
     const mir = mir_format(mirFull);
     const mirPreOptText = mir_format(mirPreOpt);
-    const minicode = minicode_format(minicode_compile(mirFull));
+    const compiledCodeMod = minicode_compile(mirFull);
+    const minicode = minicode_format(compiledCodeMod);
+    const micoBytes = Array.from(minicode_encode(compiledCodeMod));
     let cSource = "";
     try {
       const hLines = emit_c_header("playground.h");
@@ -198,6 +202,7 @@ async function compileSource(source, portable) {
       mir,
       mirPreOpt: mirPreOptText,
       minicode,
+      micoBytes,
       play,
       still,
       audio,
@@ -213,6 +218,7 @@ async function compileSource(source, portable) {
       cSource: "",
       mir: "",
       minicode: "",
+      micoBytes: [],
       diagnostic: message,
       diagnostics: [],
     };
@@ -369,18 +375,22 @@ self.onmessage = async (event) => {
           self.postMessage({ action: "vm_state", ok: false, error: comp.diag_format_all(allDiags) });
           return;
         }
-        const mirFull = comp.lower_program(checkedVal, { reference: false });
+        const mirFull = comp.mir_optimize(comp.lower_program(checkedVal, { reference: false }));
         const codeMod = comp.minicode_compile(mirFull);
         globalThis.__miniOutput = "";
         globalThis.__miniRuntimeError = "";
         globalThis.__miniStdin = "";
         const gas = typeof data.gas === "number" ? data.gas : 10000;
-        activeVm = vmApi.minivm_init(codeMod, [], { gas, trap_errors: true });
+        const bpMap = Object.create(null);
+        if (Array.isArray(data.breakpoints)) {
+          for (const k of data.breakpoints) bpMap[String(k)] = true;
+        }
+        activeVm = vmApi.minivm_init(codeMod, [], { gas, breakpoints: bpMap, trap_errors: true });
         let snap = vmApi.minivm_snapshot(activeVm);
         if (data.autoStep === true) {
           snap = vmApi.minivm_step(activeVm);
         } else if (data.autoContinue === true) {
-          snap = vmApi.minivm_run_budgeted(activeVm, gas, null);
+          snap = vmApi.minivm_run_budgeted(activeVm, gas, bpMap);
         }
         self.postMessage({ action: "vm_state", ok: true, snapshot: snap, output: globalThis.__miniOutput, stderr: globalThis.__miniRuntimeError });
         return;
@@ -389,9 +399,13 @@ self.onmessage = async (event) => {
         self.postMessage({ action: "vm_state", ok: false, error: "No active MiniVM session; click Reset VM first." });
         return;
       }
+      const bpMap = Object.create(null);
+      if (Array.isArray(data.breakpoints)) {
+        for (const k of data.breakpoints) bpMap[String(k)] = true;
+      }
       const snap = data.action === "vm_step"
         ? vmApi.minivm_step(activeVm)
-        : vmApi.minivm_run_budgeted(activeVm, typeof data.gas === "number" ? data.gas : 10000, null);
+        : vmApi.minivm_run_budgeted(activeVm, typeof data.gas === "number" ? data.gas : 10000, bpMap);
       self.postMessage({ action: "vm_state", ok: true, snapshot: snap, output: globalThis.__miniOutput, stderr: globalThis.__miniRuntimeError });
       return;
     }
@@ -428,6 +442,7 @@ self.onmessage = async (event) => {
         mir: compiled.mir,
         mirPreOpt: compiled.mirPreOpt,
         minicode: compiled.minicode,
+        micoBytes: compiled.micoBytes || [],
       });
       return;
     }
@@ -446,6 +461,7 @@ self.onmessage = async (event) => {
       mir: compiled.mir,
       mirPreOpt: compiled.mirPreOpt,
       minicode: compiled.minicode,
+      micoBytes: compiled.micoBytes || [],
       canvas: result.canvas,
       play: result.play,
       tones: result.tones,

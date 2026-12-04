@@ -407,14 +407,15 @@ function browserCompilerSource(): string {
         "function lower_program(",
         "function mir_optimize(",
         "function mir_format(",
-        "function minicode_compile(",
+        "function minicode_compile_opts(",
+        "function minicode_encode_opts(",
         "function minicode_format(",
         "function emit_js_host_overrides(",
         "function emit_js_from_mir(",
         "function emit_js_program_only_ast(",
         "function emit_c_host_overrides(",
         "function emit_c_from_mir(",
-        "function emit_c_header(",
+        "function emit_c_header_opts(",
     ];
     for (const name of required) {
         if (!source.includes(name)) {
@@ -424,7 +425,10 @@ function browserCompilerSource(): string {
     return source
         .replace("    main(process.argv.slice(2));\n", "")
         + "\nfunction lex_tokenize(source, name, comments) { return lex_tokenize_opts(source, name, comments, false).tokens; }\n"
-        + "export { lex_tokenize, lex_tokenize_opts, modules_load, check_program, check_hover_at, diag_format_all, diag_has_errors, lower_program, mir_optimize, mir_format, minicode_compile, minicode_format, emit_js_host_overrides, emit_js_from_mir, emit_js_program_only_ast, emit_c_host_overrides, emit_c_from_mir, emit_c_header };\n";
+        + "function minicode_compile(mir) { return minicode_compile_opts(mir, {}); }\n"
+        + "function minicode_encode(mod) { return minicode_encode_opts(mod, true); }\n"
+        + "function emit_c_header(name) { return emit_c_header_opts(name, []); }\n"
+        + "export { lex_tokenize, lex_tokenize_opts, modules_load, check_program, check_hover_at, diag_format_all, diag_has_errors, lower_program, mir_optimize, mir_format, minicode_compile, minicode_encode, minicode_encode_opts, minicode_format, emit_js_host_overrides, emit_js_from_mir, emit_js_program_only_ast, emit_c_host_overrides, emit_c_from_mir, emit_c_header };\n";
 }
 
 /// Return the generated formatter as a browser module exporting format_source.
@@ -666,6 +670,7 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
               <button id="vm-init" type="button">Reset VM</button>
               <button id="vm-step" type="button">Step</button>
               <button id="vm-continue" type="button">Continue</button>
+              <button id="vm-download" type="button">Download .mico</button>
               <label class="vm-gas-label" for="vm-gas">Gas <input id="vm-gas" type="number" min="1" value="10000" aria-label="MiniVM gas budget"></label>
             </div>
             <pre id="vm-state" class="vm-state">Click Step or Continue to execute MiniCode live on MiniVM.</pre>
@@ -944,11 +949,12 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
       } else if (mode === "mir-pre") {
         code.textContent = latestCode.mirPreOpt || latestCode.mir || "";
       } else if (mode === "minicode") {
-        code.textContent = latestCode.minicode || "";
+        renderMinicodeListing();
       }
       if (vmStepper) {
         vmStepper.hidden = mode !== "minicode";
       }
+      updateDownloadLabel();
     }
 
     // Live MiniVM bytecode stepper inside the MiniCode inspector tab
@@ -956,10 +962,73 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
     const vmInitButton = document.getElementById("vm-init");
     const vmStepButton = document.getElementById("vm-step");
     const vmContinueButton = document.getElementById("vm-continue");
+    const vmDownloadButton = document.getElementById("vm-download");
     const vmGasInput = document.getElementById("vm-gas");
     const vmStateEl = document.getElementById("vm-state");
+    const vmBreakpoints = new Set();
+    let vmActiveSnap = null;
     let vmWorker = null;
     let vmReady = false;
+    function updateDownloadLabel() {
+      if (!vmDownloadButton) return;
+      const bytes = Array.isArray(latestCode.micoBytes) ? latestCode.micoBytes : [];
+      vmDownloadButton.textContent = bytes.length > 0 ? "Download .mico (" + bytes.length + " B)" : "Download .mico";
+      vmDownloadButton.disabled = bytes.length === 0;
+    }
+    function renderMinicodeListing() {
+      const listing = latestCode.minicode || "";
+      code.textContent = "";
+      if (!listing) return;
+      const lines = listing.split("\\n");
+      let curFn = -1;
+      const activeKey = vmActiveSnap && vmActiveSnap.fn_idx >= 0 ? (vmActiveSnap.fn_idx + ":" + vmActiveSnap.pc) : "";
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const fnMatch = /^fn #(\\d+)\\s/.exec(line);
+        if (fnMatch) curFn = Number(fnMatch[1]);
+        const pcMatch = curFn >= 0 ? /^\\s+(\\d+):\\s/.exec(line) : null;
+        const row = document.createElement("div");
+        row.className = "mc-line";
+        if (pcMatch) {
+          const bpKey = curFn + ":" + Number(pcMatch[1]);
+          row.dataset.bp = bpKey;
+          row.classList.add("mc-inst");
+          if (vmBreakpoints.has(bpKey)) row.classList.add("mc-bp");
+          if (bpKey === activeKey) row.classList.add("mc-active");
+          row.title = "Click to toggle breakpoint at " + bpKey;
+        }
+        row.textContent = line || " ";
+        frag.appendChild(row);
+      }
+      code.appendChild(frag);
+    }
+    code.addEventListener("click", function (event) {
+      if (mode !== "minicode") return;
+      const row = event.target && event.target.closest ? event.target.closest(".mc-inst") : null;
+      if (!row || !row.dataset.bp) return;
+      const bpKey = row.dataset.bp;
+      if (vmBreakpoints.has(bpKey)) {
+        vmBreakpoints.delete(bpKey);
+      } else {
+        vmBreakpoints.add(bpKey);
+      }
+      renderMinicodeListing();
+    });
+    function highlightSourceLine(lineNo) {
+      if (!lineNo || lineNo <= 0 || !source) return;
+      const lines = source.value.split("\\n");
+      if (lineNo > lines.length) return;
+      let start = 0;
+      for (let i = 0; i < lineNo - 1; i++) start += lines[i].length + 1;
+      const end = start + lines[lineNo - 1].length;
+      if (document.activeElement !== source) {
+        source.setSelectionRange(start, end);
+      }
+    }
+    function readVmBreakpoints() {
+      return Array.from(vmBreakpoints);
+    }
     function ensureVmWorker() {
       if (vmWorker) return vmWorker;
       vmWorker = new Worker("./worker.js?rev=${sourceCommit}", { type: "module" });
@@ -971,17 +1040,21 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
           return;
         }
         const snap = d.snapshot || {};
+        vmActiveSnap = snap;
         vmReady = snap.status === "running" || snap.status === "paused";
         const stackText = JSON.stringify(snap.stack || []);
         const localsText = JSON.stringify(snap.locals || []);
+        const lineInfo = snap.line > 0 ? ("  line=" + snap.line) : "";
         const lines = [
-          "status=" + snap.status + "  steps=" + snap.steps + "  gas_left=" + snap.gas_left + "  depth=" + snap.depth,
+          "status=" + snap.status + "  steps=" + snap.steps + "  gas_left=" + snap.gas_left + "  depth=" + snap.depth + lineInfo,
           "frame=" + (snap.fn_name || "(none)") + "  pc=" + snap.pc + "  next=" + (snap.op_name || "HALT"),
           "stack=" + stackText + "  locals=" + localsText,
         ];
         if (d.output) lines.push("stdout=" + JSON.stringify(d.output));
         if (snap.error) lines.push("error=" + snap.error);
         vmStateEl.textContent = lines.join("\\n");
+        if (mode === "minicode") renderMinicodeListing();
+        if (snap.line > 0) highlightSourceLine(snap.line);
       };
       return vmWorker;
     }
@@ -993,16 +1066,17 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
       vmInitButton.addEventListener("click", function () {
         const w = ensureVmWorker();
         vmReady = false;
-        w.postMessage({ action: "vm_init", source: source.value, gas: readVmGas() });
+        vmActiveSnap = null;
+        w.postMessage({ action: "vm_init", source: source.value, gas: readVmGas(), breakpoints: readVmBreakpoints() });
       });
     }
     if (vmStepButton) {
       vmStepButton.addEventListener("click", function () {
         const w = ensureVmWorker();
         if (!vmReady) {
-          w.postMessage({ action: "vm_init", source: source.value, gas: readVmGas(), autoStep: true });
+          w.postMessage({ action: "vm_init", source: source.value, gas: readVmGas(), breakpoints: readVmBreakpoints(), autoStep: true });
         } else {
-          w.postMessage({ action: "vm_step" });
+          w.postMessage({ action: "vm_step", breakpoints: readVmBreakpoints() });
         }
       });
     }
@@ -1010,10 +1084,25 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
       vmContinueButton.addEventListener("click", function () {
         const w = ensureVmWorker();
         if (!vmReady) {
-          w.postMessage({ action: "vm_init", source: source.value, gas: readVmGas(), autoContinue: true });
+          w.postMessage({ action: "vm_init", source: source.value, gas: readVmGas(), breakpoints: readVmBreakpoints(), autoContinue: true });
         } else {
-          w.postMessage({ action: "vm_continue", gas: readVmGas() });
+          w.postMessage({ action: "vm_continue", gas: readVmGas(), breakpoints: readVmBreakpoints() });
         }
+      });
+    }
+    if (vmDownloadButton) {
+      vmDownloadButton.addEventListener("click", function () {
+        const bytes = Array.isArray(latestCode.micoBytes) ? latestCode.micoBytes : [];
+        if (bytes.length === 0) return;
+        const blob = new Blob([new Uint8Array(bytes)], { type: "application/octet-stream" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "program.mico";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
       });
     }
 

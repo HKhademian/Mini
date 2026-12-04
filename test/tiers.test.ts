@@ -234,7 +234,7 @@ test("Stage 7: 5-way differential parity (JS, AOT C11, Tier 1 mini-eval, Tier 2 
         assert.equal(replRun.status, 0, `REPL failed: ${replRun.stderr}`);
         assert.match(replRun.stdout, /^42$/m);
         assert.match(replRun.stdout, /; MiniIR /);
-        assert.match(replRun.stdout, /; MiniCode v1/);
+        assert.match(replRun.stdout, /; MiniCode v2/);
         assert.match(replRun.stdout, /gas: 40/);
         assert.match(replRun.stderr, /gas limit exceeded \(40\)/);
         assert.match(replRun.stdout, /session reset/);
