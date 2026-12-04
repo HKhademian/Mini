@@ -18,10 +18,13 @@ static MINI_ID(text_buffer) sample_buffer = {0};
 static const MINI_ID(value) sample_static = MINI_VALUE_TEXT(&sample_buffer, 0, 2);
 
 static int sample_text(MINI_ID(value) value) {
+    const unsigned char *data = NULL;
+    size_t length = 0;
     return value.kind == MINI_ID(kind_text)
-        && value.text.length == 2
-        && value.text.buffer->items[value.text.offset] == 'o'
-        && value.text.buffer->items[value.text.offset + 1] == 'k';
+        && MINI_ID(text_view)(&value.text, &data, &length)
+        && length == 2
+        && data[0] == 'o'
+        && data[1] == 'k';
 }
 
 int main(int argc, char **argv) {
@@ -69,12 +72,17 @@ int main(int argc, char **argv) {
     if (!sample_text((MINI_ID(value)) MINI_VALUE_TEXT(&sample_buffer, 0, 2))) return 3;
     size_t count = 0;
     MINI_ID(value) once = (MINI_ID(value)) MINI_VALUE_TEXT(&sample_buffer, 0, ++count);
-    if (count != 1 || once.text.length != 1) return 4;
+    const unsigned char *once_data = NULL;
+    size_t once_length = 0;
+    if (count != 1 || !MINI_ID(text_view)(&once.text, &once_data, &once_length) || once_length != 1) return 4;
     unsigned char extra[128] = {0};
     MINI_ID(value) offset_view = MINI_ID(value_text)(&sample_buffer, 1, 1);
     if (MINI_ID(text_buffer_append)(&sample_buffer, extra, sizeof extra)) return 6;
+    const unsigned char *offset_data = NULL;
+    size_t offset_length = 0;
     if (!sample_text(sample_static) || sample_buffer.capacity < sample_buffer.count
-        || offset_view.text.buffer->items[offset_view.text.offset] != 'k') return 7;
+        || !MINI_ID(text_view)(&offset_view.text, &offset_data, &offset_length)
+        || offset_length != 1 || offset_data[0] != 'k') return 7;
     size_t length = sample_buffer.count;
     if (MINI_ID(text_buffer_append)(&sample_buffer, sample_buffer.items, length)) return 8;
     if (sample_buffer.count != length * 2 || sample_buffer.items[length] != 'o') return 9;
