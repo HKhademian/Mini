@@ -160,7 +160,48 @@ fn main() {
     trap_opts := map.new();
     map.set(trap_opts, "trap_errors", true);
     fault_res := vm.minivm_run_with_options(bytecode.minicode_compile(fault_opt), list.new(), trap_opts);
-    assert_true(map.get(fault_res, "ok") == false && map.get(fault_res, "reason") == "error", "if 1 fault preserved");
+    assert_true(
+        map.get(fault_res, "ok") == false && map.get(fault_res, "reason") == "error",
+        "if 1 fault preserved"
+    );
+
+    // 7. Immutable constant-global propagation (chained constants folded, mutable & pre-init-read preserved).
+    cg_sources := map.new();
+    map.set(cg_sources, "libs/core/consts.mini", "KEY_X := \"x\";\nBASE := 40;\n");
+    map.set(
+        cg_sources,
+        "cg.mini",
+        "c := import \"core/consts\";\nDERIVED := c.BASE + 2;\nmut_val := 1;\nfn get_pair() {\n    mut_val = mut_val + 1;\n    return c.KEY_X + \":\" + \"ok\";\n}\nfn get_derived() {\n    return DERIVED;\n}\nout_s := get_pair();\nout_n := get_derived();\n"
+    );
+    cg_loaded := modules.modules_load("cg.mini", cg_sources, opts);
+    assert_true(map.get(cg_loaded, "ok"), "cg load ok");
+    cg_checked := check.check_program(map.get(cg_loaded, "program"), map.new());
+    cg_opt := opt.mir_optimize(lower.lower_program(map.get(cg_checked, "checked"), map.new()));
+    assert_true(map.get(mir.mir_validate(cg_opt), "ok"), "cg opt validates");
+    // KEY_X, BASE, and DERIVED must all be folded away; only mut_val, out_s, out_n remain.
+    assert_true(list.length(map.get(cg_opt, "globals")) == 3, "constant globals compacted");
+    assert_true(map.get(map.get(cg_opt, "opt_stats"), "globals_folded") >= 3, "globals_folded tracked");
+    cg_vm := vm.minivm_init(bytecode.minicode_compile(cg_opt), list.new(), map.new());
+    vm.minivm_run_budgeted(cg_vm, -1, 0);
+    assert_true(list.get(map.get(cg_vm, "globals"), 0) == 2, "mutable global preserved");
+    assert_true(list.get(map.get(cg_vm, "globals"), 1) == "x:ok", "folded string constant works");
+    assert_true(list.get(map.get(cg_vm, "globals"), 2) == 42, "chained derived constant works");
+
+    // Pre-init read of a constant global must NOT be folded (must still fault at runtime).
+    pre_sources := map.new();
+    map.set(
+        pre_sources,
+        "pre.mini",
+        "fn read_late() {\n    return LATE;\n}\nx := read_late();\nLATE := 7;\n"
+    );
+    pre_loaded := modules.modules_load("pre.mini", pre_sources, opts);
+    pre_checked := check.check_program(map.get(pre_loaded, "program"), map.new());
+    pre_opt := opt.mir_optimize(lower.lower_program(map.get(pre_checked, "checked"), map.new()));
+    pre_res := vm.minivm_run_with_options(bytecode.minicode_compile(pre_opt), list.new(), trap_opts);
+    assert_true(
+        map.get(pre_res, "ok") == false && map.get(pre_res, "reason") == "error",
+        "pre-init read still faults"
+    );
     return 0;
 }
 

@@ -1,0 +1,437 @@
+/// Immutable constant-global propagation and dead-global / empty-init compaction over MiniIR.
+/// Strictly general semantic analysis (zero name or module hardcoding) and strictly MiniRT-only.
+
+list := import "core/list";
+map := import "core/map";
+number := import "core/number";
+value := import "core/value";
+mir_type := import "./type/mir";
+
+/// Copy optional debug line metadata from src statement to dst statement.
+fn copy_line(src, dst) {
+    if mir_type.has_line(src) {
+        mir_type.set_line(dst, mir_type.get_line(src));
+    }
+    return dst;
+}
+
+/// Increment an integer counter stored under key in counts map.
+fn inc_count(counts, key) {
+    if map.has(counts, key) {
+        map.set(counts, key, map.get(counts, key) + 1);
+    } else {
+        map.set(counts, key, 1);
+    }
+    return 0;
+}
+
+/// Collect direct non-host calls and global reads from one MIR expression.
+fn scan_expr_effects(expr, calls_out, reads_out) {
+    if !value.is_map(expr) {
+        return 0;
+    }
+    op := mir_type.get_op(expr);
+    if op == mir_type.OP_GLOBAL {
+        map.set(reads_out, number.to_text(mir_type.get_global_id(expr)), true);
+        return 0;
+    }
+    if op == mir_type.OP_UNARY {
+        return scan_expr_effects(mir_type.get_operand(expr), calls_out, reads_out);
+    }
+    if op == mir_type.OP_BINARY {
+        scan_expr_effects(mir_type.get_left(expr), calls_out, reads_out);
+        return scan_expr_effects(mir_type.get_right(expr), calls_out, reads_out);
+    }
+    if op == mir_type.OP_CHECK_BOOL {
+        return scan_expr_effects(mir_type.get_expr(expr), calls_out, reads_out);
+    }
+    if op == mir_type.OP_CALL {
+        if !mir_type.is_host(expr) {
+            map.set(calls_out, mir_type.get_callee(expr), true);
+        }
+        args := mir_type.get_args(expr);
+        i := 0;
+        while i < list.length(args) {
+            scan_expr_effects(list.get(args, i), calls_out, reads_out);
+            i = i + 1;
+        }
+    }
+    return 0;
+}
+
+/// Collect global write counts, direct non-host calls, and global reads across a statement list.
+fn scan_stmts_effects(stmts, write_counts, calls_out, reads_out) {
+    i := 0;
+    while i < list.length(stmts) {
+        s := list.get(stmts, i);
+        op := mir_type.get_op(s);
+        if op == mir_type.OP_DECL_LOCAL {
+            scan_expr_effects(mir_type.get_init(s), calls_out, reads_out);
+        } else if op == mir_type.OP_SET_LOCAL {
+            scan_expr_effects(mir_type.get_value(s), calls_out, reads_out);
+        } else if op == mir_type.OP_SET_GLOBAL {
+            if write_counts != 0 {
+                inc_count(write_counts, number.to_text(mir_type.get_global_id(s)));
+            }
+            scan_expr_effects(mir_type.get_value(s), calls_out, reads_out);
+        } else if op == mir_type.OP_EXPR {
+            scan_expr_effects(mir_type.get_expr(s), calls_out, reads_out);
+        } else if op == mir_type.OP_RETURN {
+            scan_expr_effects(mir_type.get_value(s), calls_out, reads_out);
+        } else if op == mir_type.OP_IF {
+            scan_expr_effects(mir_type.get_cond(s), calls_out, reads_out);
+            scan_stmts_effects(mir_type.get_then_body(s), write_counts, calls_out, reads_out);
+            scan_stmts_effects(mir_type.get_else_body(s), write_counts, calls_out, reads_out);
+        } else if op == mir_type.OP_WHILE {
+            scan_stmts_effects(mir_type.get_cond_prelude(s), write_counts, calls_out, reads_out);
+            scan_expr_effects(mir_type.get_cond(s), calls_out, reads_out);
+            scan_stmts_effects(mir_type.get_body(s), write_counts, calls_out, reads_out);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+/// Expand newly called functions into reachable_fns and accumulate their global reads into read_before.
+fn expand_reachable_reads(new_calls, fn_calls, fn_reads, reachable_fns, read_before) {
+    queue := map.keys(new_calls);
+    head := 0;
+    while head < list.length(queue) {
+        fname := list.get(queue, head);
+        head = head + 1;
+        if !map.has(reachable_fns, fname) {
+            map.set(reachable_fns, fname, true);
+            if map.has(fn_reads, fname) {
+                rkeys := map.keys(map.get(fn_reads, fname));
+                ri := 0;
+                while ri < list.length(rkeys) {
+                    map.set(read_before, list.get(rkeys, ri), true);
+                    ri = ri + 1;
+                }
+            }
+            if map.has(fn_calls, fname) {
+                ckeys := map.keys(map.get(fn_calls, fname));
+                ci := 0;
+                while ci < list.length(ckeys) {
+                    callee := list.get(ckeys, ci);
+                    if !map.has(reachable_fns, callee) {
+                        list.push_back(queue, callee);
+                    }
+                    ci = ci + 1;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+/// Analyze a MIR program and return map[gid_str -> const_expr] of provably constant immutable globals.
+fn find_const_globals(program) {
+    fns := mir_type.get_functions(program);
+    write_counts := map.new();
+    fn_by_name := map.new();
+    fn_calls := map.new();
+    fn_reads := map.new();
+    i := 0;
+    while i < list.length(fns) {
+        f := list.get(fns, i);
+        fname := mir_type.get_name(f);
+        calls := map.new();
+        reads := map.new();
+        scan_stmts_effects(mir_type.get_body(f), write_counts, calls, reads);
+        map.set(fn_by_name, fname, f);
+        map.set(fn_calls, fname, calls);
+        map.set(fn_reads, fname, reads);
+        i = i + 1;
+    }
+
+    const_map := map.new();
+    reachable_fns := map.new();
+    read_before := map.new();
+    init_order := mir_type.get_init_order(program);
+    ii := 0;
+    while ii < list.length(init_order) {
+        iname := list.get(init_order, ii);
+        if map.has(fn_by_name, iname) {
+            stmts := mir_type.get_body(map.get(fn_by_name, iname));
+            si := 0;
+            while si < list.length(stmts) {
+                s := list.get(stmts, si);
+                stmt_calls := map.new();
+                stmt_reads := map.new();
+                if mir_type.get_op(s) == mir_type.OP_SET_GLOBAL {
+                    gid_s := number.to_text(mir_type.get_global_id(s));
+                    rhs := mir_type.get_value(s);
+                    scan_expr_effects(rhs, stmt_calls, stmt_reads);
+                    expand_reachable_reads(stmt_calls, fn_calls, fn_reads, reachable_fns, read_before);
+                    rkeys := map.keys(stmt_reads);
+                    ri := 0;
+                    while ri < list.length(rkeys) {
+                        map.set(read_before, list.get(rkeys, ri), true);
+                        ri = ri + 1;
+                    }
+                    if map.get(write_counts, gid_s) == 1 && value.is_map(rhs)
+                        && mir_type.get_op(rhs) == mir_type.OP_CONST && !map.has(read_before, gid_s) {
+                        map.set(const_map, gid_s, rhs);
+                    }
+                } else {
+                    scan_stmts_effects(list.of(s), 0, stmt_calls, stmt_reads);
+                    expand_reachable_reads(stmt_calls, fn_calls, fn_reads, reachable_fns, read_before);
+                    rkeys := map.keys(stmt_reads);
+                    ri := 0;
+                    while ri < list.length(rkeys) {
+                        map.set(read_before, list.get(rkeys, ri), true);
+                        ri = ri + 1;
+                    }
+                }
+                si = si + 1;
+            }
+        }
+        ii = ii + 1;
+    }
+    return const_map;
+}
+
+/// Rewrite global reads in one expression: fold constant globals and remap remaining global IDs.
+fn rewrite_expr_globals(expr, const_map, remap, stats) {
+    if !value.is_map(expr) {
+        return expr;
+    }
+    op := mir_type.get_op(expr);
+    if op == mir_type.OP_GLOBAL {
+        gid_s := number.to_text(mir_type.get_global_id(expr));
+        if map.has(const_map, gid_s) {
+            c := map.get(const_map, gid_s);
+            mir_type.bump_stat(stats, mir_type.KEY_GLOBALS_FOLDED);
+            return mir_type.new_const(mir_type.get_kind(c), mir_type.get_value(c));
+        }
+        return mir_type.new_global(map.get(remap, gid_s), mir_type.get_check_init(expr));
+    }
+    if op == mir_type.OP_UNARY {
+        return mir_type.new_unary(
+            mir_type.get_operator(expr),
+            rewrite_expr_globals(mir_type.get_operand(expr), const_map, remap, stats),
+            mir_type.get_kind_hint(expr)
+        );
+    }
+    if op == mir_type.OP_BINARY {
+        return mir_type.new_binary(
+            mir_type.get_operator(expr),
+            rewrite_expr_globals(mir_type.get_left(expr), const_map, remap, stats),
+            rewrite_expr_globals(mir_type.get_right(expr), const_map, remap, stats),
+            mir_type.get_left_hint(expr),
+            mir_type.get_right_hint(expr),
+            mir_type.get_result_hint(expr)
+        );
+    }
+    if op == mir_type.OP_CHECK_BOOL {
+        return mir_type.new_check_bool(rewrite_expr_globals(mir_type.get_expr(expr), const_map, remap, stats));
+    }
+    if op == mir_type.OP_CALL {
+        args := mir_type.get_args(expr);
+        new_args := list.new();
+        i := 0;
+        while i < list.length(args) {
+            list.push_back(new_args, rewrite_expr_globals(list.get(args, i), const_map, remap, stats));
+            i = i + 1;
+        }
+        return mir_type.new_call(
+            mir_type.get_callee(expr),
+            mir_type.get_module(expr),
+            new_args,
+            mir_type.is_host(expr)
+        );
+    }
+    return expr;
+}
+
+/// Rewrite statements: drop folded constant global initializers and remap remaining global IDs.
+fn rewrite_stmts_globals(stmts, const_map, remap, stats) {
+    out := list.new();
+    i := 0;
+    while i < list.length(stmts) {
+        s := list.get(stmts, i);
+        op := mir_type.get_op(s);
+        if op == mir_type.OP_DECL_LOCAL {
+            list.push_back(
+                out,
+                copy_line(
+                    s,
+                    mir_type.new_decl_local(
+                        mir_type.get_slot(s),
+                        mir_type.get_name(s),
+                        rewrite_expr_globals(mir_type.get_init(s), const_map, remap, stats)
+                    )
+                )
+            );
+        } else if op == mir_type.OP_SET_LOCAL {
+            list.push_back(
+                out,
+                copy_line(
+                    s,
+                    mir_type.new_set_local(
+                        mir_type.get_slot(s),
+                        rewrite_expr_globals(mir_type.get_value(s), const_map, remap, stats)
+                    )
+                )
+            );
+        } else if op == mir_type.OP_SET_GLOBAL {
+            gid_s := number.to_text(mir_type.get_global_id(s));
+            if !map.has(const_map, gid_s) {
+                list.push_back(
+                    out,
+                    copy_line(
+                        s,
+                        mir_type.new_set_global(
+                            map.get(remap, gid_s),
+                            rewrite_expr_globals(mir_type.get_value(s), const_map, remap, stats)
+                        )
+                    )
+                );
+            }
+        } else if op == mir_type.OP_EXPR {
+            list.push_back(
+                out,
+                copy_line(
+                    s,
+                    mir_type.new_expr_stmt(rewrite_expr_globals(mir_type.get_expr(s), const_map, remap, stats))
+                )
+            );
+        } else if op == mir_type.OP_RETURN {
+            list.push_back(
+                out,
+                copy_line(
+                    s,
+                    mir_type.new_return(rewrite_expr_globals(mir_type.get_value(s), const_map, remap, stats))
+                )
+            );
+        } else if op == mir_type.OP_IF {
+            list.push_back(
+                out,
+                copy_line(
+                    s,
+                    mir_type.new_if(
+                        rewrite_expr_globals(mir_type.get_cond(s), const_map, remap, stats),
+                        mir_type.get_cond_hint(s),
+                        rewrite_stmts_globals(mir_type.get_then_body(s), const_map, remap, stats),
+                        rewrite_stmts_globals(mir_type.get_else_body(s), const_map, remap, stats)
+                    )
+                )
+            );
+        } else if op == mir_type.OP_WHILE {
+            list.push_back(
+                out,
+                copy_line(
+                    s,
+                    mir_type.new_while(
+                        rewrite_stmts_globals(mir_type.get_cond_prelude(s), const_map, remap, stats),
+                        rewrite_expr_globals(mir_type.get_cond(s), const_map, remap, stats),
+                        mir_type.get_cond_hint(s),
+                        rewrite_stmts_globals(mir_type.get_body(s), const_map, remap, stats)
+                    )
+                )
+            );
+        } else {
+            list.push_back(out, s);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+/// Return true if a module __init body performs no observable work (empty or only returns a literal).
+fn is_empty_init_body(stmts) {
+    n := list.length(stmts);
+    if n == 0 {
+        return true;
+    }
+    if n == 1 {
+        s := list.get(stmts, 0);
+        if mir_type.get_op(s) == mir_type.OP_RETURN {
+            v := mir_type.get_value(s);
+            return value.is_map(v) && mir_type.get_op(v) == mir_type.OP_CONST;
+        }
+    }
+    return false;
+}
+
+/// Propagate immutable constant globals, compact remaining global slots, and drop empty __init functions.
+fn opt_fold_const_globals(program, stats) {
+    const_map := find_const_globals(program);
+    if list.length(map.keys(const_map)) == 0 {
+        return program;
+    }
+    old_globals := mir_type.get_globals(program);
+    new_globals := list.new();
+    remap := map.new();
+    gi := 0;
+    while gi < list.length(old_globals) {
+        g := list.get(old_globals, gi);
+        old_s := number.to_text(gi);
+        if !map.has(const_map, old_s) {
+            new_id := list.length(new_globals);
+            map.set(remap, old_s, new_id);
+            list.push_back(
+                new_globals,
+                mir_type.new_global_desc(
+                    new_id,
+                    mir_type.get_name(g),
+                    mir_type.get_source_name(g),
+                    mir_type.get_file_order(g),
+                    mir_type.get_canonical_module(g),
+                    mir_type.needs_init_guard(g)
+                )
+            );
+        }
+        gi = gi + 1;
+    }
+
+    old_fns := mir_type.get_functions(program);
+    dropped_inits := map.new();
+    new_fns := list.new();
+    fi := 0;
+    while fi < list.length(old_fns) {
+        f := list.get(old_fns, fi);
+        new_body := rewrite_stmts_globals(mir_type.get_body(f), const_map, remap, stats);
+        if mir_type.is_init(f) && is_empty_init_body(new_body) {
+            map.set(dropped_inits, mir_type.get_name(f), true);
+        } else {
+            nf := mir_type.new_function(
+                mir_type.get_name(f),
+                mir_type.get_canonical_module(f),
+                mir_type.get_logical_module(f),
+                mir_type.get_intrinsic_kind(f),
+                mir_type.get_params(f),
+                mir_type.get_local_count(f),
+                mir_type.get_local_names(f),
+                mir_type.captures_args(f),
+                mir_type.is_init(f),
+                new_body
+            );
+            mir_type.set_inline_hint(nf, mir_type.is_inline_hint(f));
+            list.push_back(new_fns, nf);
+        }
+        fi = fi + 1;
+    }
+
+    old_inits := mir_type.get_init_order(program);
+    new_inits := list.new();
+    ii := 0;
+    while ii < list.length(old_inits) {
+        iname := list.get(old_inits, ii);
+        if !map.has(dropped_inits, iname) {
+            list.push_back(new_inits, iname);
+        }
+        ii = ii + 1;
+    }
+
+    return mir_type.new_program(
+        mir_type.get_schema_version(program),
+        mir_type.get_main_source(program),
+        mir_type.has_shebang(program),
+        new_globals,
+        new_fns,
+        new_inits,
+        mir_type.get_host_calls(program)
+    );
+}

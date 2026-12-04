@@ -9,12 +9,14 @@ text := import "core/text";
 value := import "core/value";
 mir_type := import "./type/mir";
 symbols := import "./type/symbols";
+opt_globals := import "./opt-globals";
 
 /// Safe integer half-bound so folded a + b and a - b stay exact IEEE-754 integers.
 OPT_HALF_SAFE_INT := 4503599627370495;
 OPT_MAX_INT_DIGITS := 16;
 OPT_MAX_FOLD_TEXT_LEN := 256;
 OPT_DECIMAL_DIGITS := "0123456789";
+OPT_MAX_GLOBAL_ROUNDS := 3;
 
 /// Copy optional debug line metadata from src statement to dst statement.
 fn copy_line(src, dst) {
@@ -664,9 +666,8 @@ fn opt_stmts(stmts, reads, writes, stats) {
     return out;
 }
 
-/// Optimize a complete MiniIR program in a target-agnostic pass and return a new MiniIR program.
-fn mir_optimize(program) {
-    stats := mir_type.new_opt_stats();
+/// Run one per-function local optimization pass (constant folding, DCE, temp folding).
+fn opt_functions_once(program, stats) {
     fns := mir_type.get_functions(program);
     new_fns := list.new();
     i := 0;
@@ -689,11 +690,11 @@ fn mir_optimize(program) {
             mir_type.is_init(f),
             new_body
         );
+        mir_type.set_inline_hint(nf, mir_type.is_inline_hint(f));
         list.push_back(new_fns, nf);
         i = i + 1;
     }
-
-    out := mir_type.new_program(
+    return mir_type.new_program(
         mir_type.get_schema_version(program),
         mir_type.get_main_source(program),
         mir_type.has_shebang(program),
@@ -702,6 +703,26 @@ fn mir_optimize(program) {
         mir_type.get_init_order(program),
         mir_type.get_host_calls(program)
     );
-    mir_type.set_opt_stats(out, stats);
-    return out;
+}
+
+/// Optimize a complete MiniIR program in a target-agnostic pass and return a new MiniIR program.
+fn mir_optimize(program) {
+    stats := mir_type.new_opt_stats();
+    cur := opt_functions_once(program, stats);
+    round := 0;
+    while round < OPT_MAX_GLOBAL_ROUNDS {
+        before_globals := mir_type.get_globals_folded(stats);
+        before_count := list.length(mir_type.get_globals(cur));
+        cur = opt_globals.opt_fold_const_globals(cur, stats);
+        after_globals := mir_type.get_globals_folded(stats);
+        after_count := list.length(mir_type.get_globals(cur));
+        if after_globals == before_globals && after_count == before_count {
+            round = OPT_MAX_GLOBAL_ROUNDS;
+        } else {
+            cur = opt_functions_once(cur, stats);
+            round = round + 1;
+        }
+    }
+    mir_type.set_opt_stats(cur, stats);
+    return cur;
 }
