@@ -395,12 +395,14 @@ fn parser_block(parser) {
     has_return := list.length(statements) > 0
         && map.get(list.get(statements, list.length(statements) - 1), "node_kind") == ast.AST_RETURN;
     map.set(node, "ends_with_return", has_return);
+    map.set(node, "end_line", map.get(close, "line"));
     ast.ast_finish(node, close);
     return node;
 }
 
 /// Parse one top-level or invalid nested function declaration (ordinary or #intrinsic).
 fn parser_function(parser, is_intrinsic, marker, doc) {
+    start_pos := map.get(parser, "position");
     fn_token := parser_take(parser);
     anchor := fn_token;
     if is_intrinsic {
@@ -451,6 +453,8 @@ fn parser_function(parser, is_intrinsic, marker, doc) {
         map.set(node, "body", 0);
         map.set(node, "intrinsic_kind", "hard");
         map.set(node, "doc", doc);
+        map.set(node, "line_count", 0);
+        map.set(node, "symbol_count", 0);
         ast.ast_finish(node, semi);
         return node;
     }
@@ -459,6 +463,11 @@ fn parser_function(parser, is_intrinsic, marker, doc) {
     if is_intrinsic {
         intrinsic_kind = "soft";
     }
+    line_count := map.get(body, "end_line") - map.get(anchor, "line") + 1;
+    if line_count < 1 {
+        line_count = 1;
+    }
+    symbol_count := map.get(parser, "position") - start_pos;
     node := ast.ast_node(ast.AST_FUNCTION, anchor);
     map.set(node, "name", name_text);
     if name_token != 0 {
@@ -468,6 +477,8 @@ fn parser_function(parser, is_intrinsic, marker, doc) {
     map.set(node, "body", body);
     map.set(node, "intrinsic_kind", intrinsic_kind);
     map.set(node, "doc", doc);
+    map.set(node, "line_count", line_count);
+    map.set(node, "symbol_count", symbol_count);
     ast.ast_finish(node, body);
     return node;
 }

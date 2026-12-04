@@ -24,11 +24,18 @@ fn main(args) {
     explicit_stdlib := "";
     project_dir := "";
     pkg_roots := map.new();
+    lint_cfg := map.new();
     positional := list.new();
     i := 0;
     while i < list.length(args) {
         arg := list.get(args, i);
-        if arg == "--stdlib" && i + 1 < list.length(args) {
+        lint_hit := project_config.project_parse_lint_flag(args, i, lint_cfg);
+        if map.get(lint_hit, "matched") {
+            if map.get(lint_hit, "error") != "" {
+                fail(map.get(lint_hit, "error"));
+            }
+            i = i + map.get(lint_hit, "advance");
+        } else if arg == "--stdlib" && i + 1 < list.length(args) {
             explicit_stdlib = list.get(args, i + 1);
             i = i + 2;
         } else if arg == "--project" && i + 1 < list.length(args) {
@@ -85,12 +92,14 @@ fn main(args) {
     map.set(extra_opts, "stdlib", explicit_stdlib);
     map.set(extra_opts, "project", project_dir);
     map.set(extra_opts, "pkg_roots", pkg_roots);
+    map.set(extra_opts, "lint", lint_cfg);
     checked := check_source.check_source_text_opts(source, name, base, map.new(), extra_opts);
     diags := map.get(checked, "diagnostics");
     if list.length(diags) > 0 {
         io.write_error(diag.diag_format_all(diags));
     }
-    if !map.get(checked, "ok") {
+    deny_warnings := map.has(lint_cfg, "deny_warnings") && map.get(lint_cfg, "deny_warnings");
+    if !map.get(checked, "ok") || (deny_warnings && list.length(diags) > 0) {
         process.exit(1);
     }
     return 0;

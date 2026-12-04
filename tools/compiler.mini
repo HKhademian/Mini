@@ -142,6 +142,7 @@ fn build_load_opts(source_path, explicit_stdlib, project_dir, cli_pkg_roots) {
     map.set(opts, "extra_libs", map.get(manifest, "libs"));
     map.set(opts, "pkg_roots", pkg_roots);
     map.set(opts, "display_name", path.basename(source_path));
+    map.set(opts, "manifest_lint", map.get(manifest, "lint"));
     return opts;
 }
 
@@ -169,15 +170,28 @@ fn select_diagnostics(all_diags, first_error_only) {
 }
 
 /// Load and check a program from disk, printing diagnostics and exiting on error.
-fn load_and_check_opts(source_path, warn, first_error_only, explicit_stdlib, project_dir, cli_pkg_roots) {
+fn load_and_check_opts(
+    source_path,
+    warn,
+    first_error_only,
+    explicit_stdlib,
+    project_dir,
+    cli_pkg_roots,
+    cli_lint
+) {
     opts := build_load_opts(source_path, explicit_stdlib, project_dir, cli_pkg_roots);
     loaded := modules.modules_load(source_path, map.new(), opts);
     all_diags := list.copy(map.get(loaded, "diagnostics"));
     program := map.get(loaded, "program");
     checked_val := 0;
     if map.get(loaded, "ok") {
+        warn_enabled := warn;
+        if value.is_map(cli_lint) && map.has(cli_lint, "warn") {
+            warn_enabled = map.get(cli_lint, "warn");
+        }
         check_opts := map.new();
-        map.set(check_opts, "warn", warn);
+        map.set(check_opts, "warn", warn_enabled);
+        project_config.project_apply_lint_opts(check_opts, map.get(opts, "manifest_lint"), cli_lint, 0, 0);
         checked := check.check_program(program, check_opts);
         checked_val = map.get(checked, "checked");
         check_diags := map.get(checked, "diagnostics");
@@ -190,7 +204,8 @@ fn load_and_check_opts(source_path, warn, first_error_only, explicit_stdlib, pro
     if list.length(all_diags) > 0 {
         io.write_error(diag.diag_format_all(select_diagnostics(all_diags, first_error_only)));
     }
-    if diag.diag_has_errors(all_diags) {
+    deny_warnings := value.is_map(cli_lint) && map.has(cli_lint, "deny_warnings") && map.get(cli_lint, "deny_warnings");
+    if diag.diag_has_errors(all_diags) || (deny_warnings && list.length(all_diags) > 0) {
         process.exit(1);
     }
     res := map.new();
@@ -263,14 +278,19 @@ fn parse_inspect_args(first, args) {
     map.set(cfg, "stdlib", "");
     map.set(cfg, "project_dir", "");
     cli_pkg_roots := map.new();
+    cli_lint := map.new();
     export_fns := list.new();
     source_path := "";
     i := 1;
     while i < list.length(args) {
         arg := list.get(args, i);
-        if arg == "--no-warn" {
-            map.set(cfg, "warn", false);
-            i = i + 1;
+        lint_hit := project_config.project_parse_lint_flag(args, i, cli_lint);
+        if map.get(lint_hit, "matched") {
+            if map.get(lint_hit, "error") != "" {
+                io.write_error(map.get(lint_hit, "error") + "\n");
+                process.exit(1);
+            }
+            i = i + map.get(lint_hit, "advance");
         } else if arg == "--no-opt" {
             map.set(cfg, "opt_enabled", false);
             i = i + 1;
@@ -307,6 +327,7 @@ fn parse_inspect_args(first, args) {
         }
     }
     map.set(cfg, "cli_pkg_roots", cli_pkg_roots);
+    map.set(cfg, "cli_lint", cli_lint);
     map.set(cfg, "export_fns", export_fns);
     map.set(cfg, "source_path", source_path);
     return cfg;
@@ -331,7 +352,8 @@ fn run_inspect_mode(first, args) {
         false,
         map.get(cfg, "stdlib"),
         map.get(cfg, "project_dir"),
-        map.get(cfg, "cli_pkg_roots")
+        map.get(cfg, "cli_pkg_roots"),
+        map.get(cfg, "cli_lint")
     );
     if first == "--dump-ast" {
         io.write_line(json.text(clean_program(map.get(res, "program"))));
@@ -378,11 +400,19 @@ fn parse_compile_args(args) {
     map.set(cfg, "project_dir", "");
     export_fns := list.new();
     cli_pkg_roots := map.new();
+    cli_lint := map.new();
     positional := list.new();
     i := 0;
     while i < list.length(args) {
         arg := list.get(args, i);
-        if arg == "--target" && i + 1 < list.length(args) {
+        lint_hit := project_config.project_parse_lint_flag(args, i, cli_lint);
+        if map.get(lint_hit, "matched") {
+            if map.get(lint_hit, "error") != "" {
+                io.write_error(map.get(lint_hit, "error") + "\n");
+                process.exit(1);
+            }
+            i = i + map.get(lint_hit, "advance");
+        } else if arg == "--target" && i + 1 < list.length(args) {
             target_name := list.get(args, i + 1);
             if target_name != "js" && target_name != "c" {
                 fail_usage();
@@ -429,6 +459,7 @@ fn parse_compile_args(args) {
     }
     map.set(cfg, "export_fns", export_fns);
     map.set(cfg, "cli_pkg_roots", cli_pkg_roots);
+    map.set(cfg, "cli_lint", cli_lint);
     map.set(cfg, "positional", positional);
     return cfg;
 }
@@ -528,7 +559,7 @@ fn main(args) {
         return run_dump_tokens(args);
     }
     if first == "--hover" && list.length(args) >= 3 {
-        res := load_and_check_opts(list.get(args, 1), false, false, "", "", map.new());
+        res := load_and_check_opts(list.get(args, 1), false, false, "", "", map.new(), 0);
         checked := map.get(res, "checked");
         entry_path := map.get(map.get(checked, "program"), "entry");
         hover := check.check_hover_at(checked, entry_path, number.from_text(list.get(args, 2)));
@@ -580,7 +611,8 @@ fn main(args) {
         true,
         map.get(cfg, "stdlib"),
         map.get(cfg, "project_dir"),
-        map.get(cfg, "cli_pkg_roots")
+        map.get(cfg, "cli_pkg_roots"),
+        map.get(cfg, "cli_lint")
     );
     return emit_compiled_output(res, cfg, target);
 }

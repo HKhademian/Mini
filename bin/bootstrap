@@ -1973,10 +1973,12 @@ function parser_block(parser = 0) {
     }
     let has_return = $sc10$10;
     map_set(node, "ends_with_return", has_return);
+    map_set(node, "end_line", map_get(close, "line"));
     ast_finish(node, close);
     return node;
 }
 function parser_function(parser = 0, is_intrinsic = 0, marker = 0, doc = 0) {
+    let start_pos = map_get(parser, "position");
     let fn_token = parser_take(parser);
     let anchor = fn_token;
     if ($mini_bool(is_intrinsic)) {
@@ -1996,11 +1998,11 @@ function parser_function(parser = 0, is_intrinsic = 0, marker = 0, doc = 0) {
     }
     parser_expect(parser, "(");
     let parameter_nodes = list_new();
-    let $sc9$9 = false;
+    let $sc10$10 = false;
     if ((map_get(parser_token(parser), "text") !== ")")) {
-        $sc9$9 = (map_get(parser_token(parser), "kind") !== "eof");
+        $sc10$10 = (map_get(parser_token(parser), "kind") !== "eof");
     }
-    if ($sc9$9) {
+    if ($sc10$10) {
         let first = parser_identifier(parser, "expected parameter name");
         if ((first !== 0)) {
             let pnode = ast_node($mini_global($init_16, AST_NAME, "AST_NAME"), first);
@@ -2012,19 +2014,19 @@ function parser_function(parser = 0, is_intrinsic = 0, marker = 0, doc = 0) {
             parser_take(parser);
             let next = parser_identifier(parser, "expected parameter name");
             if ((next !== 0)) {
-                let pnode$13 = ast_node($mini_global($init_16, AST_NAME, "AST_NAME"), next);
-                map_set(pnode$13, "name", map_get(next, "text"));
-                map_set(pnode$13, "role", "parameter");
-                push_back(parameter_nodes, pnode$13);
+                let pnode$14 = ast_node($mini_global($init_16, AST_NAME, "AST_NAME"), next);
+                map_set(pnode$14, "name", map_get(next, "text"));
+                map_set(pnode$14, "role", "parameter");
+                push_back(parameter_nodes, pnode$14);
             }
         }
     }
     parser_expect(parser, ")");
-    let $sc14$14 = false;
+    let $sc15$15 = false;
     if ($mini_bool(is_intrinsic)) {
-        $sc14$14 = (map_get(parser_token(parser), "text") === ";");
+        $sc15$15 = (map_get(parser_token(parser), "text") === ";");
     }
-    if ($sc14$14) {
+    if ($sc15$15) {
         let semi = parser_take(parser);
         let node = ast_node($mini_global($init_8, AST_FUNCTION, "AST_FUNCTION"), anchor);
         map_set(node, "name", name_text);
@@ -2035,6 +2037,8 @@ function parser_function(parser = 0, is_intrinsic = 0, marker = 0, doc = 0) {
         map_set(node, "body", 0);
         map_set(node, "intrinsic_kind", "hard");
         map_set(node, "doc", doc);
+        map_set(node, "line_count", 0);
+        map_set(node, "symbol_count", 0);
         ast_finish(node, semi);
         return node;
     }
@@ -2043,17 +2047,25 @@ function parser_function(parser = 0, is_intrinsic = 0, marker = 0, doc = 0) {
     if ($mini_bool(is_intrinsic)) {
         intrinsic_kind = "soft";
     }
-    let node$19 = ast_node($mini_global($init_8, AST_FUNCTION, "AST_FUNCTION"), anchor);
-    map_set(node$19, "name", name_text);
-    if ((name_token !== 0)) {
-        map_set(node$19, "name_token", name_token);
+    let $t20$20 = map_get(body, "end_line");
+    let line_count = (($t20$20 - map_get(anchor, "line")) + 1);
+    if ((line_count < 1)) {
+        line_count = 1;
     }
-    map_set(node$19, "parameters", parameter_nodes);
-    map_set(node$19, "body", body);
-    map_set(node$19, "intrinsic_kind", intrinsic_kind);
-    map_set(node$19, "doc", doc);
-    ast_finish(node$19, body);
-    return node$19;
+    let symbol_count = (map_get(parser, "position") - start_pos);
+    let node$23 = ast_node($mini_global($init_8, AST_FUNCTION, "AST_FUNCTION"), anchor);
+    map_set(node$23, "name", name_text);
+    if ((name_token !== 0)) {
+        map_set(node$23, "name_token", name_token);
+    }
+    map_set(node$23, "parameters", parameter_nodes);
+    map_set(node$23, "body", body);
+    map_set(node$23, "intrinsic_kind", intrinsic_kind);
+    map_set(node$23, "doc", doc);
+    map_set(node$23, "line_count", line_count);
+    map_set(node$23, "symbol_count", symbol_count);
+    ast_finish(node$23, body);
+    return node$23;
 }
 function parse_import_stmt(parser = 0, doc = 0) {
     let alias_tok = parser_take(parser);
@@ -3367,6 +3379,69 @@ function check_block(state = 0, block = 0) {
     map_set(state, "declared", outer_decl);
     return 0;
 }
+function check_function_lint(state = 0, stmt = 0) {
+    if ((!$mini_bool(map_get(state, "warn")))) {
+        return 0;
+    }
+    let $sc2$2 = false;
+    if ((!$mini_bool(map_get(state, "warn_all_modules")))) {
+        let $t3$3 = map_get(state, "current_module");
+        $sc2$2 = ($t3$3 !== map_get(state, "entry_module"));
+    }
+    if ($sc2$2) {
+        return 0;
+    }
+    let name = map_get(stmt, "name");
+    if ((name === "")) {
+        return 0;
+    }
+    let anchor = stmt;
+    let $sc6$6 = false;
+    if ($mini_bool(map_has(stmt, "name_token"))) {
+        $sc6$6 = is_map(map_get(stmt, "name_token"));
+    }
+    if ($sc6$6) {
+        anchor = map_get(stmt, "name_token");
+    }
+    if ($mini_bool(map_get(state, "warn_undocumented"))) {
+        let doc = map_get(stmt, "doc");
+        let $sc8$8 = true;
+        if ((!is_list(doc))) {
+        } else {
+            $sc8$8 = ((doc).length === 0);
+        }
+        if ($sc8$8) {
+            check_warn(state, anchor, (("function '" + name) + "' is missing a /// doc comment"));
+        }
+    }
+    let max_lines = map_get(state, "max_fn_lines");
+    let $sc10$10 = false;
+    if ((max_lines > 0)) {
+        $sc10$10 = $mini_bool(map_has(stmt, "line_count"));
+    }
+    if ($sc10$10) {
+        let lines = map_get(stmt, "line_count");
+        if ((lines > max_lines)) {
+            let $t12$12 = (("function '" + name) + "' is too long (");
+            let $t13$13 = (($t12$12 + number_to_text(lines)) + " lines, max ");
+            check_warn(state, anchor, (($t13$13 + number_to_text(max_lines)) + ")"));
+        }
+    }
+    let max_symbols = map_get(state, "max_fn_symbols");
+    let $sc15$15 = false;
+    if ((max_symbols > 0)) {
+        $sc15$15 = $mini_bool(map_has(stmt, "symbol_count"));
+    }
+    if ($sc15$15) {
+        let symbols = map_get(stmt, "symbol_count");
+        if ((symbols > max_symbols)) {
+            let $t17$17 = (("function '" + name) + "' is too complex (");
+            let $t18$18 = (($t17$17 + number_to_text(symbols)) + " symbols, max ");
+            check_warn(state, anchor, (($t18$18 + number_to_text(max_symbols)) + ")"));
+        }
+    }
+    return 0;
+}
 function check_function_stmt(state = 0, stmt = 0) {
     let name = map_get(stmt, "name");
     let aliases = map_get(state, "module_aliases");
@@ -3377,6 +3452,7 @@ function check_function_stmt(state = 0, stmt = 0) {
     if ($sc4$4) {
         check_error(state, stmt, (("cannot shadow module alias '" + name) + "'"));
     }
+    check_function_lint(state, stmt);
     let body = map_get(stmt, "body");
     map_set(stmt, "captures_arguments", false);
     map_set(stmt, "result_kind", "unknown");
@@ -3596,23 +3672,42 @@ function check_module(state = 0, canonical = 0, record = 0, module_exports = 0) 
 }
 function check_program(program = 0, options = 0) {
     let warn = true;
-    let $sc3$3 = false;
+    let max_fn_lines = 0;
+    let max_fn_symbols = 0;
+    let warn_undocumented = false;
+    let warn_all_modules = false;
     if (is_map(options)) {
-        $sc3$3 = $mini_bool(map_has(options, "warn"));
-    }
-    if ($sc3$3) {
-        warn = map_get(options, "warn");
+        if ($mini_bool(map_has(options, "warn"))) {
+            warn = map_get(options, "warn");
+        }
+        if ($mini_bool(map_has(options, "max_fn_lines"))) {
+            max_fn_lines = map_get(options, "max_fn_lines");
+        }
+        if ($mini_bool(map_has(options, "max_fn_symbols"))) {
+            max_fn_symbols = map_get(options, "max_fn_symbols");
+        }
+        if ($mini_bool(map_has(options, "warn_undocumented"))) {
+            warn_undocumented = map_get(options, "warn_undocumented");
+        }
+        if ($mini_bool(map_has(options, "warn_all_modules"))) {
+            warn_all_modules = map_get(options, "warn_all_modules");
+        }
     }
     let decl_index = map_get(program, "decl_index");
     let module_exports = map_get(decl_index, "module_exports");
     let state = map_new();
     map_set(state, "module_exports", module_exports);
+    map_set(state, "entry_module", map_get(program, "entry"));
     map_set(state, "current_module", "");
     map_set(state, "module_aliases", map_new());
     map_set(state, "variables", map_new());
     map_set(state, "declared", map_new());
     map_set(state, "diagnostics", list_new());
     map_set(state, "warn", warn);
+    map_set(state, "max_fn_lines", max_fn_lines);
+    map_set(state, "max_fn_symbols", max_fn_symbols);
+    map_set(state, "warn_undocumented", warn_undocumented);
+    map_set(state, "warn_all_modules", warn_all_modules);
     map_set(state, "depth", 0);
     map_set(state, "in_function", false);
     map_set(state, "current_function", 0);

@@ -3,9 +3,13 @@
 
 list := import "core/list";
 map := import "core/map";
+number := import "core/number";
 value := import "core/value";
 ast := import "./ast";
 diag := import "./diagnostic";
+
+DEFAULT_LINT_MAX_FN_LINES := 100;
+DEFAULT_LINT_MAX_FN_SYMBOLS := 500;
 
 /// Return whether kind can participate in addition.
 fn check_additive_kind(kind) {
@@ -311,6 +315,55 @@ fn check_block(state, block) {
     return 0;
 }
 
+/// Emit optional function-level lint warnings (documentation, line length, symbol count).
+fn check_function_lint(state, stmt) {
+    if !map.get(state, "warn") {
+        return 0;
+    }
+    if !map.get(state, "warn_all_modules") && map.get(state, "current_module") != map.get(state, "entry_module") {
+        return 0;
+    }
+    name := map.get(stmt, "name");
+    if name == "" {
+        return 0;
+    }
+    anchor := stmt;
+    if map.has(stmt, "name_token") && value.is_map(map.get(stmt, "name_token")) {
+        anchor = map.get(stmt, "name_token");
+    }
+    if map.get(state, "warn_undocumented") {
+        doc := map.get(stmt, "doc");
+        if !value.is_list(doc) || list.length(doc) == 0 {
+            check_warn(state, anchor, "function '" + name + "' is missing a /// doc comment");
+        }
+    }
+    max_lines := map.get(state, "max_fn_lines");
+    if max_lines > 0 && map.has(stmt, "line_count") {
+        lines := map.get(stmt, "line_count");
+        if lines > max_lines {
+            check_warn(
+                state,
+                anchor,
+                "function '" + name + "' is too long (" + number.to_text(lines) + " lines, max "
+                + number.to_text(max_lines) + ")"
+            );
+        }
+    }
+    max_symbols := map.get(state, "max_fn_symbols");
+    if max_symbols > 0 && map.has(stmt, "symbol_count") {
+        symbols := map.get(stmt, "symbol_count");
+        if symbols > max_symbols {
+            check_warn(
+                state,
+                anchor,
+                "function '" + name + "' is too complex (" + number.to_text(symbols) + " symbols, max "
+                + number.to_text(max_symbols) + ")"
+            );
+        }
+    }
+    return 0;
+}
+
 /// Check a top-level function declaration and record its inferred metadata.
 fn check_function_stmt(state, stmt) {
     name := map.get(stmt, "name");
@@ -318,6 +371,7 @@ fn check_function_stmt(state, stmt) {
     if name != "" && map.has(aliases, name) {
         check_error(state, stmt, "cannot shadow module alias '" + name + "'");
     }
+    check_function_lint(state, stmt);
     body := map.get(stmt, "body");
     map.set(stmt, "captures_arguments", false);
     map.set(stmt, "result_kind", "unknown");
@@ -539,20 +593,43 @@ fn check_module(state, canonical, record, module_exports) {
 /// Run semantic checks over a loaded MiniModules program and return {ok, checked, diagnostics}.
 fn check_program(program, options) {
     warn := true;
-    if value.is_map(options) && map.has(options, "warn") {
-        warn = map.get(options, "warn");
+    max_fn_lines := 0;
+    max_fn_symbols := 0;
+    warn_undocumented := false;
+    warn_all_modules := false;
+    if value.is_map(options) {
+        if map.has(options, "warn") {
+            warn = map.get(options, "warn");
+        }
+        if map.has(options, "max_fn_lines") {
+            max_fn_lines = map.get(options, "max_fn_lines");
+        }
+        if map.has(options, "max_fn_symbols") {
+            max_fn_symbols = map.get(options, "max_fn_symbols");
+        }
+        if map.has(options, "warn_undocumented") {
+            warn_undocumented = map.get(options, "warn_undocumented");
+        }
+        if map.has(options, "warn_all_modules") {
+            warn_all_modules = map.get(options, "warn_all_modules");
+        }
     }
     decl_index := map.get(program, "decl_index");
     module_exports := map.get(decl_index, "module_exports");
 
     state := map.new();
     map.set(state, "module_exports", module_exports);
+    map.set(state, "entry_module", map.get(program, "entry"));
     map.set(state, "current_module", "");
     map.set(state, "module_aliases", map.new());
     map.set(state, "variables", map.new());
     map.set(state, "declared", map.new());
     map.set(state, "diagnostics", list.new());
     map.set(state, "warn", warn);
+    map.set(state, "max_fn_lines", max_fn_lines);
+    map.set(state, "max_fn_symbols", max_fn_symbols);
+    map.set(state, "warn_undocumented", warn_undocumented);
+    map.set(state, "warn_all_modules", warn_all_modules);
     map.set(state, "depth", 0);
     map.set(state, "in_function", false);
     map.set(state, "current_function", 0);

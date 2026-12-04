@@ -4,6 +4,7 @@ file := import "core/file";
 json := import "core/json";
 list := import "core/list";
 map := import "core/map";
+number := import "core/number";
 path := import "core/path";
 process := import "core/process";
 text := import "core/text";
@@ -111,6 +112,7 @@ fn project_load_manifest(project_dir) {
     map.set(out, "libs", list.new());
     map.set(out, "target", "");
     map.set(out, "packages", map.new());
+    map.set(out, "lint", map.new());
     map.set(out, "error", "");
     if project_dir == "" {
         return out;
@@ -171,6 +173,132 @@ fn project_load_manifest(project_dir) {
             i = i + 1;
         }
         map.set(out, "packages", pkgs);
+    }
+    if map.has(data, "lint") && value.is_map(map.get(data, "lint")) {
+        raw_lint := map.get(data, "lint");
+        lint := map.new();
+        if map.has(raw_lint, "max_fn_lines") && value.is_number(map.get(raw_lint, "max_fn_lines")) {
+            map.set(lint, "max_fn_lines", map.get(raw_lint, "max_fn_lines"));
+        }
+        if map.has(raw_lint, "max_fn_symbols") && value.is_number(map.get(raw_lint, "max_fn_symbols")) {
+            map.set(lint, "max_fn_symbols", map.get(raw_lint, "max_fn_symbols"));
+        }
+        if map.has(raw_lint, "undocumented") && value.is_boolean(map.get(raw_lint, "undocumented")) {
+            map.set(lint, "warn_undocumented", map.get(raw_lint, "undocumented"));
+        }
+        if map.has(raw_lint, "all_modules") && value.is_boolean(map.get(raw_lint, "all_modules")) {
+            map.set(lint, "warn_all_modules", map.get(raw_lint, "all_modules"));
+        }
+        map.set(out, "lint", lint);
+    }
+    return out;
+}
+
+/// Merge lint thresholds into check_opts with precedence: cli_lint > manifest_lint > defaults.
+fn project_apply_lint_opts(check_opts, manifest_lint, cli_lint, default_lines, default_symbols) {
+    max_lines := default_lines;
+    max_symbols := default_symbols;
+    warn_undoc := false;
+    warn_all := false;
+    if value.is_map(manifest_lint) {
+        if map.has(manifest_lint, "max_fn_lines") {
+            max_lines = map.get(manifest_lint, "max_fn_lines");
+        }
+        if map.has(manifest_lint, "max_fn_symbols") {
+            max_symbols = map.get(manifest_lint, "max_fn_symbols");
+        }
+        if map.has(manifest_lint, "warn_undocumented") {
+            warn_undoc = map.get(manifest_lint, "warn_undocumented");
+        }
+        if map.has(manifest_lint, "warn_all_modules") {
+            warn_all = map.get(manifest_lint, "warn_all_modules");
+        }
+    }
+    if value.is_map(cli_lint) {
+        if map.has(cli_lint, "max_fn_lines") {
+            max_lines = map.get(cli_lint, "max_fn_lines");
+        }
+        if map.has(cli_lint, "max_fn_symbols") {
+            max_symbols = map.get(cli_lint, "max_fn_symbols");
+        }
+        if map.has(cli_lint, "warn_undocumented") {
+            warn_undoc = map.get(cli_lint, "warn_undocumented");
+        }
+        if map.has(cli_lint, "warn_all_modules") {
+            warn_all = map.get(cli_lint, "warn_all_modules");
+        }
+    }
+    map.set(check_opts, "max_fn_lines", max_lines);
+    map.set(check_opts, "max_fn_symbols", max_symbols);
+    map.set(check_opts, "warn_undocumented", warn_undoc);
+    map.set(check_opts, "warn_all_modules", warn_all);
+    return check_opts;
+}
+
+/// Try to parse one CLI lint flag starting at args[index] into lint_cfg.
+/// Returns {matched, advance, error}.
+fn project_parse_lint_flag(args, index, lint_cfg) {
+    arg := list.get(args, index);
+    out := map.new();
+    map.set(out, "matched", false);
+    map.set(out, "advance", 0);
+    map.set(out, "error", "");
+    if arg == "--no-warn" {
+        map.set(lint_cfg, "warn", false);
+        map.set(out, "matched", true);
+        map.set(out, "advance", 1);
+        return out;
+    }
+    if arg == "--deny-warnings" {
+        map.set(lint_cfg, "deny_warnings", true);
+        map.set(out, "matched", true);
+        map.set(out, "advance", 1);
+        return out;
+    }
+    if arg == "--warn-undocumented" {
+        map.set(lint_cfg, "warn_undocumented", true);
+        map.set(out, "matched", true);
+        map.set(out, "advance", 1);
+        return out;
+    }
+    if arg == "--warn-all" {
+        map.set(lint_cfg, "warn_all_modules", true);
+        map.set(out, "matched", true);
+        map.set(out, "advance", 1);
+        return out;
+    }
+    key := "";
+    raw := "";
+    advance := 0;
+    if arg == "--max-fn-lines" {
+        key = "max_fn_lines";
+        if index + 1 < list.length(args) {
+            raw = list.get(args, index + 1);
+            advance = 2;
+        }
+    } else if text.starts_with(arg, "--max-fn-lines=") {
+        key = "max_fn_lines";
+        raw = text.slice(arg, text.length("--max-fn-lines="), text.length(arg));
+        advance = 1;
+    } else if arg == "--max-fn-symbols" {
+        key = "max_fn_symbols";
+        if index + 1 < list.length(args) {
+            raw = list.get(args, index + 1);
+            advance = 2;
+        }
+    } else if text.starts_with(arg, "--max-fn-symbols=") {
+        key = "max_fn_symbols";
+        raw = text.slice(arg, text.length("--max-fn-symbols="), text.length(arg));
+        advance = 1;
+    }
+    if key != "" {
+        map.set(out, "matched", true);
+        if advance == 0 || !number.is_uint(raw) {
+            map.set(out, "error", "--" + text.replace(key, "_", "-") + " requires a non-negative integer");
+            return out;
+        }
+        map.set(lint_cfg, key, number.from_text(raw));
+        map.set(out, "advance", advance);
     }
     return out;
 }

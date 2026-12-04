@@ -120,6 +120,51 @@ fn main() {
     );
     assert_eq(map.get(list.get(diags, 2), "message"), "! needs a boolean", "boolean not error");
 
+    // 5. Function length, symbol count, and undocumented lint warnings.
+    lint_sources := map.new();
+    map.set(
+        lint_sources,
+        "lint.mini",
+        "fn big(a) {\n    x := a + 1;\n    y := x + 2;\n    z := y + 3;\n    return z;\n}\n"
+    );
+    lint_loaded := modules.modules_load("lint.mini", lint_sources, opts);
+    assert_true(map.get(lint_loaded, "ok"), "lint source loads");
+    lint_opts := map.new();
+    map.set(lint_opts, "warn", true);
+    map.set(lint_opts, "max_fn_lines", 3);
+    map.set(lint_opts, "max_fn_symbols", 10);
+    map.set(lint_opts, "warn_undocumented", true);
+    lint_checked := check.check_program(map.get(lint_loaded, "program"), lint_opts);
+    assert_true(map.get(lint_checked, "ok"), "lint warnings do not fail semantic check");
+    lint_diags := map.get(lint_checked, "diagnostics");
+    assert_true(list.length(lint_diags) == 3, "emits undocumented, line-length, and symbol-count warnings");
+    assert_eq(
+        map.get(list.get(lint_diags, 0), "message"),
+        "function 'big' is missing a /// doc comment",
+        "undocumented warning"
+    );
+    assert_eq(
+        map.get(list.get(lint_diags, 1), "message"),
+        "function 'big' is too long (6 lines, max 3)",
+        "line threshold warning"
+    );
+    assert_true(
+        text.starts_with(map.get(list.get(lint_diags, 2), "message"), "function 'big' is too complex ("),
+        "symbol threshold warning"
+    );
+
+    // Threshold 0 disables each rule cleanly.
+    off_opts := map.new();
+    map.set(off_opts, "warn", true);
+    map.set(off_opts, "max_fn_lines", 0);
+    map.set(off_opts, "max_fn_symbols", 0);
+    map.set(off_opts, "warn_undocumented", false);
+    off_checked := check.check_program(map.get(lint_loaded, "program"), off_opts);
+    assert_true(
+        list.length(map.get(off_checked, "diagnostics")) == 0,
+        "zero thresholds disable lint warnings"
+    );
+
     return 0;
 }
 

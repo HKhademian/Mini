@@ -96,6 +96,30 @@ with a source. Empty input is valid. CRLF and tabs follow the compiler's input
 behavior. Diagnostics, offsets, and ranges use the
 [analysis contract](compiler.md#analysis-interface).
 
+Configurable function-size and documentation warnings are supported on
+`mini check`, `mini compile`, and `mini-lang-server` (precedence: CLI flags >
+`mini.json` `"lint"` > tool defaults):
+
+- `--max-fn-lines N` / `--max-fn-lines=N` — warn when a function exceeds `N` lines (`0` disables; default `100` in `mini check` and LSP, `0` in `mini compile`).
+- `--max-fn-symbols N` / `--max-fn-symbols=N` — warn when a function exceeds `N` lexical tokens (`0` disables; default `500` in `mini check` and LSP, `0` in `mini compile`).
+- `--warn-undocumented` — warn when a function has no `///` doc comment.
+- `--warn-all` — apply function lint warnings across imported modules as well as the entry file.
+- `--no-warn` — suppress all warnings.
+- `--deny-warnings` — exit 1 if any warning is emitted.
+
+In `mini.json`, set project-wide defaults under `"lint"`:
+
+```json
+{
+  "lint": {
+    "max_fn_lines": 100,
+    "max_fn_symbols": 500,
+    "undocumented": false,
+    "all_modules": false
+  }
+}
+```
+
 ### mini-format / mini fmt
 
 Status: implemented with the format and cli streams. The standalone command is
