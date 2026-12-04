@@ -22,6 +22,27 @@ format := import "./format";
 links := import "./links";
 fpath := import "core/path";
 
+DECIMAL_BASE := 10;
+DECIMAL_DIGITS := "0123456789";
+IDENT_CHARS := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_";
+UTF16_BMP_MAX := 65535;
+FILE_URI_PREFIX := "file://";
+DOC_COMMENT_PREFIX := "///";
+CONTENT_LENGTH_HEADER := "Content-Length:";
+
+JSONRPC_INVALID_REQUEST := -32600;
+JSONRPC_METHOD_NOT_FOUND := -32601;
+
+LSP_SYNC_FULL := 1;
+LSP_SEVERITY_ERROR := 1;
+LSP_SEVERITY_WARNING := 2;
+LSP_COMPLETION_FUNCTION := 3;
+LSP_COMPLETION_VARIABLE := 6;
+LSP_COMPLETION_MODULE := 9;
+LSP_COMPLETION_KEYWORD := 14;
+LSP_SYMBOL_FUNCTION := 12;
+LSP_SYMBOL_VARIABLE := 13;
+
 /// Write one server log line.
 fn lsp_log(message) {
     io.write_error("mini-lang-server: " + message + "\n");
@@ -33,50 +54,44 @@ fn lsp_number(text) {
     value := 0;
     position := 0;
     while position < str.length(text) {
-        digit := str.find("0123456789", str.get(text, position));
+        digit := str.find(DECIMAL_DIGITS, str.get(text, position));
         if digit < 0 {
             return value;
         }
-        scaled := value + value + value + value + value + value + value + value + value + value;
-        value = scaled + digit;
+        value = number.mul(value, DECIMAL_BASE) + digit;
         position = position + 1;
     }
     return value;
 }
 
-/// Trim spaces and line endings from both ends.
-
-/// Join list items from an index with a separator.
-
-/// Reverse a list.
-
 /// Return whether a character is an identifier part.
 fn lsp_identifier_part(character) {
-    return str.find("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_", character) >= 0;
+    return str.find(IDENT_CHARS, character) >= 0;
 }
 
 /// Convert an LSP position to a UTF-16 offset.
 fn lsp_offset_at(text, position) {
     line := 0;
     offset := 0;
+    total := str.length(text);
     target := map.get(position, "line");
     while line < target {
-        newline := str.find(str.slice(text, offset, str.length(text)), "\n");
+        newline := str.find_from(text, "\n", offset);
         if newline < 0 {
-            return str.length(text);
+            return total;
         }
-        offset = offset + newline + 1;
+        offset = newline + 1;
         line = line + 1;
     }
     target_character := map.get(position, "character");
     character := 0;
-    while offset < str.length(text) && character < target_character {
+    while offset < total && character < target_character {
         value := str.get(text, offset);
         if value == "\n" {
             return offset;
         }
         width := 1;
-        if str.to_code(value, 0) > 65535 {
+        if str.to_code(value, 0) > UTF16_BMP_MAX {
             width = 2;
         }
         if character + width > target_character {
@@ -100,7 +115,7 @@ fn lsp_position_at(text, offset) {
             character = 0;
         } else {
             character = character + 1;
-            if str.to_code(value, 0) > 65535 {
+            if str.to_code(value, 0) > UTF16_BMP_MAX {
                 character = character + 1;
             }
         }
@@ -149,8 +164,8 @@ fn lsp_root() {
 
 /// Convert a file:// URI to a local path when possible.
 fn lsp_uri_to_path(uri) {
-    if str.starts_with(uri, "file://") {
-        return str.slice(uri, 7, str.length(uri));
+    if str.starts_with(uri, FILE_URI_PREFIX) {
+        return str.slice(uri, str.length(FILE_URI_PREFIX), str.length(uri));
     }
     return uri;
 }
@@ -272,10 +287,16 @@ fn lsp_doc_above(tokens, index) {
     done := false;
     while cursor >= 0 && !done {
         token := list.get(tokens, cursor);
-        if !lsp_is_comment(token) || !str.starts_with(map.get(token, "text"), "///") {
+        if !lsp_is_comment(token) || !str.starts_with(map.get(token, "text"), DOC_COMMENT_PREFIX) {
             done = true;
         } else {
-            comment := str.trim(str.slice(map.get(token, "text"), 3, str.length(map.get(token, "text"))));
+            comment := str.trim(
+                str.slice(
+                    map.get(token, "text"),
+                    str.length(DOC_COMMENT_PREFIX),
+                    str.length(map.get(token, "text"))
+                )
+            );
             list.set(lines, list.length(lines), comment);
             cursor = cursor - 1;
         }
@@ -516,6 +537,84 @@ fn lsp_definition(tokens, offset) {
     return lsp_find_declaration(tokens, map.get(token, "text"));
 }
 
+/// Construct one LSP CompletionItem map with optional markdown documentation.
+fn make_completion_item(label, kind, detail, doc_lines) {
+    item := map.new();
+    map.set(item, "label", label);
+    map.set(item, "kind", kind);
+    if detail != "" {
+        map.set(item, "detail", detail);
+    }
+    map.set(item, "insertText", label);
+    if val.is_list(doc_lines) && list.length(doc_lines) > 0 {
+        documentation := map.new();
+        map.set(documentation, "kind", "markdown");
+        map.set(documentation, "value", list.join("\n", doc_lines));
+        map.set(item, "documentation", documentation);
+    }
+    return item;
+}
+
+/// Append completion items for exported declarations in `decls_map` matching `prefix`.
+fn append_export_completions(items, seen, decls_map, prefix, kind, include_doc) {
+    names := map.keys(decls_map);
+    i := 0;
+    while i < list.length(names) {
+        name := list.get(names, i);
+        if !map.has(seen, name) && str.starts_with(name, prefix) {
+            map.set(seen, name, true);
+            decl := map.get(decls_map, name);
+            doc_lines := 0;
+            if include_doc {
+                doc_lines = map.get(decl, "doc");
+            }
+            list.push_back(items, make_completion_item(name, kind, map.get(decl, "signature"), doc_lines));
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+/// Complete `alias.<prefix>` members from the resolved module's exports.
+fn complete_dot_members(text, dot_pos, prefix, program, entry, items, seen) {
+    alias_start := dot_pos;
+    while alias_start > 0 && lsp_identifier_part(str.get(text, alias_start - 1)) {
+        alias_start = alias_start - 1;
+    }
+    alias := str.slice(text, alias_start, dot_pos);
+    imports := lsp_entry_imports(program, entry);
+    if alias == "" || !map.has(imports, alias) || !val.is_map(program) {
+        return items;
+    }
+    target := map.get(map.get(imports, alias), "resolved_path");
+    decl_index := map.get(program, "decl_index");
+    if !val.is_map(decl_index) || !map.has(decl_index, "module_exports") {
+        return items;
+    }
+    exports := map.get(decl_index, "module_exports");
+    if !map.has(exports, target) {
+        return items;
+    }
+    mod_exp := map.get(exports, target);
+    append_export_completions(
+        items,
+        seen,
+        map.get(mod_exp, "functions"),
+        prefix,
+        LSP_COMPLETION_FUNCTION,
+        true
+    );
+    append_export_completions(
+        items,
+        seen,
+        map.get(mod_exp, "globals"),
+        prefix,
+        LSP_COMPLETION_VARIABLE,
+        false
+    );
+    return items;
+}
+
 /// Return completion items for a document offset (supporting `alias.` module members).
 fn lsp_completions(tokens, text, offset, program, entry) {
     items := list.new();
@@ -530,67 +629,8 @@ fn lsp_completions(tokens, text, offset, program, entry) {
     prefix := str.slice(text, start, offset);
     seen := map.new();
 
-    // Dot-qualified module member completion: `alias.<prefix>`
     if start > 0 && str.get(text, start - 1) == "." {
-        alias_end := start - 1;
-        alias_start := alias_end;
-        while alias_start > 0 && lsp_identifier_part(str.get(text, alias_start - 1)) {
-            alias_start = alias_start - 1;
-        }
-        alias := str.slice(text, alias_start, alias_end);
-        imports := lsp_entry_imports(program, entry);
-        if alias != "" && map.has(imports, alias) && val.is_map(program) {
-            imp := map.get(imports, alias);
-            target := map.get(imp, "resolved_path");
-            decl_index := map.get(program, "decl_index");
-            if val.is_map(decl_index) && map.has(decl_index, "module_exports") {
-                exports := map.get(decl_index, "module_exports");
-                if map.has(exports, target) {
-                    mod_exp := map.get(exports, target);
-                    fns := map.get(mod_exp, "functions");
-                    fn_names := map.keys(fns);
-                    fi := 0;
-                    while fi < list.length(fn_names) {
-                        fname := list.get(fn_names, fi);
-                        if !map.has(seen, fname) && str.starts_with(fname, prefix) {
-                            map.set(seen, fname, true);
-                            decl := map.get(fns, fname);
-                            item := map.new();
-                            map.set(item, "label", fname);
-                            map.set(item, "kind", 3);
-                            map.set(item, "detail", map.get(decl, "signature"));
-                            map.set(item, "insertText", fname);
-                            if val.is_list(map.get(decl, "doc")) && list.length(map.get(decl, "doc")) > 0 {
-                                documentation := map.new();
-                                map.set(documentation, "kind", "markdown");
-                                map.set(documentation, "value", list.join("\n", map.get(decl, "doc")));
-                                map.set(item, "documentation", documentation);
-                            }
-                            list.push_back(items, item);
-                        }
-                        fi = fi + 1;
-                    }
-                    globals := map.get(mod_exp, "globals");
-                    g_names := map.keys(globals);
-                    gi := 0;
-                    while gi < list.length(g_names) {
-                        gname := list.get(g_names, gi);
-                        if !map.has(seen, gname) && str.starts_with(gname, prefix) {
-                            map.set(seen, gname, true);
-                            decl := map.get(globals, gname);
-                            item := map.new();
-                            map.set(item, "label", gname);
-                            map.set(item, "kind", 6);
-                            map.set(item, "detail", map.get(decl, "signature"));
-                            map.set(item, "insertText", gname);
-                            list.push_back(items, item);
-                        }
-                        gi = gi + 1;
-                    }
-                }
-            }
-        }
-        return items;
+        return complete_dot_members(text, start - 1, prefix, program, entry, items, seen);
     }
 
     declarations := lsp_declarations(tokens);
@@ -600,25 +640,18 @@ fn lsp_completions(tokens, text, offset, program, entry) {
         name := map.get(declaration, "name");
         if !map.has(seen, name) && str.starts_with(name, prefix) {
             map.set(seen, name, true);
-            item := map.new();
-            map.set(item, "label", name);
+            kind := LSP_COMPLETION_VARIABLE;
             if map.get(declaration, "kind") == "function" {
-                map.set(item, "kind", 3);
-            } else {
-                map.set(item, "kind", 6);
+                kind = LSP_COMPLETION_FUNCTION;
             }
-            map.set(item, "detail", map.get(declaration, "signature"));
-            map.set(item, "insertText", name);
-            if list.length(map.get(declaration, "doc")) > 0 {
-                documentation := map.new();
-                map.set(documentation, "kind", "markdown");
-                map.set(documentation, "value", list.join("\n", map.get(declaration, "doc")));
-                map.set(item, "documentation", documentation);
-            }
-            list.set(items, list.length(items), item);
+            list.push_back(
+                items,
+                make_completion_item(name, kind, map.get(declaration, "signature"), map.get(declaration, "doc"))
+            );
         }
         position = position + 1;
     }
+
     imports := lsp_entry_imports(program, entry);
     alias_keys := map.keys(imports);
     ai := 0;
@@ -627,26 +660,19 @@ fn lsp_completions(tokens, text, offset, program, entry) {
         if !map.has(seen, alias) && str.starts_with(alias, prefix) {
             map.set(seen, alias, true);
             imp := map.get(imports, alias);
-            item := map.new();
-            map.set(item, "label", alias);
-            map.set(item, "kind", 9);
-            map.set(item, "detail", alias + " := import \"" + map.get(imp, "path") + "\"");
-            map.set(item, "insertText", alias);
-            list.push_back(items, item);
+            detail := alias + " := import \"" + map.get(imp, "path") + "\"";
+            list.push_back(items, make_completion_item(alias, LSP_COMPLETION_MODULE, detail, 0));
         }
         ai = ai + 1;
     }
+
     keywords := list.of("import", "#intrinsic", "fn", "return", "if", "else", "while", "true", "false");
     position = 0;
     while position < list.length(keywords) {
         keyword := list.get(keywords, position);
         if !map.has(seen, keyword) && str.starts_with(keyword, prefix) {
             map.set(seen, keyword, true);
-            keyword_item := map.new();
-            map.set(keyword_item, "label", keyword);
-            map.set(keyword_item, "kind", 14);
-            map.set(keyword_item, "insertText", keyword);
-            list.set(items, list.length(items), keyword_item);
+            list.push_back(items, make_completion_item(keyword, LSP_COMPLETION_KEYWORD, "", 0));
         }
         position = position + 1;
     }
@@ -717,9 +743,9 @@ fn lsp_diagnose(documents, uri, text, version) {
     while position < list.length(source) {
         diagnostic := list.get(source, position);
         entry := map.new();
-        severity := 1;
+        severity := LSP_SEVERITY_ERROR;
         if map.has(diagnostic, "severity") && map.get(diagnostic, "severity") == diag.DIAG_WARNING {
-            severity = 2;
+            severity = LSP_SEVERITY_WARNING;
         }
         map.set(entry, "range", lsp_diagnostic_range(text, diagnostic));
         map.set(entry, "severity", severity);
@@ -875,6 +901,20 @@ fn lsp_completion_reply(documents, params) {
     return json.text(reply);
 }
 
+/// Build a JSON Location pointing to line 0, character 0 of resolved_path.
+fn file_start_location_json(resolved_path) {
+    z := map.new();
+    map.set(z, "line", 0);
+    map.set(z, "character", 0);
+    r := map.new();
+    map.set(r, "start", z);
+    map.set(r, "end", z);
+    reply := map.new();
+    map.set(reply, "uri", lsp_path_to_uri(resolved_path));
+    map.set(reply, "range", r);
+    return json.text(reply);
+}
+
 /// Handle a definition request (local declarations, module aliases, dot-qualified members, and import strings).
 fn lsp_definition_reply(documents, params) {
     text_document := map.get(params, "textDocument");
@@ -895,7 +935,6 @@ fn lsp_definition_reply(documents, params) {
     program := map.get(outcome, "program");
     entry := map.get(outcome, "entry");
 
-    // Jump to target file when clicking an import "..." string literal
     if token != 0 && map.get(token, "kind") == "text" && val.is_map(program) {
         mods := map.get(program, "modules");
         if val.is_map(mods) && map.has(mods, entry) {
@@ -904,16 +943,7 @@ fn lsp_definition_reply(documents, params) {
             while ii < list.length(imports) {
                 imp := list.get(imports, ii);
                 if map.get(imp, "start") <= offset && offset <= map.get(imp, "end") && map.has(imp, "resolved_path") {
-                    z := map.new();
-                    map.set(z, "line", 0);
-                    map.set(z, "character", 0);
-                    r := map.new();
-                    map.set(r, "start", z);
-                    map.set(r, "end", z);
-                    reply := map.new();
-                    map.set(reply, "uri", lsp_path_to_uri(map.get(imp, "resolved_path")));
-                    map.set(reply, "range", r);
-                    return json.text(reply);
+                    return file_start_location_json(map.get(imp, "resolved_path"));
                 }
                 ii = ii + 1;
             }
@@ -936,16 +966,7 @@ fn lsp_definition_reply(documents, params) {
         if map.has(imports, map.get(token, "text")) {
             imp := map.get(imports, map.get(token, "text"));
             if map.has(imp, "resolved_path") {
-                z := map.new();
-                map.set(z, "line", 0);
-                map.set(z, "character", 0);
-                r := map.new();
-                map.set(r, "start", z);
-                map.set(r, "end", z);
-                reply := map.new();
-                map.set(reply, "uri", lsp_path_to_uri(map.get(imp, "resolved_path")));
-                map.set(reply, "range", r);
-                return json.text(reply);
+                return file_start_location_json(map.get(imp, "resolved_path"));
             }
             return "null";
         }
@@ -981,9 +1002,9 @@ fn lsp_document_symbol_reply(documents, params) {
         sym := map.new();
         map.set(sym, "name", map.get(d, "name"));
         if map.get(d, "kind") == "function" {
-            map.set(sym, "kind", 12);
+            map.set(sym, "kind", LSP_SYMBOL_FUNCTION);
         } else {
-            map.set(sym, "kind", 13);
+            map.set(sym, "kind", LSP_SYMBOL_VARIABLE);
         }
         r := lsp_range_of(map.get(d, "token"));
         map.set(sym, "range", r);
@@ -1106,7 +1127,7 @@ fn lsp_notification(documents, shutting_down, method, params) {
 /// Handle one request message.
 fn lsp_request(documents, shutting_down, id, method, params) {
     if shutting_down {
-        lsp_reply_error(id, -32600, "server is shutting down");
+        lsp_reply_error(id, JSONRPC_INVALID_REQUEST, "server is shutting down");
         return 0;
     }
     if method == "initialize" {
@@ -1123,7 +1144,7 @@ fn lsp_request(documents, shutting_down, id, method, params) {
             }
         }
         capabilities := map.new();
-        map.set(capabilities, "textDocumentSync", 1);
+        map.set(capabilities, "textDocumentSync", LSP_SYNC_FULL);
         map.set(capabilities, "documentFormattingProvider", true);
         map.set(capabilities, "hoverProvider", true);
         completion := map.new();
@@ -1171,7 +1192,7 @@ fn lsp_request(documents, shutting_down, id, method, params) {
         lsp_reply(id, lsp_references_reply(documents, params));
         return 0;
     }
-    lsp_reply_error(id, -32601, "method not found: " + method);
+    lsp_reply_error(id, JSONRPC_METHOD_NOT_FOUND, "method not found: " + method);
     return 0;
 }
 
@@ -1183,10 +1204,8 @@ fn lsp_read_message() {
         line := io.read_line();
         if line == "" {
             done = true;
-        } else {
-            if str.starts_with(line, "Content-Length:") {
-                length = lsp_number(str.trim(str.slice(line, 15, str.length(line))));
-            }
+        } else if str.starts_with(line, CONTENT_LENGTH_HEADER) {
+            length = lsp_number(str.trim(str.slice(line, str.length(CONTENT_LENGTH_HEADER), str.length(line))));
         }
     }
     if length < 0 {

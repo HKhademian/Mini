@@ -12,18 +12,14 @@ diag := import "compiler/diagnostic";
 lexer := import "compiler/lexer";
 parser := import "compiler/parser";
 
+MAX_LINE_WIDTH := 120;
+INDENT_WIDTH := 4;
+INDENT_UNIT := "    ";
+
 /// Return one line's indentation text for a block depth.
 fn format_indentation(depth) {
-    text := "";
-    position := 0;
-    while position < depth {
-        text = text + "    ";
-        position = position + 1;
-    }
-    return text;
+    return str.repeat(INDENT_UNIT, depth);
 }
-
-/// Remove trailing spaces, tabs, and carriage returns from comment text.
 
 /// Join completed output lines with LF and append one final newline.
 fn format_body(lines) {
@@ -83,10 +79,8 @@ fn format_start_line(state) {
     if map.get(state, "current") == "" {
         indentation := format_indentation(map.get(state, "indentation"));
         extra := map.get(state, "continuation_extra");
-        position := 0;
-        while extra > 0 && position < extra {
-            indentation = indentation + " ";
-            position = position + 1;
+        if extra > 0 {
+            indentation = indentation + str.repeat(" ", extra);
         }
         map.set(state, "continuation_extra", -1);
         map.set(state, "current", indentation);
@@ -287,7 +281,7 @@ fn format_vertical_calls(tokens) {
                     }
                     cursor = cursor + 1;
                 }
-                if finished && (flat_length > 120 || source_break) {
+                if finished && (flat_length > MAX_LINE_WIDTH || source_break) {
                     map.set(calls, number.to_text(index), true);
                 }
             }
@@ -362,9 +356,9 @@ fn format_token(state, token) {
         "line"
     ) && (format_is_binary(text) || format_is_binary(previous));
     if map.get(state, "line_has_tokens")
-        && (source_break || (projected_length > 120 && (previous == "," || format_is_binary(text)))) {
+        && (source_break || (projected_length > MAX_LINE_WIDTH && (previous == "," || format_is_binary(text)))) {
         format_newline(state);
-        map.set(state, "continuation_extra", 4);
+        map.set(state, "continuation_extra", INDENT_WIDTH);
         format_start_line(state);
         needs_space = false;
     }
@@ -395,7 +389,7 @@ fn format_token(state, token) {
 
 /// Emit a code token while preserving long calls as vertical argument lists.
 fn format_continuation_spaces(levels) {
-    return number.mul(levels, 4);
+    return number.mul(levels, INDENT_WIDTH);
 }
 
 fn format_vertical_token(state, token, index) {

@@ -10,25 +10,22 @@ str := import "core/text";
 val := import "core/value";
 res := import "util/result";
 
-/// Return ASCII-lowercased text.
-fn links_ascii_lower(value) {
-    upper := "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    lower := "abcdefghijklmnopqrstuvwxyz";
-    parts := list.new();
-    index := 0;
-    length := str.length(value);
-    while index < length {
-        ch := str.get(value, index);
-        found := str.find(upper, ch);
-        if found >= 0 {
-            list.push_back(parts, str.get(lower, found));
-        } else {
-            list.push_back(parts, ch);
-        }
-        index = index + 1;
-    }
-    return list.join("", parts);
-}
+MAX_HEADING_LEVEL := 6;
+ASCII_SPACE := 32;
+ASCII_QUESTION := 63;
+ASCII_BACKSLASH := 92;
+SLUG_ALLOWED_CHARS := "abcdefghijklmnopqrstuvwxyz0123456789-_";
+
+URI_SCHEME_DOUBLE := "mini://";
+URI_SCHEME_SINGLE := "mini:/";
+MD_EXT := ".md";
+MINI_EXT := ".mini";
+SNIPPET_ATTR_PREFIX := "snippet=";
+ID_ATTR_PREFIX := "id=";
+SNIPPET_PATH_PREFIX := "snippet/";
+FN_DECL_PREFIX := "fn ";
+INTRINSIC_FN_PREFIX := "#intrinsic fn ";
+FENCE_BACKTICK := "```";
 
 /// Strip common inline Markdown formatting from a heading before slugifying.
 fn links_strip_inline_markdown(text) {
@@ -37,6 +34,7 @@ fn links_strip_inline_markdown(text) {
     length := str.length(text);
     while index < length {
         ch := str.get(text, index);
+        handled := false;
         if ch == "[" {
             close_bracket := str.find_from(text, "]", index + 1);
             if close_bracket > index && close_bracket + 1 < length && str.get(text, close_bracket + 1) == "(" {
@@ -45,15 +43,11 @@ fn links_strip_inline_markdown(text) {
                     label := str.slice(text, index + 1, close_bracket);
                     list.push_back(parts, links_strip_inline_markdown(label));
                     index = close_paren + 1;
-                } else {
-                    list.push_back(parts, ch);
-                    index = index + 1;
+                    handled = true;
                 }
-            } else {
-                list.push_back(parts, ch);
-                index = index + 1;
             }
-        } else {
+        }
+        if !handled {
             if ch != "`" && ch != "*" {
                 list.push_back(parts, ch);
             }
@@ -65,8 +59,7 @@ fn links_strip_inline_markdown(text) {
 
 /// Return a GitHub-compatible heading slug for Markdown heading text.
 fn links_slugify(text) {
-    cleaned := links_ascii_lower(str.trim(links_strip_inline_markdown(text)));
-    allowed := "abcdefghijklmnopqrstuvwxyz0123456789-_";
+    cleaned := str.ascii_lower(str.trim(links_strip_inline_markdown(text)));
     parts := list.new();
     index := 0;
     length := str.length(cleaned);
@@ -74,14 +67,33 @@ fn links_slugify(text) {
         ch := str.get(cleaned, index);
         if ch == " " || ch == "\t" {
             list.push_back(parts, "-");
-        } else {
-            if str.find(allowed, ch) >= 0 {
-                list.push_back(parts, ch);
-            }
+        } else if str.find(SLUG_ALLOWED_CHARS, ch) >= 0 {
+            list.push_back(parts, ch);
         }
         index = index + 1;
     }
     return list.join("", parts);
+}
+
+/// Update code-fence state when line starts with ``` or ~~~; returns true if line was a fence delimiter.
+fn update_fence_state(trimmed, state) {
+    if !str.starts_with(trimmed, FENCE_BACKTICK) && !str.starts_with(trimmed, "~~~") {
+        return false;
+    }
+    marker := str.get(trimmed, 0);
+    run := 0;
+    while run < str.length(trimmed) && str.get(trimmed, run) == marker {
+        run = run + 1;
+    }
+    if !map.get(state, "in_fence") {
+        map.set(state, "in_fence", true);
+        map.set(state, "fence_char", marker);
+        map.set(state, "fence_len", run);
+    } else if marker == map.get(state, "fence_char") && run >= map.get(state, "fence_len")
+        && str.trim(str.slice(trimmed, run, str.length(trimmed))) == "" {
+        map.set(state, "in_fence", false);
+    }
+    return true;
 }
 
 /// Extract ATX headings outside fenced code blocks with deduplicated slugs.
@@ -89,57 +101,39 @@ fn links_extract_headings(markdown) {
     lines := str.split_lines(markdown);
     headings := list.new();
     counts := map.new();
-    in_fence := false;
-    fence_char := "";
-    fence_len := 0;
+    fence := map.new();
+    map.set(fence, "in_fence", false);
+    map.set(fence, "fence_char", "");
+    map.set(fence, "fence_len", 0);
     index := 0;
     while index < list.length(lines) {
         raw := list.get(lines, index);
-        trimmed := str.trim(raw);
-        if str.starts_with(trimmed, "```") || str.starts_with(trimmed, "~~~") {
-            marker := str.get(trimmed, 0);
-            run := 0;
-            while run < str.length(trimmed) && str.get(trimmed, run) == marker {
-                run = run + 1;
+        if !update_fence_state(str.trim(raw), fence) && !map.get(fence, "in_fence") && str.starts_with(raw, "#") {
+            level := 0;
+            while level < str.length(raw) && level < MAX_HEADING_LEVEL && str.get(raw, level) == "#" {
+                level = level + 1;
             }
-            if !in_fence {
-                in_fence = true;
-                fence_char = marker;
-                fence_len = run;
-            } else {
-                if marker == fence_char && run >= fence_len && str.trim(str.slice(trimmed, run, str.length(trimmed)))
-                    == "" {
-                    in_fence = false;
+            if level > 0 && level < str.length(raw) && str.get(raw, level) == " " {
+                heading_text := str.trim(str.slice(raw, level + 1, str.length(raw)));
+                while str.ends_with(heading_text, " #") {
+                    heading_text = str.trim_end(str.slice(heading_text, 0, str.length(heading_text) - 1));
                 }
-            }
-        } else {
-            if !in_fence && str.starts_with(raw, "#") {
-                level := 0;
-                while level < str.length(raw) && level < 6 && str.get(raw, level) == "#" {
-                    level = level + 1;
-                }
-                if level > 0 && level < str.length(raw) && str.get(raw, level) == " " {
-                    heading_text := str.trim(str.slice(raw, level + 1, str.length(raw)));
-                    while str.ends_with(heading_text, " #") {
-                        heading_text = str.trim_end(str.slice(heading_text, 0, str.length(heading_text) - 1));
+                base_slug := links_slugify(heading_text);
+                if base_slug != "" {
+                    slug := base_slug;
+                    if map.has(counts, base_slug) {
+                        count := map.get(counts, base_slug);
+                        slug = base_slug + "-" + number.to_text(count);
+                        map.set(counts, base_slug, count + 1);
+                    } else {
+                        map.set(counts, base_slug, 1);
                     }
-                    base_slug := links_slugify(heading_text);
-                    if base_slug != "" {
-                        slug := base_slug;
-                        if map.has(counts, base_slug) {
-                            count := map.get(counts, base_slug);
-                            slug = base_slug + "-" + number.to_text(count);
-                            map.set(counts, base_slug, count + 1);
-                        } else {
-                            map.set(counts, base_slug, 1);
-                        }
-                        item := map.new();
-                        map.set(item, "level", level);
-                        map.set(item, "text", heading_text);
-                        map.set(item, "slug", slug);
-                        map.set(item, "line", index + 1);
-                        list.push_back(headings, item);
-                    }
+                    item := map.new();
+                    map.set(item, "level", level);
+                    map.set(item, "text", heading_text);
+                    map.set(item, "slug", slug);
+                    map.set(item, "line", index + 1);
+                    list.push_back(headings, item);
                 }
             }
         }
@@ -156,13 +150,27 @@ fn links_fail(message) {
     return result;
 }
 
-/// Return whether text contains ASCII whitespace or control characters.
+/// Construct a resolved URI result map.
+fn make_resolved(canonical, kind, source_path, route, fragment, line, title) {
+    resolved := map.new();
+    map.set(resolved, "ok", true);
+    map.set(resolved, "canonical", canonical);
+    map.set(resolved, "kind", kind);
+    map.set(resolved, "source_path", source_path);
+    map.set(resolved, "route", route);
+    map.set(resolved, "fragment", fragment);
+    map.set(resolved, "line", line);
+    map.set(resolved, "title", title);
+    return resolved;
+}
+
+/// Return whether text contains ASCII whitespace, control characters, backslash, or query mark.
 fn links_has_forbidden_chars(value) {
     index := 0;
     length := str.length(value);
     while index < length {
         code := str.to_code(str.get(value, index));
-        if code <= 32 || code == 92 || code == 63 {
+        if code <= ASCII_SPACE || code == ASCII_BACKSLASH || code == ASCII_QUESTION {
             return true;
         }
         index = index + 1;
@@ -175,11 +183,8 @@ fn links_is_bad_segment(segment) {
     if segment == "" || segment == "." || segment == ".." {
         return true;
     }
-    lower := links_ascii_lower(segment);
-    if str.find(lower, "%2e") >= 0 || str.find(lower, "%2f") >= 0 || str.find(lower, "%5c") >= 0 {
-        return true;
-    }
-    return false;
+    lower := str.ascii_lower(segment);
+    return str.find(lower, "%2e") >= 0 || str.find(lower, "%2f") >= 0 || str.find(lower, "%5c") >= 0;
 }
 
 /// Parse a canonical mini:// (or alternate mini:/) URI with strict validation.
@@ -191,17 +196,15 @@ fn links_parse_uri(raw) {
         return links_fail("invalid character in mini URI: " + raw);
     }
     rest := "";
-    if str.starts_with(raw, "mini://") {
-        rest = str.slice(raw, 7, str.length(raw));
-    } else {
-        if str.starts_with(raw, "mini:/") {
-            rest = str.slice(raw, 6, str.length(raw));
-            if str.starts_with(rest, "/") {
-                return links_fail("ambiguous leading slash in mini URI: " + raw);
-            }
-        } else {
-            return links_fail("invalid mini URI scheme: " + raw);
+    if str.starts_with(raw, URI_SCHEME_DOUBLE) {
+        rest = str.slice(raw, str.length(URI_SCHEME_DOUBLE), str.length(raw));
+    } else if str.starts_with(raw, URI_SCHEME_SINGLE) {
+        rest = str.slice(raw, str.length(URI_SCHEME_SINGLE), str.length(raw));
+        if str.starts_with(rest, "/") {
+            return links_fail("ambiguous leading slash in mini URI: " + raw);
         }
+    } else {
+        return links_fail("invalid mini URI scheme: " + raw);
     }
     if rest == "" {
         return links_fail("missing namespace in mini URI: " + raw);
@@ -227,21 +230,15 @@ fn links_parse_uri(raw) {
     parts := str.split(rest, "/");
     index := 0;
     while index < list.length(parts) {
-        segment := list.get(parts, index);
-        if links_is_bad_segment(segment) {
+        if links_is_bad_segment(list.get(parts, index)) {
             return links_fail("invalid or traversal path segment in mini URI: " + raw);
         }
         index = index + 1;
     }
     namespace := list.get(parts, 0);
-    path_segments := list.new();
-    index = 1;
-    while index < list.length(parts) {
-        list.push_back(path_segments, list.get(parts, index));
-        index = index + 1;
-    }
+    path_segments := list.rest(parts, 1);
     res_path := list.join("/", path_segments);
-    canonical := "mini://" + namespace;
+    canonical := URI_SCHEME_DOUBLE + namespace;
     if res_path != "" {
         canonical = canonical + "/" + res_path;
     }
@@ -258,46 +255,58 @@ fn links_parse_uri(raw) {
     return parsed;
 }
 
-/// Build the shared resource index from docs/*.md and site/playground/samples.json.
-fn links_build_index(root) {
+/// Build an indexed Markdown document record with heading map and H1 title.
+fn index_markdown_doc(full_path, slug, source_path, route) {
+    headings := links_extract_headings(file.read(full_path));
+    heading_map := map.new();
+    title := slug;
+    i := 0;
+    while i < list.length(headings) {
+        heading := list.get(headings, i);
+        if title == slug && map.get(heading, "level") == 1 {
+            title = map.get(heading, "text");
+        }
+        map.set(heading_map, map.get(heading, "slug"), heading);
+        i = i + 1;
+    }
+    doc := map.new();
+    map.set(doc, "slug", slug);
+    map.set(doc, "source_path", source_path);
+    map.set(doc, "route", route);
+    map.set(doc, "title", title);
+    map.set(doc, "headings", headings);
+    map.set(doc, "heading_map", heading_map);
+    return doc;
+}
+
+/// Index all docs/*.md pages.
+fn index_docs(root) {
     docs := map.new();
     doc_order := list.new();
     docs_dir := path.join(root, "docs");
     if path.is_directory(docs_dir) {
         entries := list.sorted(path.directory_list(docs_dir));
-        index := 0;
-        while index < list.length(entries) {
-            name := list.get(entries, index);
-            if str.ends_with(name, ".md") {
-                slug := str.slice(name, 0, str.length(name) - 3);
-                full_path := path.join(docs_dir, name);
-                content := file.read(full_path);
-                headings := links_extract_headings(content);
-                heading_map := map.new();
-                title := slug;
-                h_index := 0;
-                while h_index < list.length(headings) {
-                    heading := list.get(headings, h_index);
-                    if title == slug && map.get(heading, "level") == 1 {
-                        title = map.get(heading, "text");
-                    }
-                    map.set(heading_map, map.get(heading, "slug"), heading);
-                    h_index = h_index + 1;
-                }
-                doc := map.new();
-                map.set(doc, "slug", slug);
-                map.set(doc, "source_path", "docs/" + name);
-                map.set(doc, "route", "docs/" + slug + ".html");
-                map.set(doc, "title", title);
-                map.set(doc, "headings", headings);
-                map.set(doc, "heading_map", heading_map);
+        ext_len := str.length(MD_EXT);
+        i := 0;
+        while i < list.length(entries) {
+            name := list.get(entries, i);
+            if str.ends_with(name, MD_EXT) {
+                slug := str.slice(name, 0, str.length(name) - ext_len);
+                doc := index_markdown_doc(path.join(docs_dir, name), slug, "docs/" + name, "docs/" + slug + ".html");
                 map.set(docs, slug, doc);
                 list.push_back(doc_order, slug);
             }
-            index = index + 1;
+            i = i + 1;
         }
     }
+    out := map.new();
+    map.set(out, "docs", docs);
+    map.set(out, "doc_order", doc_order);
+    return out;
+}
 
+/// Index playground samples from site/playground/samples.json.
+fn index_samples(root) {
     samples := map.new();
     sample_order := list.new();
     samples_path := path.join(root, "site/playground/samples.json");
@@ -305,9 +314,9 @@ fn links_build_index(root) {
         parsed := json.value(file.read(samples_path));
         if res.is_ok(parsed) && val.is_list(res.get_value(parsed)) {
             items := res.get_value(parsed);
-            index := 0;
-            while index < list.length(items) {
-                entry := list.get(items, index);
+            i := 0;
+            while i < list.length(items) {
+                entry := list.get(items, i);
                 if val.is_map(entry) && map.has(entry, "id") {
                     id := map.get(entry, "id");
                     status := "";
@@ -332,178 +341,187 @@ fn links_build_index(root) {
                     map.set(samples, id, sample);
                     list.push_back(sample_order, id);
                 }
-                index = index + 1;
+                i = i + 1;
             }
         }
     }
+    out := map.new();
+    map.set(out, "samples", samples);
+    map.set(out, "sample_order", sample_order);
+    return out;
+}
 
-    // Scan brand/*.md docs and brand/* static assets.
+/// Index brand/*.md docs and static brand assets.
+fn index_brand(root) {
     brand_docs := map.new();
     brand_assets := map.new();
     brand_order := list.new();
     brand_dir := path.join(root, "brand");
     if path.is_directory(brand_dir) {
-        b_entries := list.sorted(path.directory_list(brand_dir));
-        b_i := 0;
-        while b_i < list.length(b_entries) {
-            b_name := list.get(b_entries, b_i);
-            b_full := path.join(brand_dir, b_name);
-            if path.is_file(b_full) {
-                if str.ends_with(b_name, ".md") {
-                    b_slug := str.slice(b_name, 0, str.length(b_name) - 3);
-                    b_content := file.read(b_full);
-                    b_headings := links_extract_headings(b_content);
-                    b_hmap := map.new();
-                    b_title := b_slug;
-                    bh := 0;
-                    while bh < list.length(b_headings) {
-                        h := list.get(b_headings, bh);
-                        if b_title == b_slug && map.get(h, "level") == 1 {
-                            b_title = map.get(h, "text");
-                        }
-                        map.set(b_hmap, map.get(h, "slug"), h);
-                        bh = bh + 1;
-                    }
-                    b_doc := map.new();
-                    map.set(b_doc, "slug", b_slug);
-                    map.set(b_doc, "source_path", "brand/" + b_name);
-                    map.set(b_doc, "route", "brand/" + b_slug + ".html");
-                    map.set(b_doc, "title", b_title);
-                    map.set(b_doc, "headings", b_headings);
-                    map.set(b_doc, "heading_map", b_hmap);
-                    map.set(brand_docs, b_slug, b_doc);
-                    list.push_back(brand_order, b_slug);
+        entries := list.sorted(path.directory_list(brand_dir));
+        ext_len := str.length(MD_EXT);
+        i := 0;
+        while i < list.length(entries) {
+            name := list.get(entries, i);
+            full := path.join(brand_dir, name);
+            if path.is_file(full) {
+                if str.ends_with(name, MD_EXT) {
+                    slug := str.slice(name, 0, str.length(name) - ext_len);
+                    b_doc := index_markdown_doc(full, slug, "brand/" + name, "brand/" + slug + ".html");
+                    map.set(brand_docs, slug, b_doc);
+                    list.push_back(brand_order, slug);
                 } else {
-                    b_asset := map.new();
-                    map.set(b_asset, "name", b_name);
-                    map.set(b_asset, "source_path", "brand/" + b_name);
-                    map.set(b_asset, "route", "brand/" + b_name);
-                    map.set(brand_assets, b_name, b_asset);
+                    asset := map.new();
+                    map.set(asset, "name", name);
+                    map.set(asset, "source_path", "brand/" + name);
+                    map.set(asset, "route", "brand/" + name);
+                    map.set(brand_assets, name, asset);
                 }
             }
-            b_i = b_i + 1;
+            i = i + 1;
         }
     }
+    out := map.new();
+    map.set(out, "brand_docs", brand_docs);
+    map.set(out, "brand_assets", brand_assets);
+    map.set(out, "brand_order", brand_order);
+    return out;
+}
 
-    // Index explicit published snippet IDs from docs/*.md fences (```mini snippet=<id> or id=<id>).
+/// Index published snippet IDs from docs/*.md mini code fences.
+fn index_snippets(root, docs, doc_order) {
     snippets := map.new();
-    s_doc_i := 0;
-    while s_doc_i < list.length(doc_order) {
-        d_slug := list.get(doc_order, s_doc_i);
-        d_entry := map.get(docs, d_slug);
-        d_lines := str.split_lines(file.read(path.join(root, map.get(d_entry, "source_path"))));
+    fence_len := str.length(FENCE_BACKTICK);
+    snip_prefix_len := str.length(SNIPPET_ATTR_PREFIX);
+    id_prefix_len := str.length(ID_ATTR_PREFIX);
+    di := 0;
+    while di < list.length(doc_order) {
+        d_entry := map.get(docs, list.get(doc_order, di));
+        source_path := map.get(d_entry, "source_path");
+        d_lines := str.split_lines(file.read(path.join(root, source_path)));
         in_f := false;
-        l_i := 0;
-        while l_i < list.length(d_lines) {
-            raw_l := str.trim(list.get(d_lines, l_i));
-            if str.starts_with(raw_l, "```") {
+        li := 0;
+        while li < list.length(d_lines) {
+            raw_l := str.trim(list.get(d_lines, li));
+            if str.starts_with(raw_l, FENCE_BACKTICK) {
                 if !in_f {
                     in_f = true;
-                    info := str.trim(str.slice(raw_l, 3, str.length(raw_l)));
+                    info := str.trim(str.slice(raw_l, fence_len, str.length(raw_l)));
                     if str.starts_with(info, "mini") {
                         parts := str.split(info, " ");
-                        p_i := 1;
-                        while p_i < list.length(parts) {
-                            part := list.get(parts, p_i);
+                        pi := 1;
+                        while pi < list.length(parts) {
+                            part := list.get(parts, pi);
                             sid := "";
-                            if str.starts_with(part, "snippet=") {
-                                sid = str.slice(part, 8, str.length(part));
-                            } else {
-                                if str.starts_with(part, "id=") {
-                                    sid = str.slice(part, 3, str.length(part));
-                                }
+                            if str.starts_with(part, SNIPPET_ATTR_PREFIX) {
+                                sid = str.slice(part, snip_prefix_len, str.length(part));
+                            } else if str.starts_with(part, ID_ATTR_PREFIX) {
+                                sid = str.slice(part, id_prefix_len, str.length(part));
                             }
                             if sid != "" {
                                 snip := map.new();
                                 map.set(snip, "id", sid);
-                                map.set(snip, "source_path", map.get(d_entry, "source_path"));
-                                map.set(snip, "line", l_i + 1);
+                                map.set(snip, "source_path", source_path);
+                                map.set(snip, "line", li + 1);
                                 map.set(snip, "route", "playground/?snippet=" + sid);
                                 map.set(snippets, sid, snip);
                             }
-                            p_i = p_i + 1;
+                            pi = pi + 1;
                         }
                     }
                 } else {
                     in_f = false;
                 }
             }
-            l_i = l_i + 1;
+            li = li + 1;
         }
-        s_doc_i = s_doc_i + 1;
+        di = di + 1;
     }
+    return snippets;
+}
 
-    // Index public library modules (core/, util/, extra/) and their top-level declarations.
+/// Extract top-level function and binding symbol locations from one module source.
+fn scan_module_symbols(source_text) {
+    lines := str.split_lines(source_text);
+    symbols := map.new();
+    fn_len := str.length(FN_DECL_PREFIX);
+    intr_len := str.length(INTRINSIC_FN_PREFIX);
+    i := 0;
+    while i < list.length(lines) {
+        ml := list.get(lines, i);
+        fn_rest := "";
+        if str.starts_with(ml, FN_DECL_PREFIX) {
+            fn_rest = str.slice(ml, fn_len, str.length(ml));
+        } else if str.starts_with(ml, INTRINSIC_FN_PREFIX) {
+            fn_rest = str.slice(ml, intr_len, str.length(ml));
+        }
+        if fn_rest != "" {
+            paren := str.find(fn_rest, "(");
+            if paren > 0 {
+                sym_name := str.trim(str.slice(fn_rest, 0, paren));
+                sym := map.new();
+                map.set(sym, "name", sym_name);
+                map.set(sym, "kind", "function");
+                map.set(sym, "line", i + 1);
+                map.set(symbols, sym_name, sym);
+            }
+        } else {
+            assign := str.find(ml, " :=");
+            if assign > 0 && !str.starts_with(ml, " ") && !str.starts_with(ml, "\t") && !str.starts_with(ml, "//") {
+                sym_name := str.trim(str.slice(ml, 0, assign));
+                if sym_name != "" && str.find(sym_name, " ") < 0 {
+                    sym := map.new();
+                    map.set(sym, "name", sym_name);
+                    map.set(sym, "kind", "variable");
+                    map.set(sym, "line", i + 1);
+                    map.set(symbols, sym_name, sym);
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return symbols;
+}
+
+/// Index public library modules (core/, util/, extra/) and their top-level declarations.
+fn index_modules(root) {
     modules := map.new();
     module_order := list.new();
     lib_groups := list.of("core", "util", "extra");
-    lg_i := 0;
-    while lg_i < list.length(lib_groups) {
-        group := list.get(lib_groups, lg_i);
+    ext_len := str.length(MINI_EXT);
+    gi := 0;
+    while gi < list.length(lib_groups) {
+        group := list.get(lib_groups, gi);
         g_dir := path.join(path.join(root, "libs"), group);
         if path.is_directory(g_dir) {
-            m_entries := list.sorted(path.directory_list(g_dir));
-            m_i := 0;
-            while m_i < list.length(m_entries) {
-                m_name := list.get(m_entries, m_i);
-                if str.ends_with(m_name, ".mini") {
-                    logical := group + "/" + str.slice(m_name, 0, str.length(m_name) - 5);
-                    m_rel := "libs/" + group + "/" + m_name;
-                    m_lines := str.split_lines(file.read(path.join(g_dir, m_name)));
-                    symbols := map.new();
-                    ml_i := 0;
-                    while ml_i < list.length(m_lines) {
-                        ml := list.get(m_lines, ml_i);
-                        fn_rest := "";
-                        if str.starts_with(ml, "fn ") {
-                            fn_rest = str.slice(ml, 3, str.length(ml));
-                        } else {
-                            if str.starts_with(ml, "#intrinsic fn ") {
-                                fn_rest = str.slice(ml, 14, str.length(ml));
-                            }
-                        }
-                        if fn_rest != "" {
-                            paren := str.find(fn_rest, "(");
-                            if paren > 0 {
-                                sym_name := str.trim(str.slice(fn_rest, 0, paren));
-                                sym := map.new();
-                                map.set(sym, "name", sym_name);
-                                map.set(sym, "kind", "function");
-                                map.set(sym, "line", ml_i + 1);
-                                map.set(symbols, sym_name, sym);
-                            }
-                        } else {
-                            assign := str.find(ml, " :=");
-                            if assign > 0 && !str.starts_with(ml, " ") && !str.starts_with(ml, "\t")
-                                && !str.starts_with(ml, "//") {
-                                sym_name := str.trim(str.slice(ml, 0, assign));
-                                if sym_name != "" && str.find(sym_name, " ") < 0 {
-                                    sym := map.new();
-                                    map.set(sym, "name", sym_name);
-                                    map.set(sym, "kind", "variable");
-                                    map.set(sym, "line", ml_i + 1);
-                                    map.set(symbols, sym_name, sym);
-                                }
-                            }
-                        }
-                        ml_i = ml_i + 1;
-                    }
+            entries := list.sorted(path.directory_list(g_dir));
+            mi := 0;
+            while mi < list.length(entries) {
+                name := list.get(entries, mi);
+                if str.ends_with(name, MINI_EXT) {
+                    logical := group + "/" + str.slice(name, 0, str.length(name) - ext_len);
                     mod_rec := map.new();
                     map.set(mod_rec, "logical_path", logical);
                     map.set(mod_rec, "group", group);
-                    map.set(mod_rec, "source_path", m_rel);
+                    map.set(mod_rec, "source_path", "libs/" + group + "/" + name);
                     map.set(mod_rec, "route", "modules/" + logical + ".html");
-                    map.set(mod_rec, "symbols", symbols);
+                    map.set(mod_rec, "symbols", scan_module_symbols(file.read(path.join(g_dir, name))));
                     map.set(modules, logical, mod_rec);
                     list.push_back(module_order, logical);
                 }
-                m_i = m_i + 1;
+                mi = mi + 1;
             }
         }
-        lg_i = lg_i + 1;
+        gi = gi + 1;
     }
+    out := map.new();
+    map.set(out, "modules", modules);
+    map.set(out, "module_order", module_order);
+    return out;
+}
 
-    // Tool command registry mapped to canonical documentation headings.
+/// Build the CLI tool command registry mapped to canonical documentation headings.
+fn build_tool_registry() {
     tools := map.new();
     links_add_tool(tools, "check", "docs/tooling.md", "docs/tooling.html", "mini-check-sourcemini", "mini check");
     links_add_tool(tools, "format", "docs/tooling.md", "docs/tooling.html", "mini-format--mini-fmt", "mini format");
@@ -532,20 +550,33 @@ fn links_build_index(root) {
     links_add_tool(tools, "verify", "docs/bootstrap.md", "docs/bootstrap.html", "", "mini verify");
     links_add_tool(tools, "bench", "docs/tooling.md", "docs/tooling.html", "generated-tools", "mini bench");
     links_add_tool(tools, "release", "docs/releases.md", "docs/releases.html", "", "mini release");
+    return tools;
+}
+
+/// Build the shared resource index from docs/*.md and site/playground/samples.json.
+fn links_build_index(root) {
+    doc_idx := index_docs(root);
+    sample_idx := index_samples(root);
+    brand_idx := index_brand(root);
+    mod_idx := index_modules(root);
 
     index_map := map.new();
     map.set(index_map, "root", root);
-    map.set(index_map, "docs", docs);
-    map.set(index_map, "doc_order", doc_order);
-    map.set(index_map, "samples", samples);
-    map.set(index_map, "sample_order", sample_order);
-    map.set(index_map, "brand_docs", brand_docs);
-    map.set(index_map, "brand_assets", brand_assets);
-    map.set(index_map, "brand_order", brand_order);
-    map.set(index_map, "snippets", snippets);
-    map.set(index_map, "modules", modules);
-    map.set(index_map, "module_order", module_order);
-    map.set(index_map, "tools", tools);
+    map.set(index_map, "docs", map.get(doc_idx, "docs"));
+    map.set(index_map, "doc_order", map.get(doc_idx, "doc_order"));
+    map.set(index_map, "samples", map.get(sample_idx, "samples"));
+    map.set(index_map, "sample_order", map.get(sample_idx, "sample_order"));
+    map.set(index_map, "brand_docs", map.get(brand_idx, "brand_docs"));
+    map.set(index_map, "brand_assets", map.get(brand_idx, "brand_assets"));
+    map.set(index_map, "brand_order", map.get(brand_idx, "brand_order"));
+    map.set(
+        index_map,
+        "snippets",
+        index_snippets(root, map.get(doc_idx, "docs"), map.get(doc_idx, "doc_order"))
+    );
+    map.set(index_map, "modules", map.get(mod_idx, "modules"));
+    map.set(index_map, "module_order", map.get(mod_idx, "module_order"));
+    map.set(index_map, "tools", build_tool_registry());
     return index_map;
 }
 
@@ -561,6 +592,215 @@ fn links_add_tool(tools, name, source_path, route, fragment, title) {
     return 0;
 }
 
+/// Resolve a `mini://docs/...` URI against indexed docs.
+fn resolve_docs_uri(index, canonical, res_path, fragment, raw_uri) {
+    if res_path == "" {
+        if fragment != "" {
+            return links_fail("docs index does not accept a fragment: " + raw_uri);
+        }
+        return make_resolved(canonical, "docs-index", "docs", "docs/index.html", "", 1, "Documentation");
+    }
+    docs := map.get(index, "docs");
+    if !map.has(docs, res_path) {
+        return links_fail("unknown docs target: " + res_path);
+    }
+    doc := map.get(docs, res_path);
+    if fragment != "" {
+        heading_map := map.get(doc, "heading_map");
+        if !map.has(heading_map, fragment) {
+            return links_fail("unknown heading fragment #" + fragment + " in " + map.get(doc, "source_path"));
+        }
+        heading := map.get(heading_map, fragment);
+        return make_resolved(
+            canonical,
+            "docs-heading",
+            map.get(doc, "source_path"),
+            map.get(doc, "route"),
+            fragment,
+            map.get(heading, "line"),
+            map.get(heading, "text")
+        );
+    }
+    return make_resolved(
+        canonical,
+        "docs",
+        map.get(doc, "source_path"),
+        map.get(doc, "route"),
+        "",
+        1,
+        map.get(doc, "title")
+    );
+}
+
+/// Resolve a `mini://play/...` URI against samples, snippets, and share payloads.
+fn resolve_play_uri(index, canonical, res_path, fragment, raw_uri) {
+    if res_path == "" {
+        if fragment != "" {
+            return links_fail("playground index does not accept a fragment: " + raw_uri);
+        }
+        return make_resolved(
+            canonical,
+            "play-index",
+            "site/playground/samples.json",
+            "playground/index.html",
+            "",
+            1,
+            "Playground"
+        );
+    }
+    if res_path == "share" {
+        if fragment == "" {
+            return links_fail("play/share requires a #payload fragment: " + raw_uri);
+        }
+        if !str.starts_with(fragment, "v1r.") && !str.starts_with(fragment, "v1z.") {
+            return links_fail("play/share payload must start with v1r. or v1z.: " + raw_uri);
+        }
+        return make_resolved(
+            canonical,
+            "play-share",
+            "site/playground/samples.json",
+            "playground/index.html",
+            "share=" + fragment,
+            1,
+            "Shared snippet"
+        );
+    }
+    if str.starts_with(res_path, SNIPPET_PATH_PREFIX) {
+        if fragment != "" {
+            return links_fail("play/snippet link does not accept a fragment: " + raw_uri);
+        }
+        sid := str.slice(res_path, str.length(SNIPPET_PATH_PREFIX), str.length(res_path));
+        snippets := map.get(index, "snippets");
+        if !map.has(snippets, sid) {
+            return links_fail("unknown play snippet: " + sid);
+        }
+        snip := map.get(snippets, sid);
+        return make_resolved(
+            canonical,
+            "play-snippet",
+            map.get(snip, "source_path"),
+            map.get(snip, "route"),
+            "",
+            map.get(snip, "line"),
+            sid
+        );
+    }
+    if fragment != "" {
+        return links_fail("play catalog link does not accept a fragment: " + raw_uri);
+    }
+    samples := map.get(index, "samples");
+    if !map.has(samples, res_path) {
+        return links_fail("unknown play sample: " + res_path);
+    }
+    sample := map.get(samples, res_path);
+    status := map.get(sample, "status");
+    if status != "" {
+        return links_fail("play sample is not browser-runnable (" + status + "): " + res_path);
+    }
+    return make_resolved(
+        canonical,
+        "play-sample",
+        map.get(sample, "file"),
+        map.get(sample, "route"),
+        "",
+        1,
+        map.get(sample, "label")
+    );
+}
+
+/// Resolve a `mini://brand/...` URI against brand docs and static assets.
+fn resolve_brand_uri(index, canonical, res_path, fragment, raw_uri) {
+    if res_path == "" {
+        return links_fail("brand URI requires a target name: " + raw_uri);
+    }
+    brand_docs := map.get(index, "brand_docs");
+    if map.has(brand_docs, res_path) {
+        b_doc := map.get(brand_docs, res_path);
+        if fragment != "" {
+            hmap := map.get(b_doc, "heading_map");
+            if !map.has(hmap, fragment) {
+                return links_fail("unknown heading fragment #" + fragment + " in " + map.get(b_doc, "source_path"));
+            }
+            h := map.get(hmap, fragment);
+            return make_resolved(
+                canonical,
+                "brand-heading",
+                map.get(b_doc, "source_path"),
+                map.get(b_doc, "route"),
+                fragment,
+                map.get(h, "line"),
+                map.get(h, "text")
+            );
+        }
+        return make_resolved(
+            canonical,
+            "brand-doc",
+            map.get(b_doc, "source_path"),
+            map.get(b_doc, "route"),
+            "",
+            1,
+            map.get(b_doc, "title")
+        );
+    }
+    brand_assets := map.get(index, "brand_assets");
+    if map.has(brand_assets, res_path) {
+        if fragment != "" {
+            return links_fail("brand asset does not accept a fragment: " + raw_uri);
+        }
+        asset := map.get(brand_assets, res_path);
+        return make_resolved(
+            canonical,
+            "brand-asset",
+            map.get(asset, "source_path"),
+            map.get(asset, "route"),
+            "",
+            1,
+            res_path
+        );
+    }
+    return links_fail("unknown brand target: " + res_path);
+}
+
+/// Resolve a `mini://module/...` URI against indexed stdlib modules and symbols.
+fn resolve_module_uri(index, canonical, res_path, fragment, raw_uri) {
+    if res_path == "" {
+        if fragment != "" {
+            return links_fail("module index does not accept a fragment: " + raw_uri);
+        }
+        return make_resolved(canonical, "module-index", "libs", "modules/index.html", "", 1, "Modules");
+    }
+    modules := map.get(index, "modules");
+    if !map.has(modules, res_path) {
+        return links_fail("unknown module: " + res_path);
+    }
+    mod_rec := map.get(modules, res_path);
+    if fragment != "" {
+        symbols := map.get(mod_rec, "symbols");
+        if !map.has(symbols, fragment) {
+            return links_fail("unknown symbol #" + fragment + " in module " + res_path);
+        }
+        sym := map.get(symbols, fragment);
+        return make_resolved(
+            canonical,
+            "module-symbol",
+            map.get(mod_rec, "source_path"),
+            map.get(mod_rec, "route"),
+            fragment,
+            map.get(sym, "line"),
+            fragment
+        );
+    }
+    return make_resolved(
+        canonical,
+        "module",
+        map.get(mod_rec, "source_path"),
+        map.get(mod_rec, "route"),
+        "",
+        1,
+        res_path
+    );
+}
+
 /// Resolve one mini:// or mini:/ URI against the resource index.
 fn links_resolve(index, raw_uri) {
     parsed := links_parse_uri(raw_uri);
@@ -573,134 +813,11 @@ fn links_resolve(index, raw_uri) {
     fragment := map.get(parsed, "fragment");
 
     if namespace == "docs" {
-        if res_path == "" {
-            if fragment != "" {
-                return links_fail("docs index does not accept a fragment: " + raw_uri);
-            }
-            resolved := map.new();
-            map.set(resolved, "ok", true);
-            map.set(resolved, "canonical", canonical);
-            map.set(resolved, "kind", "docs-index");
-            map.set(resolved, "source_path", "docs");
-            map.set(resolved, "route", "docs/index.html");
-            map.set(resolved, "fragment", "");
-            map.set(resolved, "line", 1);
-            map.set(resolved, "title", "Documentation");
-            return resolved;
-        }
-        docs := map.get(index, "docs");
-        if !map.has(docs, res_path) {
-            return links_fail("unknown docs target: " + res_path);
-        }
-        doc := map.get(docs, res_path);
-        if fragment != "" {
-            heading_map := map.get(doc, "heading_map");
-            if !map.has(heading_map, fragment) {
-                return links_fail("unknown heading fragment #" + fragment + " in " + map.get(doc, "source_path"));
-            }
-            heading := map.get(heading_map, fragment);
-            resolved := map.new();
-            map.set(resolved, "ok", true);
-            map.set(resolved, "canonical", canonical);
-            map.set(resolved, "kind", "docs-heading");
-            map.set(resolved, "source_path", map.get(doc, "source_path"));
-            map.set(resolved, "route", map.get(doc, "route"));
-            map.set(resolved, "fragment", fragment);
-            map.set(resolved, "line", map.get(heading, "line"));
-            map.set(resolved, "title", map.get(heading, "text"));
-            return resolved;
-        }
-        resolved := map.new();
-        map.set(resolved, "ok", true);
-        map.set(resolved, "canonical", canonical);
-        map.set(resolved, "kind", "docs");
-        map.set(resolved, "source_path", map.get(doc, "source_path"));
-        map.set(resolved, "route", map.get(doc, "route"));
-        map.set(resolved, "fragment", "");
-        map.set(resolved, "line", 1);
-        map.set(resolved, "title", map.get(doc, "title"));
-        return resolved;
+        return resolve_docs_uri(index, canonical, res_path, fragment, raw_uri);
     }
-
     if namespace == "play" {
-        if res_path == "" {
-            if fragment != "" {
-                return links_fail("playground index does not accept a fragment: " + raw_uri);
-            }
-            resolved := map.new();
-            map.set(resolved, "ok", true);
-            map.set(resolved, "canonical", canonical);
-            map.set(resolved, "kind", "play-index");
-            map.set(resolved, "source_path", "site/playground/samples.json");
-            map.set(resolved, "route", "playground/index.html");
-            map.set(resolved, "fragment", "");
-            map.set(resolved, "line", 1);
-            map.set(resolved, "title", "Playground");
-            return resolved;
-        }
-        if res_path == "share" {
-            if fragment == "" {
-                return links_fail("play/share requires a #payload fragment: " + raw_uri);
-            }
-            if !str.starts_with(fragment, "v1r.") && !str.starts_with(fragment, "v1z.") {
-                return links_fail("play/share payload must start with v1r. or v1z.: " + raw_uri);
-            }
-            resolved := map.new();
-            map.set(resolved, "ok", true);
-            map.set(resolved, "canonical", canonical);
-            map.set(resolved, "kind", "play-share");
-            map.set(resolved, "source_path", "site/playground/samples.json");
-            map.set(resolved, "route", "playground/index.html");
-            map.set(resolved, "fragment", "share=" + fragment);
-            map.set(resolved, "line", 1);
-            map.set(resolved, "title", "Shared snippet");
-            return resolved;
-        }
-        if str.starts_with(res_path, "snippet/") {
-            if fragment != "" {
-                return links_fail("play/snippet link does not accept a fragment: " + raw_uri);
-            }
-            sid := str.slice(res_path, 8, str.length(res_path));
-            snippets := map.get(index, "snippets");
-            if !map.has(snippets, sid) {
-                return links_fail("unknown play snippet: " + sid);
-            }
-            snip := map.get(snippets, sid);
-            resolved := map.new();
-            map.set(resolved, "ok", true);
-            map.set(resolved, "canonical", canonical);
-            map.set(resolved, "kind", "play-snippet");
-            map.set(resolved, "source_path", map.get(snip, "source_path"));
-            map.set(resolved, "route", map.get(snip, "route"));
-            map.set(resolved, "fragment", "");
-            map.set(resolved, "line", map.get(snip, "line"));
-            map.set(resolved, "title", sid);
-            return resolved;
-        }
-        if fragment != "" {
-            return links_fail("play catalog link does not accept a fragment: " + raw_uri);
-        }
-        samples := map.get(index, "samples");
-        if !map.has(samples, res_path) {
-            return links_fail("unknown play sample: " + res_path);
-        }
-        sample := map.get(samples, res_path);
-        status := map.get(sample, "status");
-        if status != "" {
-            return links_fail("play sample is not browser-runnable (" + status + "): " + res_path);
-        }
-        resolved := map.new();
-        map.set(resolved, "ok", true);
-        map.set(resolved, "canonical", canonical);
-        map.set(resolved, "kind", "play-sample");
-        map.set(resolved, "source_path", map.get(sample, "file"));
-        map.set(resolved, "route", map.get(sample, "route"));
-        map.set(resolved, "fragment", "");
-        map.set(resolved, "line", 1);
-        map.set(resolved, "title", map.get(sample, "label"));
-        return resolved;
+        return resolve_play_uri(index, canonical, res_path, fragment, raw_uri);
     }
-
     if namespace == "tool" {
         if res_path == "" || fragment != "" {
             return links_fail("tool URI requires a command name without fragment: " + raw_uri);
@@ -710,143 +827,31 @@ fn links_resolve(index, raw_uri) {
             return links_fail("unknown tool command: " + res_path);
         }
         tool := map.get(tools, res_path);
-        resolved := map.new();
-        map.set(resolved, "ok", true);
-        map.set(resolved, "canonical", canonical);
-        map.set(resolved, "kind", "tool");
-        map.set(resolved, "source_path", map.get(tool, "source_path"));
-        map.set(resolved, "route", map.get(tool, "route"));
-        map.set(resolved, "fragment", map.get(tool, "fragment"));
-        map.set(resolved, "line", 1);
-        map.set(resolved, "title", map.get(tool, "title"));
-        return resolved;
+        return make_resolved(
+            canonical,
+            "tool",
+            map.get(tool, "source_path"),
+            map.get(tool, "route"),
+            map.get(tool, "fragment"),
+            1,
+            map.get(tool, "title")
+        );
     }
-
     if namespace == "brand" {
-        if res_path == "" {
-            return links_fail("brand URI requires a target name: " + raw_uri);
-        }
-        brand_docs := map.get(index, "brand_docs");
-        if map.has(brand_docs, res_path) {
-            b_doc := map.get(brand_docs, res_path);
-            if fragment != "" {
-                hmap := map.get(b_doc, "heading_map");
-                if !map.has(hmap, fragment) {
-                    return links_fail("unknown heading fragment #" + fragment + " in " + map.get(b_doc, "source_path"));
-                }
-                h := map.get(hmap, fragment);
-                resolved := map.new();
-                map.set(resolved, "ok", true);
-                map.set(resolved, "canonical", canonical);
-                map.set(resolved, "kind", "brand-heading");
-                map.set(resolved, "source_path", map.get(b_doc, "source_path"));
-                map.set(resolved, "route", map.get(b_doc, "route"));
-                map.set(resolved, "fragment", fragment);
-                map.set(resolved, "line", map.get(h, "line"));
-                map.set(resolved, "title", map.get(h, "text"));
-                return resolved;
-            }
-            resolved := map.new();
-            map.set(resolved, "ok", true);
-            map.set(resolved, "canonical", canonical);
-            map.set(resolved, "kind", "brand-doc");
-            map.set(resolved, "source_path", map.get(b_doc, "source_path"));
-            map.set(resolved, "route", map.get(b_doc, "route"));
-            map.set(resolved, "fragment", "");
-            map.set(resolved, "line", 1);
-            map.set(resolved, "title", map.get(b_doc, "title"));
-            return resolved;
-        }
-        brand_assets := map.get(index, "brand_assets");
-        if map.has(brand_assets, res_path) {
-            if fragment != "" {
-                return links_fail("brand asset does not accept a fragment: " + raw_uri);
-            }
-            asset := map.get(brand_assets, res_path);
-            resolved := map.new();
-            map.set(resolved, "ok", true);
-            map.set(resolved, "canonical", canonical);
-            map.set(resolved, "kind", "brand-asset");
-            map.set(resolved, "source_path", map.get(asset, "source_path"));
-            map.set(resolved, "route", map.get(asset, "route"));
-            map.set(resolved, "fragment", "");
-            map.set(resolved, "line", 1);
-            map.set(resolved, "title", res_path);
-            return resolved;
-        }
-        return links_fail("unknown brand target: " + res_path);
+        return resolve_brand_uri(index, canonical, res_path, fragment, raw_uri);
     }
-
     if namespace == "repo" {
         if res_path == "" {
             return links_fail("repo URI requires a file path: " + raw_uri);
         }
-        full_repo_path := path.join(map.get(index, "root"), res_path);
-        if !path.is_exists(full_repo_path) {
+        if !path.is_exists(path.join(map.get(index, "root"), res_path)) {
             return links_fail("unknown repo path: " + res_path);
         }
-        resolved := map.new();
-        map.set(resolved, "ok", true);
-        map.set(resolved, "canonical", canonical);
-        map.set(resolved, "kind", "repo");
-        map.set(resolved, "source_path", res_path);
-        map.set(resolved, "route", "");
-        map.set(resolved, "fragment", fragment);
-        map.set(resolved, "line", 1);
-        map.set(resolved, "title", res_path);
-        return resolved;
+        return make_resolved(canonical, "repo", res_path, "", fragment, 1, res_path);
     }
-
     if namespace == "module" {
-        if res_path == "" {
-            if fragment != "" {
-                return links_fail("module index does not accept a fragment: " + raw_uri);
-            }
-            resolved := map.new();
-            map.set(resolved, "ok", true);
-            map.set(resolved, "canonical", canonical);
-            map.set(resolved, "kind", "module-index");
-            map.set(resolved, "source_path", "libs");
-            map.set(resolved, "route", "modules/index.html");
-            map.set(resolved, "fragment", "");
-            map.set(resolved, "line", 1);
-            map.set(resolved, "title", "Modules");
-            return resolved;
-        }
-        modules := map.get(index, "modules");
-        if !map.has(modules, res_path) {
-            return links_fail("unknown module: " + res_path);
-        }
-        mod_rec := map.get(modules, res_path);
-        if fragment != "" {
-            symbols := map.get(mod_rec, "symbols");
-            if !map.has(symbols, fragment) {
-                return links_fail("unknown symbol #" + fragment + " in module " + res_path);
-            }
-            sym := map.get(symbols, fragment);
-            resolved := map.new();
-            map.set(resolved, "ok", true);
-            map.set(resolved, "canonical", canonical);
-            map.set(resolved, "kind", "module-symbol");
-            map.set(resolved, "source_path", map.get(mod_rec, "source_path"));
-            map.set(resolved, "route", map.get(mod_rec, "route"));
-            map.set(resolved, "fragment", fragment);
-            map.set(resolved, "line", map.get(sym, "line"));
-            map.set(resolved, "title", fragment);
-            return resolved;
-        }
-        resolved := map.new();
-        map.set(resolved, "ok", true);
-        map.set(resolved, "canonical", canonical);
-        map.set(resolved, "kind", "module");
-        map.set(resolved, "source_path", map.get(mod_rec, "source_path"));
-        map.set(resolved, "route", map.get(mod_rec, "route"));
-        map.set(resolved, "fragment", "");
-        map.set(resolved, "line", 1);
-        map.set(resolved, "title", res_path);
-        return resolved;
+        return resolve_module_uri(index, canonical, res_path, fragment, raw_uri);
     }
-
     return links_fail("unsupported mini URI namespace: " + namespace);
 }
 
@@ -967,160 +972,127 @@ fn links_extract_line_targets(line) {
             if !in_code {
                 in_code = true;
                 code_ticks = run;
-            } else {
-                if run == code_ticks {
-                    in_code = false;
-                    code_ticks = 0;
-                }
+            } else if run == code_ticks {
+                in_code = false;
+                code_ticks = 0;
             }
             index = index + run;
-        } else {
-            if !in_code && ch == "]" && index + 1 < length && str.get(line, index + 1) == "(" {
-                start := index + 2;
-                end := str.find_from(line, ")", start);
-                if end < 0 {
-                    end = length;
-                }
-                raw_target := str.trim(str.slice(line, start, end));
-                if str.starts_with(raw_target, "<") && str.ends_with(raw_target, ">") && str.length(raw_target) >= 2 {
-                    raw_target = str.slice(raw_target, 1, str.length(raw_target) - 1);
-                }
-                space := str.find(raw_target, " ");
-                if space >= 0 {
-                    raw_target = str.slice(raw_target, 0, space);
-                }
-                if raw_target != "" {
-                    list.push_back(targets, raw_target);
-                }
-                index = end + 1;
-            } else {
-                index = index + 1;
+        } else if !in_code && ch == "]" && index + 1 < length && str.get(line, index + 1) == "(" {
+            start := index + 2;
+            end := str.find_from(line, ")", start);
+            if end < 0 {
+                end = length;
             }
+            raw_target := str.trim(str.slice(line, start, end));
+            if str.starts_with(raw_target, "<") && str.ends_with(raw_target, ">") && str.length(raw_target) >= 2 {
+                raw_target = str.slice(raw_target, 1, str.length(raw_target) - 1);
+            }
+            space := str.find(raw_target, " ");
+            if space >= 0 {
+                raw_target = str.slice(raw_target, 0, space);
+            }
+            if raw_target != "" {
+                list.push_back(targets, raw_target);
+            }
+            index = end + 1;
+        } else {
+            index = index + 1;
         }
     }
     return targets;
+}
+
+/// Validate mini: link targets extracted from one line and append errors.
+fn check_line_mini_targets(index, file_path, line_num, targets, errors) {
+    ti := 0;
+    while ti < list.length(targets) {
+        target := list.get(targets, ti);
+        if str.starts_with(target, "mini:") {
+            resolved := links_resolve(index, target);
+            if !map.get(resolved, "ok") {
+                err := map.new();
+                map.set(err, "file", file_path);
+                map.set(err, "line", line_num);
+                map.set(err, "target", target);
+                map.set(err, "error", map.get(resolved, "error"));
+                list.push_back(errors, err);
+            }
+        }
+        ti = ti + 1;
+    }
+    return 0;
 }
 
 /// Check all mini: links in one Markdown document and return a list of error maps.
 fn links_check_markdown(index, file_path, content) {
     errors := list.new();
     lines := str.split_lines(content);
-    in_fence := false;
-    fence_char := "";
-    fence_len := 0;
+    fence := map.new();
+    map.set(fence, "in_fence", false);
+    map.set(fence, "fence_char", "");
+    map.set(fence, "fence_len", 0);
     line_idx := 0;
     while line_idx < list.length(lines) {
         line := list.get(lines, line_idx);
-        trimmed := str.trim(line);
-        if str.starts_with(trimmed, "```") || str.starts_with(trimmed, "~~~") {
-            marker := str.get(trimmed, 0);
-            run := 0;
-            while run < str.length(trimmed) && str.get(trimmed, run) == marker {
-                run = run + 1;
-            }
-            if !in_fence {
-                in_fence = true;
-                fence_char = marker;
-                fence_len = run;
-            } else {
-                if marker == fence_char && run >= fence_len && str.trim(str.slice(trimmed, run, str.length(trimmed)))
-                    == "" {
-                    in_fence = false;
-                }
-            }
-        } else {
-            if !in_fence {
-                targets := links_extract_line_targets(line);
-                t_idx := 0;
-                while t_idx < list.length(targets) {
-                    target := list.get(targets, t_idx);
-                    if str.starts_with(target, "mini:") {
-                        resolved := links_resolve(index, target);
-                        if !map.get(resolved, "ok") {
-                            err := map.new();
-                            map.set(err, "file", file_path);
-                            map.set(err, "line", line_idx + 1);
-                            map.set(err, "target", target);
-                            map.set(err, "error", map.get(resolved, "error"));
-                            list.push_back(errors, err);
-                        }
-                    }
-                    t_idx = t_idx + 1;
-                }
-            }
+        if !update_fence_state(str.trim(line), fence) && !map.get(fence, "in_fence") {
+            check_line_mini_targets(index, file_path, line_idx + 1, links_extract_line_targets(line), errors);
         }
         line_idx = line_idx + 1;
     }
     return errors;
 }
 
-/// Export the resource index as a serializable JSON-friendly map.
-fn links_export_index(index) {
-    out := map.new();
-    docs_list := list.new();
-    doc_order := map.get(index, "doc_order");
-    docs := map.get(index, "docs");
+/// Project ordered doc records into exportable summary maps (dropping internal heading_map).
+fn export_doc_list(order, docs_map) {
+    out := list.new();
     i := 0;
-    while i < list.length(doc_order) {
-        slug := list.get(doc_order, i);
-        doc := map.get(docs, slug);
+    while i < list.length(order) {
+        doc := map.get(docs_map, list.get(order, i));
         entry := map.new();
         map.set(entry, "slug", map.get(doc, "slug"));
         map.set(entry, "source_path", map.get(doc, "source_path"));
         map.set(entry, "route", map.get(doc, "route"));
         map.set(entry, "title", map.get(doc, "title"));
         map.set(entry, "headings", map.get(doc, "headings"));
-        list.push_back(docs_list, entry);
+        list.push_back(out, entry);
         i = i + 1;
     }
+    return out;
+}
+
+/// Collect values from a map in sorted key order.
+fn sorted_map_values(table) {
+    out := list.new();
+    keys := list.sorted(map.keys(table));
+    i := 0;
+    while i < list.length(keys) {
+        list.push_back(out, map.get(table, list.get(keys, i)));
+        i = i + 1;
+    }
+    return out;
+}
+
+/// Export the resource index as a serializable JSON-friendly map.
+fn links_export_index(index) {
     samples_list := list.new();
     sample_order := map.get(index, "sample_order");
     samples := map.get(index, "samples");
-    i = 0;
+    i := 0;
     while i < list.length(sample_order) {
-        id := list.get(sample_order, i);
-        sample := map.get(samples, id);
-        list.push_back(samples_list, sample);
+        list.push_back(samples_list, map.get(samples, list.get(sample_order, i)));
         i = i + 1;
     }
-    brand_list := list.new();
-    brand_order := map.get(index, "brand_order");
-    brand_docs := map.get(index, "brand_docs");
-    i = 0;
-    while i < list.length(brand_order) {
-        bslug := list.get(brand_order, i);
-        bdoc := map.get(brand_docs, bslug);
-        bentry := map.new();
-        map.set(bentry, "slug", map.get(bdoc, "slug"));
-        map.set(bentry, "source_path", map.get(bdoc, "source_path"));
-        map.set(bentry, "route", map.get(bdoc, "route"));
-        map.set(bentry, "title", map.get(bdoc, "title"));
-        map.set(bentry, "headings", map.get(bdoc, "headings"));
-        list.push_back(brand_list, bentry);
-        i = i + 1;
-    }
-    tools_list := list.new();
-    tools_map := map.get(index, "tools");
-    tool_keys := list.sorted(map.keys(tools_map));
-    i = 0;
-    while i < list.length(tool_keys) {
-        list.push_back(tools_list, map.get(tools_map, list.get(tool_keys, i)));
-        i = i + 1;
-    }
-    snippets_list := list.new();
-    snippets_map := map.get(index, "snippets");
-    snip_keys := list.sorted(map.keys(snippets_map));
-    i = 0;
-    while i < list.length(snip_keys) {
-        list.push_back(snippets_list, map.get(snippets_map, list.get(snip_keys, i)));
-        i = i + 1;
-    }
-    map.set(out, "docs", docs_list);
+    out := map.new();
+    map.set(out, "docs", export_doc_list(map.get(index, "doc_order"), map.get(index, "docs")));
     map.set(out, "samples", samples_list);
-    map.set(out, "brand_docs", brand_list);
+    map.set(
+        out,
+        "brand_docs",
+        export_doc_list(map.get(index, "brand_order"), map.get(index, "brand_docs"))
+    );
     map.set(out, "brand_assets", map.get(index, "brand_assets"));
-    map.set(out, "tools", tools_list);
-    map.set(out, "snippets", snippets_list);
+    map.set(out, "tools", sorted_map_values(map.get(index, "tools")));
+    map.set(out, "snippets", sorted_map_values(map.get(index, "snippets")));
     return out;
 }
 
@@ -1132,23 +1104,7 @@ fn links_check_mini_docs(index, file_path, content) {
     while line_idx < list.length(lines) {
         trimmed := str.trim(list.get(lines, line_idx));
         if str.starts_with(trimmed, "///") {
-            targets := links_extract_line_targets(trimmed);
-            t_idx := 0;
-            while t_idx < list.length(targets) {
-                target := list.get(targets, t_idx);
-                if str.starts_with(target, "mini:") {
-                    resolved := links_resolve(index, target);
-                    if !map.get(resolved, "ok") {
-                        err := map.new();
-                        map.set(err, "file", file_path);
-                        map.set(err, "line", line_idx + 1);
-                        map.set(err, "target", target);
-                        map.set(err, "error", map.get(resolved, "error"));
-                        list.push_back(errors, err);
-                    }
-                }
-                t_idx = t_idx + 1;
-            }
+            check_line_mini_targets(index, file_path, line_idx + 1, links_extract_line_targets(trimmed), errors);
         }
         line_idx = line_idx + 1;
     }
@@ -1172,27 +1128,25 @@ fn links_rewrite_for_workspace(index, root, markdown) {
                 cursor = length;
             } else {
                 raw_target := str.trim(str.slice(markdown, open + 2, close));
+                rewritten := false;
                 if str.starts_with(raw_target, "mini:") {
                     resolved := links_resolve(index, raw_target);
                     if map.get(resolved, "ok") {
-                        source_path := map.get(resolved, "source_path");
                         line := map.get(resolved, "line");
-                        target_uri := "file://" + path.join(root, source_path);
+                        target_uri := "file://" + path.join(root, map.get(resolved, "source_path"));
                         if line > 1 {
                             target_uri = target_uri + "#L" + number.to_text(line);
                         }
                         list.push_back(parts, str.slice(markdown, cursor, open + 2));
                         list.push_back(parts, target_uri);
                         list.push_back(parts, ")");
-                        cursor = close + 1;
-                    } else {
-                        list.push_back(parts, str.slice(markdown, cursor, close + 1));
-                        cursor = close + 1;
+                        rewritten = true;
                     }
-                } else {
-                    list.push_back(parts, str.slice(markdown, cursor, close + 1));
-                    cursor = close + 1;
                 }
+                if !rewritten {
+                    list.push_back(parts, str.slice(markdown, cursor, close + 1));
+                }
+                cursor = close + 1;
             }
         }
     }

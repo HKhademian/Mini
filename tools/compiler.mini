@@ -7,6 +7,7 @@ json := import "core/json";
 list := import "core/list";
 map := import "core/map";
 number := import "core/number";
+path := import "core/path";
 process := import "core/process";
 text := import "core/text";
 value := import "core/value";
@@ -25,15 +26,20 @@ js_reg := import "compiler/emit-js/registry";
 emit_js := import "compiler/emit-js";
 c_reg := import "compiler/emit-c/registry";
 emit_c := import "compiler/emit-c";
-path := import "core/path";
+
+MINI_EXT := ".mini";
+DEFAULT_TARGET := "js";
+TOKEN_OBJ_CLOSE_IDX := 9;
+MIN_TOKENS_ARGS := 2;
+MAX_TOKENS_ARGS := 3;
+MAX_COMPILE_POSITIONAL := 2;
 
 /// Return token JSON with two-space indentation and a final newline.
 fn token_json(tokens) {
     if list.length(tokens) == 0 {
         return list.join("\n", list.of("[]", ""));
     }
-    lines := list.new();
-    list.set(lines, 0, "[");
+    lines := list.of("[");
     position := 0;
     while position < list.length(tokens) {
         token := list.get(tokens, position);
@@ -50,19 +56,18 @@ fn token_json(tokens) {
             "  }"
         );
         if position + 1 < list.length(tokens) {
-            list.set(object_lines, 9, "  },");
+            list.set(object_lines, TOKEN_OBJ_CLOSE_IDX, "  },");
         }
-        item := list.join("\n", object_lines);
-        list.set(lines, list.length(lines), item);
+        list.push_back(lines, list.join("\n", object_lines));
         position = position + 1;
     }
-    list.set(lines, list.length(lines), "]");
-    list.set(lines, list.length(lines), "");
+    list.push_back(lines, "]");
+    list.push_back(lines, "");
     return list.join("\n", lines);
 }
 
 /// Strip circular/verbose token back-references before JSON serialization of AST output.
-fn compiler_clean_program(program) {
+fn clean_program(program) {
     out := map.new();
     map.set(out, "node_kind", map.get(program, "node_kind"));
     map.set(out, "ast_schema_version", map.get(program, "ast_schema_version"));
@@ -91,19 +96,36 @@ fn compiler_clean_program(program) {
 }
 
 /// Return the compiler command usage text.
-fn compiler_usage() {
+fn usage() {
     return "usage: mini [--target js|c] [--stdlib DIR] [--project DIR] [--pkg NAME=DIR] [--opt | --no-opt] [--reference | --program-only[=ast|ir] | --library] SOURCE.mini [OUTPUT] | tokens [--comments] SOURCE.mini\n";
 }
 
+/// Print usage to stderr and exit with status 1.
+fn fail_usage() {
+    io.write_error(usage());
+    process.exit(1);
+    return 0;
+}
+
+/// Parse one `--pkg NAME=DIR` spec and insert it into cli_pkg_roots.
+fn add_pkg_spec(cli_pkg_roots, spec) {
+    parsed_pkg := project_config.project_parse_pkg_spec(spec);
+    if !map.get(parsed_pkg, "ok") {
+        io.write_error("invalid --pkg argument (expected NAME=DIR)\n");
+        process.exit(1);
+    }
+    map.set(cli_pkg_roots, map.get(parsed_pkg, "name"), map.get(parsed_pkg, "dir"));
+    return 0;
+}
+
 /// Build module loader options combining explicit CLI flags, `mini.json`, and stdlib discovery.
-fn compiler_build_load_opts(source_path, explicit_stdlib, project_dir, cli_pkg_roots) {
+fn build_load_opts(source_path, explicit_stdlib, project_dir, cli_pkg_roots) {
     discovered := project_config.project_discover_dir(project_dir, source_path);
     manifest := project_config.project_load_manifest(discovered);
     if !map.get(manifest, "ok") {
         io.write_error(map.get(manifest, "error") + "\n");
         process.exit(1);
     }
-    extra_libs := map.get(manifest, "libs");
     pkg_roots := map.copy(map.get(manifest, "packages"));
     if value.is_map(cli_pkg_roots) {
         keys := map.keys(cli_pkg_roots);
@@ -117,15 +139,38 @@ fn compiler_build_load_opts(source_path, explicit_stdlib, project_dir, cli_pkg_r
     opts := map.new();
     map.set(opts, "read_disk", true);
     map.set(opts, "libs_root", project_config.project_resolve_stdlib(explicit_stdlib));
-    map.set(opts, "extra_libs", extra_libs);
+    map.set(opts, "extra_libs", map.get(manifest, "libs"));
     map.set(opts, "pkg_roots", pkg_roots);
     map.set(opts, "display_name", path.basename(source_path));
     return opts;
 }
 
+/// Filter diagnostic list to the first error plus all warnings when requested.
+fn select_diagnostics(all_diags, first_error_only) {
+    if !first_error_only || !diag.diag_has_errors(all_diags) {
+        return all_diags;
+    }
+    shown := list.new();
+    seen_err := false;
+    k := 0;
+    while k < list.length(all_diags) {
+        d := list.get(all_diags, k);
+        if map.get(d, "severity") == diag.DIAG_ERROR {
+            if !seen_err {
+                list.push_back(shown, d);
+                seen_err = true;
+            }
+        } else {
+            list.push_back(shown, d);
+        }
+        k = k + 1;
+    }
+    return shown;
+}
+
 /// Load and check a program from disk, printing diagnostics and exiting on error.
-fn compiler_load_and_check_opts(source_path, warn, first_error_only, explicit_stdlib, project_dir, cli_pkg_roots) {
-    opts := compiler_build_load_opts(source_path, explicit_stdlib, project_dir, cli_pkg_roots);
+fn load_and_check_opts(source_path, warn, first_error_only, explicit_stdlib, project_dir, cli_pkg_roots) {
+    opts := build_load_opts(source_path, explicit_stdlib, project_dir, cli_pkg_roots);
     loaded := modules.modules_load(source_path, map.new(), opts);
     all_diags := list.copy(map.get(loaded, "diagnostics"));
     program := map.get(loaded, "program");
@@ -143,26 +188,7 @@ fn compiler_load_and_check_opts(source_path, warn, first_error_only, explicit_st
         }
     }
     if list.length(all_diags) > 0 {
-        if first_error_only && diag.diag_has_errors(all_diags) {
-            shown := list.new();
-            seen_err := false;
-            k := 0;
-            while k < list.length(all_diags) {
-                d := list.get(all_diags, k);
-                if map.get(d, "severity") == diag.DIAG_ERROR {
-                    if !seen_err {
-                        list.push_back(shown, d);
-                        seen_err = true;
-                    }
-                } else {
-                    list.push_back(shown, d);
-                }
-                k = k + 1;
-            }
-            io.write_error(diag.diag_format_all(shown));
-        } else {
-            io.write_error(diag.diag_format_all(all_diags));
-        }
+        io.write_error(diag.diag_format_all(select_diagnostics(all_diags, first_error_only)));
     }
     if diag.diag_has_errors(all_diags) {
         process.exit(1);
@@ -174,233 +200,229 @@ fn compiler_load_and_check_opts(source_path, warn, first_error_only, explicit_st
 }
 
 /// Load and check a program from disk with default project/stdlib resolution.
-fn compiler_load_and_check(source_path, warn, first_error_only) {
-    return compiler_load_and_check_opts(source_path, warn, first_error_only, "", "", map.new());
+fn load_and_check(source_path, warn, first_error_only) {
+    return load_and_check_opts(source_path, warn, first_error_only, "", "", map.new());
 }
 
-/// Run the mini compiler command interface.
-fn main(args) {
-    if list.length(args) == 0 {
-        io.write_error(compiler_usage());
+/// Discover default entry source from `mini.json` when no positional source was passed.
+fn discover_manifest(project_dir) {
+    disc := project_config.project_discover_dir(project_dir, "");
+    mf := project_config.project_load_manifest(disc);
+    if !map.get(mf, "ok") {
+        io.write_error(map.get(mf, "error") + "\n");
         process.exit(1);
     }
-    first := list.get(args, 0);
+    return mf;
+}
 
-    if first == "--export-docs" {
-        root := project.root();
-        if list.length(args) >= 3 && list.get(args, 1) == "--root" {
-            root = list.get(args, 2);
-        }
-        io.write_line(json.text(modules.modules_export_library_docs(root)));
-        return 0;
+/// Lower, optionally optimize, and validate MiniIR, exiting on validation failure.
+fn lower_and_validate_mir(checked, lower_opts, run_opt) {
+    mir_prog := lower.lower_program(checked, lower_opts);
+    if run_opt {
+        mir_prog = opt.mir_optimize(mir_prog);
     }
+    validated := mir.mir_validate(mir_prog);
+    if !map.get(validated, "ok") {
+        io.write_error("MIR validation failed: " + list.join("; ", map.get(validated, "errors")) + "\n");
+        process.exit(1);
+    }
+    return mir_prog;
+}
 
-    if first == "--dump-tokens" {
-        include_comments := false;
-        source_path := "";
-        i := 1;
-        while i < list.length(args) {
-            arg := list.get(args, i);
-            if arg == "--comments" {
-                include_comments = true;
-            } else {
-                source_path = arg;
-            }
+/// Handle `--dump-tokens` mode.
+fn run_dump_tokens(args) {
+    include_comments := false;
+    source_path := "";
+    i := 1;
+    while i < list.length(args) {
+        arg := list.get(args, i);
+        if arg == "--comments" {
+            include_comments = true;
+        } else {
+            source_path = arg;
+        }
+        i = i + 1;
+    }
+    if source_path == "" || !path.is_exists(source_path) {
+        fail_usage();
+    }
+    lexed := lexer.lex_tokenize_opts(file.read(source_path), path.basename(source_path), include_comments, false);
+    if !map.get(lexed, "ok") {
+        io.write_error(diag.diag_format_all(map.get(lexed, "diagnostics")));
+        process.exit(1);
+    }
+    io.write_line(json.text(map.get(lexed, "tokens")));
+    return 0;
+}
+
+/// Parse options for `--dump-ast`, `--check`, `--dump-ir*`, and `--dump-code`.
+fn parse_inspect_args(first, args) {
+    cfg := map.new();
+    map.set(cfg, "warn", true);
+    map.set(cfg, "as_json", false);
+    map.set(cfg, "reference", false);
+    map.set(cfg, "opt_enabled", first != "--dump-ir=pre-opt");
+    map.set(cfg, "binary_out", "");
+    map.set(cfg, "strip_debug", false);
+    map.set(cfg, "no_fuse", false);
+    map.set(cfg, "stdlib", "");
+    map.set(cfg, "project_dir", "");
+    cli_pkg_roots := map.new();
+    export_fns := list.new();
+    source_path := "";
+    i := 1;
+    while i < list.length(args) {
+        arg := list.get(args, i);
+        if arg == "--no-warn" {
+            map.set(cfg, "warn", false);
+            i = i + 1;
+        } else if arg == "--no-opt" {
+            map.set(cfg, "opt_enabled", false);
+            i = i + 1;
+        } else if arg == "--strip-debug" {
+            map.set(cfg, "strip_debug", true);
+            i = i + 1;
+        } else if arg == "--no-fuse" {
+            map.set(cfg, "no_fuse", true);
+            i = i + 1;
+        } else if arg == "--json" {
+            map.set(cfg, "as_json", true);
+            i = i + 1;
+        } else if arg == "--reference" {
+            map.set(cfg, "reference", true);
+            i = i + 1;
+        } else if arg == "--export-fn" && i + 1 < list.length(args) {
+            list.push_back(export_fns, list.get(args, i + 1));
+            i = i + 2;
+        } else if arg == "--stdlib" && i + 1 < list.length(args) {
+            map.set(cfg, "stdlib", list.get(args, i + 1));
+            i = i + 2;
+        } else if arg == "--project" && i + 1 < list.length(args) {
+            map.set(cfg, "project_dir", list.get(args, i + 1));
+            i = i + 2;
+        } else if arg == "--pkg" && i + 1 < list.length(args) {
+            add_pkg_spec(cli_pkg_roots, list.get(args, i + 1));
+            i = i + 2;
+        } else if arg == "--binary" && i + 1 < list.length(args) {
+            map.set(cfg, "binary_out", list.get(args, i + 1));
+            i = i + 2;
+        } else {
+            source_path = arg;
             i = i + 1;
         }
-        if source_path == "" || !path.is_exists(source_path) {
-            io.write_error(compiler_usage());
-            process.exit(1);
+    }
+    map.set(cfg, "cli_pkg_roots", cli_pkg_roots);
+    map.set(cfg, "export_fns", export_fns);
+    map.set(cfg, "source_path", source_path);
+    return cfg;
+}
+
+/// Handle `--dump-ast`, `--check`, `--dump-ir*`, and `--dump-code` inspection modes.
+fn run_inspect_mode(first, args) {
+    cfg := parse_inspect_args(first, args);
+    source_path := map.get(cfg, "source_path");
+    if source_path == "" {
+        mf := discover_manifest(map.get(cfg, "project_dir"));
+        if map.get(mf, "found") && map.get(mf, "entry") != "" {
+            source_path = map.get(mf, "entry");
         }
-        lexed := lexer.lex_tokenize_opts(file.read(source_path), path.basename(source_path), include_comments, false);
-        if !map.get(lexed, "ok") {
-            io.write_error(diag.diag_format_all(map.get(lexed, "diagnostics")));
-            process.exit(1);
-        }
-        io.write_line(json.text(map.get(lexed, "tokens")));
+    }
+    if source_path == "" {
+        fail_usage();
+    }
+    res := load_and_check_opts(
+        source_path,
+        map.get(cfg, "warn"),
+        false,
+        map.get(cfg, "stdlib"),
+        map.get(cfg, "project_dir"),
+        map.get(cfg, "cli_pkg_roots")
+    );
+    if first == "--dump-ast" {
+        io.write_line(json.text(clean_program(map.get(res, "program"))));
         return 0;
     }
-
-    if first == "--hover" && list.length(args) >= 3 {
-        res := compiler_load_and_check(list.get(args, 1), false, false);
-        checked := map.get(res, "checked");
-        entry_path := map.get(map.get(checked, "program"), "entry");
-        hover := check.check_hover_at(checked, entry_path, number.from_text(list.get(args, 2)));
-        if hover != 0 {
-            io.write_line(json.text(hover));
-        }
+    if first == "--check" {
         return 0;
     }
-
-    if first == "--dump-ast" || first == "--check" || first == "--dump-ir" || first == "--dump-ir=pre-opt"
-        || first == "--dump-ir=post-opt" || first == "--dump-code" {
-        warn := true;
-        as_json := false;
-        reference_mode := false;
-        opt_enabled := first != "--dump-ir=pre-opt";
-        binary_out := "";
-        strip_debug := false;
-        no_fuse := false;
-        explicit_stdlib := "";
-        project_dir := "";
-        cli_pkg_roots := map.new();
-        export_fns := list.new();
-        source_path := "";
-        i := 1;
-        while i < list.length(args) {
-            arg := list.get(args, i);
-            if arg == "--no-warn" {
-                warn = false;
-                i = i + 1;
-            } else if arg == "--no-opt" {
-                opt_enabled = false;
-                i = i + 1;
-            } else if arg == "--strip-debug" {
-                strip_debug = true;
-                i = i + 1;
-            } else if arg == "--no-fuse" {
-                no_fuse = true;
-                i = i + 1;
-            } else if arg == "--export-fn" && i + 1 < list.length(args) {
-                list.push_back(export_fns, list.get(args, i + 1));
-                i = i + 2;
-            } else if arg == "--stdlib" && i + 1 < list.length(args) {
-                explicit_stdlib = list.get(args, i + 1);
-                i = i + 2;
-            } else if arg == "--project" && i + 1 < list.length(args) {
-                project_dir = list.get(args, i + 1);
-                i = i + 2;
-            } else if arg == "--pkg" && i + 1 < list.length(args) {
-                parsed_pkg := project_config.project_parse_pkg_spec(list.get(args, i + 1));
-                if !map.get(parsed_pkg, "ok") {
-                    io.write_error("invalid --pkg argument (expected NAME=DIR)\n");
-                    process.exit(1);
-                }
-                map.set(cli_pkg_roots, map.get(parsed_pkg, "name"), map.get(parsed_pkg, "dir"));
-                i = i + 2;
-            } else if arg == "--json" {
-                as_json = true;
-                i = i + 1;
-            } else if arg == "--reference" {
-                reference_mode = true;
-                i = i + 1;
-            } else if arg == "--binary" && i + 1 < list.length(args) {
-                binary_out = list.get(args, i + 1);
-                i = i + 2;
-            } else {
-                source_path = arg;
-                i = i + 1;
-            }
-        }
-        if source_path == "" {
-            disc := project_config.project_discover_dir(project_dir, "");
-            mf := project_config.project_load_manifest(disc);
-            if !map.get(mf, "ok") {
-                io.write_error(map.get(mf, "error") + "\n");
-                process.exit(1);
-            }
-            if map.get(mf, "found") && map.get(mf, "entry") != "" {
-                source_path = map.get(mf, "entry");
-            }
-        }
-        if source_path == "" {
-            io.write_error(compiler_usage());
-            process.exit(1);
-        }
-        res := compiler_load_and_check_opts(source_path, warn, false, explicit_stdlib, project_dir, cli_pkg_roots);
-        if first == "--dump-ast" {
-            io.write_line(json.text(compiler_clean_program(map.get(res, "program"))));
-        }
-        if first == "--dump-ir" || first == "--dump-ir=pre-opt" || first == "--dump-ir=post-opt"
-            || first == "--dump-code" {
-            lower_opts := map.new();
-            map.set(lower_opts, "reference", reference_mode);
-            map.set(lower_opts, "export_fns", export_fns);
-            mir_prog := lower.lower_program(map.get(res, "checked"), lower_opts);
-            if opt_enabled {
-                mir_prog = opt.mir_optimize(mir_prog);
-            }
-            validated := mir.mir_validate(mir_prog);
-            if !map.get(validated, "ok") {
-                io.write_error("MIR validation failed: " + list.join("; ", map.get(validated, "errors")) + "\n");
-                process.exit(1);
-            }
-            if first == "--dump-code" {
-                code_opts := map.new();
-                map.set(code_opts, "fuse", !no_fuse);
-                code_mod := bytecode.minicode_compile_opts(mir_prog, code_opts);
-                if binary_out != "" {
-                    file.write_bytes(binary_out, bytecode.minicode_encode_opts(code_mod, !strip_debug));
-                } else {
-                    io.write(bytecode.minicode_format(code_mod));
-                }
-            } else {
-                if as_json {
-                    io.write_line(mir.mir_serialize(mir_prog));
-                } else {
-                    io.write(mir.mir_format(mir_prog));
-                }
-            }
+    lower_opts := map.new();
+    map.set(lower_opts, "reference", map.get(cfg, "reference"));
+    map.set(lower_opts, "export_fns", map.get(cfg, "export_fns"));
+    mir_prog := lower_and_validate_mir(map.get(res, "checked"), lower_opts, map.get(cfg, "opt_enabled"));
+    if first == "--dump-code" {
+        code_opts := map.new();
+        map.set(code_opts, "fuse", !map.get(cfg, "no_fuse"));
+        code_mod := bytecode.minicode_compile_opts(mir_prog, code_opts);
+        binary_out := map.get(cfg, "binary_out");
+        if binary_out != "" {
+            file.write_bytes(binary_out, bytecode.minicode_encode_opts(code_mod, !map.get(cfg, "strip_debug")));
+        } else {
+            io.write(bytecode.minicode_format(code_mod));
         }
         return 0;
     }
+    if map.get(cfg, "as_json") {
+        io.write_line(mir.mir_serialize(mir_prog));
+    } else {
+        io.write(mir.mir_format(mir_prog));
+    }
+    return 0;
+}
 
-    target_name := "js";
-    explicit_target := false;
-    reference_mode := false;
-    program_only := false;
-    program_only_mode := "";
-    is_library := false;
+/// Parse compilation flags and positional arguments.
+fn parse_compile_args(args) {
+    cfg := map.new();
+    map.set(cfg, "target_name", DEFAULT_TARGET);
+    map.set(cfg, "explicit_target", false);
+    map.set(cfg, "reference", false);
+    map.set(cfg, "program_only", false);
+    map.set(cfg, "program_only_mode", "");
+    map.set(cfg, "is_library", false);
+    map.set(cfg, "opt_mode", "default");
+    map.set(cfg, "stdlib", "");
+    map.set(cfg, "project_dir", "");
     export_fns := list.new();
-    opt_mode := "default";
-    explicit_stdlib := "";
-    project_dir := "";
     cli_pkg_roots := map.new();
     positional := list.new();
     i := 0;
     while i < list.length(args) {
         arg := list.get(args, i);
         if arg == "--target" && i + 1 < list.length(args) {
-            target_name = list.get(args, i + 1);
-            explicit_target = true;
+            target_name := list.get(args, i + 1);
             if target_name != "js" && target_name != "c" {
-                io.write_error(compiler_usage());
-                process.exit(1);
+                fail_usage();
             }
+            map.set(cfg, "target_name", target_name);
+            map.set(cfg, "explicit_target", true);
             i = i + 2;
         } else if arg == "--stdlib" && i + 1 < list.length(args) {
-            explicit_stdlib = list.get(args, i + 1);
+            map.set(cfg, "stdlib", list.get(args, i + 1));
             i = i + 2;
         } else if arg == "--project" && i + 1 < list.length(args) {
-            project_dir = list.get(args, i + 1);
+            map.set(cfg, "project_dir", list.get(args, i + 1));
             i = i + 2;
         } else if arg == "--pkg" && i + 1 < list.length(args) {
-            parsed_pkg := project_config.project_parse_pkg_spec(list.get(args, i + 1));
-            if !map.get(parsed_pkg, "ok") {
-                io.write_error("invalid --pkg argument (expected NAME=DIR)\n");
-                process.exit(1);
-            }
-            map.set(cli_pkg_roots, map.get(parsed_pkg, "name"), map.get(parsed_pkg, "dir"));
+            add_pkg_spec(cli_pkg_roots, list.get(args, i + 1));
             i = i + 2;
         } else if arg == "--opt" {
-            opt_mode = "on";
+            map.set(cfg, "opt_mode", "on");
             i = i + 1;
         } else if arg == "--no-opt" {
-            opt_mode = "off";
+            map.set(cfg, "opt_mode", "off");
             i = i + 1;
         } else if arg == "--reference" {
-            reference_mode = true;
+            map.set(cfg, "reference", true);
             i = i + 1;
         } else if arg == "--program-only" || arg == "--program-only=ast" {
-            program_only = true;
-            program_only_mode = "ast";
+            map.set(cfg, "program_only", true);
+            map.set(cfg, "program_only_mode", "ast");
             i = i + 1;
         } else if arg == "--program-only=ir" {
-            program_only = true;
-            program_only_mode = "ir";
+            map.set(cfg, "program_only", true);
+            map.set(cfg, "program_only_mode", "ir");
             i = i + 1;
         } else if arg == "--library" {
-            is_library = true;
+            map.set(cfg, "is_library", true);
             i = i + 1;
         } else if arg == "--export-fn" && i + 1 < list.length(args) {
             list.push_back(export_fns, list.get(args, i + 1));
@@ -410,72 +432,43 @@ fn main(args) {
             i = i + 1;
         }
     }
+    map.set(cfg, "export_fns", export_fns);
+    map.set(cfg, "cli_pkg_roots", cli_pkg_roots);
+    map.set(cfg, "positional", positional);
+    return cfg;
+}
 
-    if target_name == "c" && (reference_mode || program_only) {
-        io.write_error("C target does not support --reference or --program-only\n");
-        process.exit(1);
-    }
-
-    if list.length(positional) > 0 && list.get(positional, 0) == "tokens" {
-        if target_name == "c" {
-            io.write_error(compiler_usage());
-            process.exit(1);
-        }
-        include_comments := false;
-        offset := 0;
-        if list.length(positional) > 1 && list.get(positional, 1) == "--comments" {
-            include_comments = true;
-            offset = 1;
-        }
-        count := list.length(positional) - offset;
-        token_source := list.get(positional, 1 + offset);
-        if count < 2 || count > 3 || !text.ends_with(token_source, ".mini") {
-            io.write_error(compiler_usage());
-            process.exit(1);
-        }
-        lexed := lexer.lex_tokenize_opts(file.read(token_source), path.basename(token_source), include_comments, false);
-        if !map.get(lexed, "ok") {
-            io.write_error(diag.diag_format_all(map.get(lexed, "diagnostics")));
-            process.exit(1);
-        }
-        io.write(token_json(map.get(lexed, "tokens")));
-        return 0;
-    }
-
-    source := "";
-    if list.length(positional) == 0 {
-        disc := project_config.project_discover_dir(project_dir, "");
-        mf := project_config.project_load_manifest(disc);
-        if !map.get(mf, "ok") {
-            io.write_error(map.get(mf, "error") + "\n");
-            process.exit(1);
-        }
-        if map.get(mf, "found") && map.get(mf, "entry") != "" {
-            source = map.get(mf, "entry");
-            if !explicit_target && (map.get(mf, "target") == "js" || map.get(mf, "target") == "c") {
-                target_name = map.get(mf, "target");
-            }
-        }
-    } else if list.length(positional) <= 2 {
-        source = list.get(positional, 0);
-    }
-    if source == "" || list.length(positional) > 2 {
-        io.write_error(compiler_usage());
-        process.exit(1);
-    }
-    if !text.ends_with(source, ".mini") {
-        io.write_error(compiler_usage());
-        process.exit(1);
-    }
-    target := source + ".js";
+/// Handle `tokens [--comments] SOURCE.mini` subcommand.
+fn run_tokens_subcommand(positional, target_name) {
     if target_name == "c" {
-        target = source + ".c";
+        fail_usage();
     }
-    if list.length(positional) == 2 {
-        target = list.get(positional, 1);
+    include_comments := false;
+    offset := 0;
+    if list.length(positional) > 1 && list.get(positional, 1) == "--comments" {
+        include_comments = true;
+        offset = 1;
     }
+    count := list.length(positional) - offset;
+    token_source := list.get(positional, 1 + offset);
+    if count < MIN_TOKENS_ARGS || count > MAX_TOKENS_ARGS || !text.ends_with(token_source, MINI_EXT) {
+        fail_usage();
+    }
+    lexed := lexer.lex_tokenize_opts(file.read(token_source), path.basename(token_source), include_comments, false);
+    if !map.get(lexed, "ok") {
+        io.write_error(diag.diag_format_all(map.get(lexed, "diagnostics")));
+        process.exit(1);
+    }
+    io.write(token_json(map.get(lexed, "tokens")));
+    return 0;
+}
 
-    res := compiler_load_and_check_opts(source, true, true, explicit_stdlib, project_dir, cli_pkg_roots);
+/// Emit compiled C11 or JS output from a checked program and compiler configuration.
+fn emit_compiled_output(res, cfg, target) {
+    target_name := map.get(cfg, "target_name");
+    reference_mode := map.get(cfg, "reference");
+    program_only := map.get(cfg, "program_only");
+    export_fns := map.get(cfg, "export_fns");
     if target_name == "c" {
         c_diags := emit_c.emit_c_validate_checked(map.get(res, "checked"));
         if diag.diag_has_errors(c_diags) {
@@ -492,21 +485,14 @@ fn main(args) {
     }
     map.set(lower_opts, "keep_all_functions", program_only);
     map.set(lower_opts, "export_fns", export_fns);
-    mir_prog := lower.lower_program(map.get(res, "checked"), lower_opts);
+    opt_mode := map.get(cfg, "opt_mode");
     run_opt := opt_mode == "on" || (opt_mode == "default" && target_name == "c");
-    if run_opt {
-        mir_prog = opt.mir_optimize(mir_prog);
-    }
-    validated := mir.mir_validate(mir_prog);
-    if !map.get(validated, "ok") {
-        io.write_error("MIR validation failed: " + list.join("; ", map.get(validated, "errors")) + "\n");
-        process.exit(1);
-    }
+    mir_prog := lower_and_validate_mir(map.get(res, "checked"), lower_opts, run_opt);
 
     if target_name == "c" {
         header := native.artifact_path(target, ".h");
         c_opts := map.new();
-        map.set(c_opts, "library", is_library);
+        map.set(c_opts, "library", map.get(cfg, "is_library"));
         map.set(c_opts, "export_fns", export_fns);
         code := emit_c.emit_c_from_mir(mir_prog, path.basename(header), c_opts);
         file.write(header, list.join("\n", emit_c.emit_c_header_opts(path.basename(header), export_fns)));
@@ -514,7 +500,7 @@ fn main(args) {
         return 0;
     }
 
-    if target_name == "js" && program_only && program_only_mode == "ast" {
+    if program_only && map.get(cfg, "program_only_mode") == "ast" {
         program := map.get(map.get(res, "checked"), "program");
         entry_rec := map.get(map.get(program, "modules"), map.get(program, "entry"));
         file.write(target, emit_js.emit_js_program_only_ast(map.get(entry_rec, "ast")));
@@ -526,6 +512,82 @@ fn main(args) {
     map.set(emit_opts, "program_only", program_only);
     file.write(target, emit_js.emit_js_from_mir(mir_prog, emit_opts));
     return 0;
+}
+
+/// Run the mini compiler command interface.
+fn main(args) {
+    if list.length(args) == 0 {
+        fail_usage();
+    }
+    first := list.get(args, 0);
+
+    if first == "--export-docs" {
+        root := project.root();
+        if list.length(args) >= 3 && list.get(args, 1) == "--root" {
+            root = list.get(args, 2);
+        }
+        io.write_line(json.text(modules.modules_export_library_docs(root)));
+        return 0;
+    }
+    if first == "--dump-tokens" {
+        return run_dump_tokens(args);
+    }
+    if first == "--hover" && list.length(args) >= 3 {
+        res := load_and_check(list.get(args, 1), false, false);
+        checked := map.get(res, "checked");
+        entry_path := map.get(map.get(checked, "program"), "entry");
+        hover := check.check_hover_at(checked, entry_path, number.from_text(list.get(args, 2)));
+        if hover != 0 {
+            io.write_line(json.text(hover));
+        }
+        return 0;
+    }
+    if first == "--dump-ast" || first == "--check" || first == "--dump-ir" || first == "--dump-ir=pre-opt"
+        || first == "--dump-ir=post-opt" || first == "--dump-code" {
+        return run_inspect_mode(first, args);
+    }
+
+    cfg := parse_compile_args(args);
+    target_name := map.get(cfg, "target_name");
+    if target_name == "c" && (map.get(cfg, "reference") || map.get(cfg, "program_only")) {
+        io.write_error("C target does not support --reference or --program-only\n");
+        process.exit(1);
+    }
+    positional := map.get(cfg, "positional");
+    if list.length(positional) > 0 && list.get(positional, 0) == "tokens" {
+        return run_tokens_subcommand(positional, target_name);
+    }
+
+    source := "";
+    if list.length(positional) == 0 {
+        mf := discover_manifest(map.get(cfg, "project_dir"));
+        if map.get(mf, "found") && map.get(mf, "entry") != "" {
+            source = map.get(mf, "entry");
+            if !map.get(cfg, "explicit_target") && (map.get(mf, "target") == "js" || map.get(mf, "target") == "c") {
+                target_name = map.get(mf, "target");
+                map.set(cfg, "target_name", target_name);
+            }
+        }
+    } else if list.length(positional) <= MAX_COMPILE_POSITIONAL {
+        source = list.get(positional, 0);
+    }
+    if source == "" || list.length(positional) > MAX_COMPILE_POSITIONAL || !text.ends_with(source, MINI_EXT) {
+        fail_usage();
+    }
+    target := source + "." + target_name;
+    if list.length(positional) == MAX_COMPILE_POSITIONAL {
+        target = list.get(positional, 1);
+    }
+
+    res := load_and_check_opts(
+        source,
+        true,
+        true,
+        map.get(cfg, "stdlib"),
+        map.get(cfg, "project_dir"),
+        map.get(cfg, "cli_pkg_roots")
+    );
+    return emit_compiled_output(res, cfg, target);
 }
 
 main(fn_args());

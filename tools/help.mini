@@ -14,8 +14,13 @@ value := import "core/value";
 modules := import "compiler/modules";
 doc := import "tools/doc";
 
+MD_EXT := ".md";
+H2_PREFIX := "## ";
+INTRO_LINE_LIMIT := 18;
+MAX_SUGGESTIONS := 5;
+
 /// Build the registry of CLI subcommands with concise usage and reference links.
-fn help_commands() {
+fn commands() {
     cmds := map.new();
     map.set(
         cmds,
@@ -160,45 +165,63 @@ fn help_commands() {
 }
 
 /// Return sorted list of doc slugs (without `.md`) under `<root>/docs`.
-fn help_doc_slugs(root) {
+fn doc_slugs(root) {
     docs_dir := path.join(root, "docs");
     out := list.new();
     if !path.is_directory(docs_dir) {
         return out;
     }
     entries := list.sorted_text(path.directory_list(docs_dir));
+    ext_len := text.length(MD_EXT);
     i := 0;
     while i < list.length(entries) {
         name := list.get(entries, i);
-        if text.ends_with(name, ".md") {
-            list.push_back(out, text.slice(name, 0, text.length(name) - 3));
+        if text.ends_with(name, MD_EXT) {
+            list.push_back(out, text.slice(name, 0, text.length(name) - ext_len));
         }
         i = i + 1;
     }
     return out;
 }
 
+/// Return ATX Markdown heading level (1..3) for a line, or 0 if not a heading.
+fn heading_level(line) {
+    if text.starts_with(line, "### ") {
+        return 3;
+    }
+    if text.starts_with(line, H2_PREFIX) {
+        return 2;
+    }
+    if text.starts_with(line, "# ") {
+        return 1;
+    }
+    return 0;
+}
+
+/// Drop trailing blank lines from a list in place.
+fn trim_trailing_blank_lines(lines) {
+    size := list.length(lines);
+    while size > 0 && text.trim(list.get(lines, size - 1)) == "" {
+        size = size - 1;
+    }
+    list.truncate(lines, size);
+    return lines;
+}
+
 /// Extract a Markdown section whose heading matches `section_query` (slug or substring), or "".
-fn help_extract_section(content, section_query) {
+fn extract_section(content, section_query) {
     lines := text.split_lines(content);
-    q_low := doc.doc_ascii_lower(section_query);
+    q_low := text.ascii_lower(section_query);
     q_slug := doc.doc_slugify(section_query);
     start_idx := -1;
     start_level := 0;
     i := 0;
     while i < list.length(lines) {
         line := list.get(lines, i);
-        level := 0;
-        if text.starts_with(line, "### ") {
-            level = 3;
-        } else if text.starts_with(line, "## ") {
-            level = 2;
-        } else if text.starts_with(line, "# ") {
-            level = 1;
-        }
+        level := heading_level(line);
         if level > 0 {
             heading := text.trim(text.slice(line, level + 1, text.length(line)));
-            h_low := doc.doc_ascii_lower(heading);
+            h_low := text.ascii_lower(heading);
             h_slug := doc.doc_slugify(heading);
             if h_low == q_low || h_slug == q_slug
                 || (q_low != "" && (text.find(h_low, q_low) >= 0 || (q_slug != "" && text.find(h_slug, q_slug) >= 0))) {
@@ -212,19 +235,11 @@ fn help_extract_section(content, section_query) {
     if start_idx < 0 {
         return "";
     }
-    out := list.new();
-    list.push_back(out, list.get(lines, start_idx));
+    out := list.of(list.get(lines, start_idx));
     j := start_idx + 1;
     while j < list.length(lines) {
         line := list.get(lines, j);
-        level := 0;
-        if text.starts_with(line, "### ") {
-            level = 3;
-        } else if text.starts_with(line, "## ") {
-            level = 2;
-        } else if text.starts_with(line, "# ") {
-            level = 1;
-        }
+        level := heading_level(line);
         if level > 0 && level <= start_level {
             j = list.length(lines);
         } else {
@@ -232,46 +247,31 @@ fn help_extract_section(content, section_query) {
             j = j + 1;
         }
     }
-    while list.length(out) > 0 && text.trim(list.get(out, list.length(out) - 1)) == "" {
-        trimmed := list.new();
-        k := 0;
-        while k < list.length(out) - 1 {
-            list.push_back(trimmed, list.get(out, k));
-            k = k + 1;
-        }
-        out = trimmed;
-    }
+    trim_trailing_blank_lines(out);
     return list.join("\n", out) + "\n";
 }
 
 /// Render a concise overview of a Markdown guide: title, intro block, and section headings.
-fn help_render_doc_overview(slug, content) {
+fn render_doc_overview(slug, content) {
     lines := text.split_lines(content);
     out := list.new();
     headings := list.new();
     in_intro := true;
     intro_lines := 0;
+    h2_len := text.length(H2_PREFIX);
     i := 0;
     while i < list.length(lines) {
         line := list.get(lines, i);
-        if text.starts_with(line, "## ") {
+        if text.starts_with(line, H2_PREFIX) {
             in_intro = false;
-            list.push_back(headings, text.trim(text.slice(line, 3, text.length(line))));
-        } else if in_intro && intro_lines < 18 {
+            list.push_back(headings, text.trim(text.slice(line, h2_len, text.length(line))));
+        } else if in_intro && intro_lines < INTRO_LINE_LIMIT {
             list.push_back(out, line);
             intro_lines = intro_lines + 1;
         }
         i = i + 1;
     }
-    while list.length(out) > 0 && text.trim(list.get(out, list.length(out) - 1)) == "" {
-        trimmed := list.new();
-        k := 0;
-        while k < list.length(out) - 1 {
-            list.push_back(trimmed, list.get(out, k));
-            k = k + 1;
-        }
-        out = trimmed;
-    }
+    trim_trailing_blank_lines(out);
     if list.length(headings) > 0 {
         list.push_back(out, "");
         list.push_back(out, "Sections (use `mini help " + slug + "#<section>`):");
@@ -282,23 +282,21 @@ fn help_render_doc_overview(slug, content) {
         }
     }
     list.push_back(out, "");
-    list.push_back(out, "source: docs/" + slug + ".md");
+    list.push_back(out, "source: docs/" + slug + MD_EXT);
     return list.join("\n", out) + "\n";
 }
 
 /// Print the top-level `mini help` topic directory.
-fn help_render_overview(root) {
-    lines := list.new();
-    list.push_back(lines, "mini help — offline reference for CLI commands, docs, and stdlib");
-    list.push_back(lines, "");
-    list.push_back(lines, "Usage: mini help [TOPIC]");
-    list.push_back(lines, "");
-    list.push_back(lines, "Commands:");
-    list.push_back(
-        lines,
+fn render_overview(root) {
+    lines := list.of(
+        "mini help — offline reference for CLI commands, docs, and stdlib",
+        "",
+        "Usage: mini help [TOPIC]",
+        "",
+        "Commands:",
         "  new, check, fmt, run, repl, test, bench, verify, release, compile, build, doc, help, lsp, ci"
     );
-    slugs := help_doc_slugs(root);
+    slugs := doc_slugs(root);
     if list.length(slugs) > 0 {
         list.push_back(lines, "");
         list.push_back(lines, "Guides (docs/*.md):");
@@ -314,80 +312,50 @@ fn help_render_overview(root) {
     return list.join("\n", lines) + "\n";
 }
 
-/// CLI entry point for `mini help`.
-fn main(args) {
-    root := doc.doc_resolve_root();
-    if list.length(args) == 0 || list.get(args, 0) == "--help" || list.get(args, 0) == "-h" {
-        io.write(help_render_overview(root));
-        return 0;
-    }
-
-    topic := list.join(" ", args);
-    topic_low := doc.doc_ascii_lower(text.trim(topic));
-    cmds := help_commands();
-
-    // 1. CLI command match.
-    if map.has(cmds, topic_low) {
-        info := map.get(cmds, topic_low);
-        io.write("command: " + topic_low + "\n");
-        io.write("usage:   " + list.get(info, 0) + "\n");
-        io.write("\n" + list.get(info, 1) + "\n");
-        io.write("\nreference: " + list.get(info, 2) + "\n");
-        return 0;
-    }
-
-    // 2. Doc page or `slug#section` match.
-    slugs := help_doc_slugs(root);
+/// Try resolving topic against `slug#section` or a `docs/*.md` guide slug.
+fn try_doc_help(root, slugs, topic) {
     hash_pos := text.find(topic, "#");
     if hash_pos > 0 {
         doc_part := doc.doc_slugify(text.slice(topic, 0, hash_pos));
         sec_part := text.trim(text.slice(topic, hash_pos + 1, text.length(topic)));
-        doc_path := path.join(path.join(root, "docs"), doc_part + ".md");
+        doc_path := path.join(path.join(root, "docs"), doc_part + MD_EXT);
         if path.is_file(doc_path) {
-            sec := help_extract_section(file.read(doc_path), sec_part);
+            sec := extract_section(file.read(doc_path), sec_part);
             if sec != "" {
                 io.write(sec);
-                io.write("\nsource: docs/" + doc_part + ".md\n");
-                return 0;
+                io.write("\nsource: docs/" + doc_part + MD_EXT + "\n");
+                return true;
             }
         }
     }
-
     topic_slug := doc.doc_slugify(topic);
     if list.has_text(slugs, topic_slug) {
-        doc_path := path.join(path.join(root, "docs"), topic_slug + ".md");
-        io.write(help_render_doc_overview(topic_slug, file.read(doc_path)));
-        return 0;
+        doc_path := path.join(path.join(root, "docs"), topic_slug + MD_EXT);
+        io.write(render_doc_overview(topic_slug, file.read(doc_path)));
+        return true;
     }
+    return false;
+}
 
-    // 3. Stdlib module or symbol match (reusing modules_export_library_docs).
-    exported := modules.modules_export_library_docs(root);
-    mod_hit := doc.doc_find_module(exported, topic);
-    if value.is_map(mod_hit) {
-        io.write(doc.doc_render_module(mod_hit));
-        return 0;
-    }
-    sym_hit := doc.doc_find_symbol(exported, topic);
-    if map.get(sym_hit, "found") {
-        io.write(doc.doc_render_symbol(map.get(sym_hit, "module"), map.get(sym_hit, "decl")));
-        return 0;
-    }
-
-    // 4. Maintained docs/*.md heading match.
+/// Try resolving topic against any heading inside `docs/*.md`.
+fn try_heading_help(root, slugs, topic) {
     si := 0;
     while si < list.length(slugs) {
         slug := list.get(slugs, si);
-        doc_path := path.join(path.join(root, "docs"), slug + ".md");
-        sec := help_extract_section(file.read(doc_path), topic);
+        doc_path := path.join(path.join(root, "docs"), slug + MD_EXT);
+        sec := extract_section(file.read(doc_path), topic);
         if sec != "" {
             io.write(sec);
-            io.write("\nsource: docs/" + slug + ".md\n");
-            return 0;
+            io.write("\nsource: docs/" + slug + MD_EXT + "\n");
+            return true;
         }
         si = si + 1;
     }
+    return false;
+}
 
-    // 5. Unknown topic: suggest closest matches and exit 1.
+/// Report an unknown help topic with closest candidate suggestions and exit 1.
+fn report_unknown_topic(slugs, exported, topic) {
     all_candidates := list.of(
         "new",
         "check",
@@ -417,13 +385,57 @@ fn main(args) {
         list.push_back(all_candidates, list.get(lib_targets, li));
         li = li + 1;
     }
-    suggestions := doc.doc_suggest_from_list(all_candidates, topic, 5);
+    suggestions := doc.doc_suggest_from_list(all_candidates, topic, MAX_SUGGESTIONS);
     io.write_error("mini help: unknown topic: " + topic + "\n");
     if list.length(suggestions) > 0 {
         io.write_error("Closest topics: " + list.join(", ", suggestions) + "\n");
     }
     process.exit(1);
     return 1;
+}
+
+/// CLI entry point for `mini help`.
+fn main(args) {
+    root := doc.doc_resolve_root();
+    if list.length(args) == 0 || list.get(args, 0) == "--help" || list.get(args, 0) == "-h" {
+        io.write(render_overview(root));
+        return 0;
+    }
+
+    topic := list.join(" ", args);
+    topic_low := text.ascii_lower(text.trim(topic));
+    cmds := commands();
+    if map.has(cmds, topic_low) {
+        info := map.get(cmds, topic_low);
+        io.write("command: " + topic_low + "\n");
+        io.write("usage:   " + list.get(info, 0) + "\n");
+        io.write("\n" + list.get(info, 1) + "\n");
+        io.write("\nreference: " + list.get(info, 2) + "\n");
+        return 0;
+    }
+
+    slugs := doc_slugs(root);
+    if try_doc_help(root, slugs, topic) {
+        return 0;
+    }
+
+    exported := modules.modules_export_library_docs(root);
+    mod_hit := doc.doc_find_module(exported, topic);
+    if value.is_map(mod_hit) {
+        io.write(doc.doc_render_module(mod_hit));
+        return 0;
+    }
+    sym_hit := doc.doc_find_symbol(exported, topic);
+    if map.get(sym_hit, "found") {
+        io.write(doc.doc_render_symbol(map.get(sym_hit, "module"), map.get(sym_hit, "decl")));
+        return 0;
+    }
+
+    if try_heading_help(root, slugs, topic) {
+        return 0;
+    }
+
+    return report_unknown_topic(slugs, exported, topic);
 }
 
 main(fn_args());

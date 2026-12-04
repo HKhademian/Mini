@@ -11,24 +11,13 @@ text := import "core/text";
 bytecode := import "compiler/bytecode";
 vm := import "compiler/vm";
 
-/// Return true if raw is a non-empty unsigned decimal integer string.
-fn minivm_is_uint(raw) {
-    n := text.length(raw);
-    if n == 0 {
-        return false;
-    }
-    i := 0;
-    while i < n {
-        if text.find("0123456789", text.get(raw, i)) < 0 {
-            return false;
-        }
-        i = i + 1;
-    }
-    return true;
-}
+GAS_FLAG_PREFIX := "--gas=";
+STDIN_CHUNK_BYTES := 4096;
+EXIT_USAGE := 2;
+EXIT_OUT_OF_GAS := 124;
 
-/// Read all MiniCode binary bytes from stdin, decode, and execute on MiniVM.
-fn main(args) {
+/// Parse --gas and trailing program arguments for mini-run-vm.
+fn parse_args(args) {
     gas := -1;
     prog_args := list.new();
     i := 0;
@@ -38,17 +27,17 @@ fn main(args) {
         if parsing_flags && arg == "--" {
             parsing_flags = false;
         } else if parsing_flags && arg == "--gas" {
-            if i + 1 >= list.length(args) || !minivm_is_uint(list.get(args, i + 1)) {
+            if i + 1 >= list.length(args) || !number.is_uint(list.get(args, i + 1)) {
                 io.write_error("mini-run-vm: --gas requires a non-negative integer\n");
-                process.exit(2);
+                process.exit(EXIT_USAGE);
             }
             gas = number.from_text(list.get(args, i + 1));
             i = i + 1;
-        } else if parsing_flags && text.starts_with(arg, "--gas=") {
-            raw := text.slice(arg, 6, text.length(arg));
-            if !minivm_is_uint(raw) {
+        } else if parsing_flags && text.starts_with(arg, GAS_FLAG_PREFIX) {
+            raw := text.slice(arg, text.length(GAS_FLAG_PREFIX), text.length(arg));
+            if !number.is_uint(raw) {
                 io.write_error("mini-run-vm: --gas requires a non-negative integer\n");
-                process.exit(2);
+                process.exit(EXIT_USAGE);
             }
             gas = number.from_text(raw);
         } else {
@@ -57,28 +46,41 @@ fn main(args) {
         }
         i = i + 1;
     }
+    parsed := map.new();
+    map.set(parsed, "gas", gas);
+    map.set(parsed, "prog_args", prog_args);
+    return parsed;
+}
 
+/// Read all binary bytes from stdin until EOF.
+fn read_stdin_bytes() {
     all := list.new();
-    chunk := io.read_bytes(4096);
+    chunk := io.read_bytes(STDIN_CHUNK_BYTES);
     while list.length(chunk) > 0 {
         j := 0;
         while j < list.length(chunk) {
             list.push_back(all, list.get(chunk, j));
             j = j + 1;
         }
-        chunk = io.read_bytes(4096);
+        chunk = io.read_bytes(STDIN_CHUNK_BYTES);
     }
-    decoded := bytecode.minicode_decode(all);
+    return all;
+}
+
+/// Read all MiniCode binary bytes from stdin, decode, and execute on MiniVM.
+fn main(args) {
+    parsed := parse_args(args);
+    decoded := bytecode.minicode_decode(read_stdin_bytes());
     if map.get(decoded, "ok") != true {
         io.write_error("mini-run-vm: " + map.get(decoded, "error") + "\n");
         process.exit(1);
     }
     vm_opts := map.new();
-    map.set(vm_opts, "gas", gas);
-    res := vm.minivm_run_with_options(decoded, prog_args, vm_opts);
+    map.set(vm_opts, "gas", map.get(parsed, "gas"));
+    res := vm.minivm_run_with_options(decoded, map.get(parsed, "prog_args"), vm_opts);
     if map.get(res, "status") == "out_of_gas" {
         io.write_error("mini-run-vm: " + map.get(res, "error") + "\n");
-        process.exit(124);
+        process.exit(EXIT_OUT_OF_GAS);
     }
     if map.get(res, "ok") != true {
         io.write_error("mini-run-vm: " + map.get(res, "error") + "\n");

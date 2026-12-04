@@ -17,29 +17,8 @@ native_mod := import "util/native";
 native_2 := import "./native";
 fpath := import "core/path";
 
-/// Return a successful result map.
-
-/// Return a failed result map.
-
-/// Return the repository root from the running tool path.
-
-/// Join two path components.
-
-/// Return the parent directory of a path.
-
-/// Return the final path component.
-
-/// Return whether a path is absolute.
-
-/// Collapse dot segments in a slash-separated path.
-
-/// Resolve a path against a base directory.
-
-/// Return whether a list contains a text value.
-
-/// Return whether a value is a list of text.
-
-/// Read and parse a JSON file.
+MAX_BYTE_VALUE := 255;
+MAX_EXIT_CODE := 255;
 
 /// Return the accepted case kinds.
 fn case_kinds() {
@@ -98,7 +77,7 @@ fn case_stream_bytes(stream, directory) {
             position := 0;
             while position < list.length(bytes) {
                 value := list.get(bytes, position);
-                if !val.is_number(value) || value < 0 || value > 255 {
+                if !val.is_number(value) || value < 0 || value > MAX_BYTE_VALUE {
                     return res.fail("invalid stream bytes");
                 }
                 position = position + 1;
@@ -220,7 +199,7 @@ fn case_validate_scenario(spec, kind, scenario, directory) {
     name := map.get(scenario, "name");
     prefix := id + "/" + name + ": ";
     if !map.has(scenario, "exitCode") || val.kind(map.get(scenario, "exitCode")) != "number"
-        || map.get(scenario, "exitCode") < 0 || map.get(scenario, "exitCode") > 255 {
+        || map.get(scenario, "exitCode") < 0 || map.get(scenario, "exitCode") > MAX_EXIT_CODE {
         return res.fail(prefix + "invalid exit status");
     }
     if map.has(scenario, "args") && !list.is_text(map.get(scenario, "args")) {
@@ -340,10 +319,6 @@ fn case_load_cases(filter, project_root) {
     return result;
 }
 
-/// Return the active compiler entry from configuration.
-
-/// Run a command with captured output and a 30-second limit.
-
 /// Return whether a workspace entry is excluded from copies.
 fn case_entry_excluded(name) {
     return name == ".git" || name == "node_modules" || name == ".cache";
@@ -434,10 +409,6 @@ fn case_tool_workspace(project_root, scenario, work) {
     return result;
 }
 
-/// Return a two-item text list.
-
-/// Return a three-item text list.
-
 /// Verify one scenario and return a result map.
 fn case_verify_scenario(fixture, scenario, project_root, compiler_override) {
     definition := map.get(fixture, "definition");
@@ -463,129 +434,130 @@ fn case_verify_scenario(fixture, scenario, project_root, compiler_override) {
     return result;
 }
 
-/// Verify one scenario inside a temporary directory.
-fn case_verify_in_work(fixture, scenario, project_root, compiler_override, work, prefix) {
-    definition := map.get(fixture, "definition");
-    kind := map.get(definition, "kind");
-    directory := fpath.parent(map.get(fixture, "path"));
-    input := case_stream_bytes(map.get(scenario, "stdin"), directory);
-    args := list.new();
-    if map.has(scenario, "args") {
-        args = map.get(scenario, "args");
-    }
+/// Run a `tool` case scenario inside an optional prepared git workspace.
+fn run_tool_scenario(definition, scenario, project_root, work, prefix, args, input_bytes) {
     workspace := project_root;
-    result := map.new();
-    artifact := "";
-    if kind == "tool" {
-        if map.has(scenario, "workspace") {
-            prepared := case_tool_workspace(project_root, scenario, work);
-            if res.is_fail(prepared) {
-                return res.fail(prefix + res.get_message(prepared));
-            }
-            workspace = map.get(prepared, "directory");
+    if map.has(scenario, "workspace") {
+        prepared := case_tool_workspace(project_root, scenario, work);
+        if res.is_fail(prepared) {
+            return res.fail(prefix + res.get_message(prepared));
         }
-        command_args := list.new();
-        list.set(command_args, 0, fpath.join(fpath.join(workspace, "bin"), map.get(definition, "tool")));
+        workspace = map.get(prepared, "directory");
+    }
+    command := fpath.join(fpath.join(workspace, "bin"), map.get(definition, "tool"));
+    result := process.capture(command, args, workspace, input_bytes);
+    out := res.ok();
+    map.set(out, "result", result);
+    map.set(out, "workspace", workspace);
+    map.set(out, "artifact", "");
+    return out;
+}
+
+/// Compile a Mini source case and execute it when runnable (feature/sample/example).
+fn run_source_scenario(
+    definition,
+    scenario,
+    directory,
+    project_root,
+    compiler_override,
+    work,
+    prefix,
+    args,
+    input_bytes
+) {
+    kind := map.get(definition, "kind");
+    source := fpath.resolve(directory, map.get(definition, "source"));
+    compiler := compiler_override;
+    if compiler == "" {
+        compiler = project.compiler_entry(project_root);
+    }
+    target := "js";
+    if map.has(definition, "target") {
+        target = map.get(definition, "target");
+    }
+    output := fpath.join(work, "program.mini." + target);
+    compile_command := compiler;
+    compile_args := list.new();
+    if text.ends_with(compiler, ".js") {
+        compile_command = "node";
+        list.push_back(compile_args, compiler);
+    }
+    if target == "c" {
+        list.push_back(compile_args, "--target");
+        list.push_back(compile_args, "c");
+    }
+    list.push_back(compile_args, source);
+    list.push_back(compile_args, output);
+
+    result := process.capture(compile_command, compile_args, project_root, list.new());
+    if target == "c" && map.get(result, "status") == 0
+        && (!fpath.is_exists(output) || !fpath.is_exists(native_mod.artifact_path(output, ".h"))) {
+        return res.fail(prefix + "compilation did not create its C source/header pair");
+    }
+    artifact := "";
+    if map.get(result, "status") == 0 && fpath.is_exists(output) {
+        artifact = hash.sha256(fs.read_bytes(output));
+    }
+    if kind == "compile" && map.has(scenario, "artifact") {
+        expected := case_stream_bytes(map.get(scenario, "artifact"), directory);
+        if res.is_fail(expected) {
+            return res.fail(prefix + res.get_message(expected));
+        }
+        if !fpath.is_exists(output) || !case_bytes_equal(fs.read_bytes(output), map.get(expected, "bytes")) {
+            return res.fail(prefix + "generated artifact differs");
+        }
+    }
+    if kind == "reject" && (fpath.is_exists(output)
+        || (target == "c" && fpath.is_exists(native_mod.artifact_path(output, ".h")))) {
+        return res.fail(prefix + "rejection created an output artifact");
+    }
+    if kind != "reject" && kind != "compile" {
+        if map.get(result, "status") != 0 {
+            return res.fail(prefix + text.from_bytes(map.get(result, "stderr")));
+        }
+        files := fpath.join(work, "files");
+        fpath.directory_create(files);
+        prepared_files := case_write_input_files(scenario, directory, files, prefix);
+        if res.is_fail(prepared_files) {
+            return prepared_files;
+        }
+        executable := "node";
+        run_args := list.new();
+        if target == "c" {
+            executable = fpath.join(work, "program");
+            native := native_2.native_build(output, executable, project_root);
+            if map.get(native, "status") != 0 {
+                return res.fail(prefix + map.get(native, "stage") + " failed" + case_diagnostic(native));
+            }
+            if !fpath.is_exists(executable) {
+                return res.fail(prefix + "C compilation created no executable");
+            }
+        } else {
+            list.push_back(run_args, output);
+        }
         position := 0;
         while position < list.length(args) {
-            list.set(command_args, list.length(command_args), list.get(args, position));
+            list.push_back(run_args, list.get(args, position));
             position = position + 1;
         }
-        command := list.get(command_args, 0);
-        run_args := list.new();
-        command_position := 1;
-        while command_position < list.length(command_args) {
-            list.set(run_args, list.length(run_args), list.get(command_args, command_position));
-            command_position = command_position + 1;
+        result = process.capture(executable, run_args, files, input_bytes);
+        if target == "c" && text.length(map.get(result, "error")) > 0 {
+            return res.fail(prefix + "native execution failed" + case_diagnostic(result));
         }
-        result = process.capture(command, run_args, workspace, map.get(input, "bytes"));
-    } else {
-        source := fpath.resolve(directory, map.get(definition, "source"));
-        compiler := compiler_override;
-        if compiler == "" {
-            compiler = project.compiler_entry(project_root);
-        }
-        target := "js";
-        if map.has(definition, "target") {
-            target = map.get(definition, "target");
-        }
-        output := fpath.join(work, "program.mini.js");
-        compile_command := compiler;
-        compile_args := list.new();
-        if text.ends_with(compiler, ".js") {
-            compile_command = "node";
-            compile_args = list.of(compiler, source, output);
-        } else {
-            compile_args = list.of(source, output);
-        }
-        if target == "c" {
-            output = fpath.join(work, "program.mini.c");
-            if text.ends_with(compiler, ".js") {
-                compile_args = list.of(compiler, "--target", "c", source, output);
-            } else {
-                compile_args = list.of("--target", "c", source, output);
-            }
-        }
-        result = process.capture(compile_command, compile_args, project_root, list.new());
-        if target == "c" && map.get(result, "status") == 0
-            && (!fpath.is_exists(output) || !fpath.is_exists(native_mod.artifact_path(output, ".h"))) {
-            return res.fail(prefix + "compilation did not create its C source/header pair");
-        }
-        if map.get(result, "status") == 0 && fpath.is_exists(output) {
-            artifact = hash.sha256(fs.read_bytes(output));
-        }
-        if kind == "compile" && map.has(scenario, "artifact") {
-            expected := case_stream_bytes(map.get(scenario, "artifact"), directory);
-            if res.is_fail(expected) {
-                return res.fail(prefix + res.get_message(expected));
-            }
-            if !fpath.is_exists(output) || !case_bytes_equal(fs.read_bytes(output), map.get(expected, "bytes")) {
-                return res.fail(prefix + "generated artifact differs");
-            }
-        }
-        if kind == "reject" && (fpath.is_exists(output)
-            || (target == "c" && fpath.is_exists(native_mod.artifact_path(output, ".h")))) {
-            return res.fail(prefix + "rejection created an output artifact");
-        }
-        if kind != "reject" && kind != "compile" {
-            if map.get(result, "status") != 0 {
-                return res.fail(prefix + text.from_bytes(map.get(result, "stderr")));
-            }
-            files := fpath.join(work, "files");
-            fpath.directory_create(files);
-            prepared_files := case_write_input_files(scenario, directory, files, prefix);
-            if res.is_fail(prepared_files) {
-                return prepared_files;
-            }
-            executable := "node";
-            run_args := list.new();
-            if target == "c" {
-                executable = fpath.join(work, "program");
-                native := native_2.native_build(output, executable, project_root);
-                if map.get(native, "status") != 0 {
-                    return res.fail(prefix + map.get(native, "stage") + " failed" + case_diagnostic(native));
-                }
-                if !fpath.is_exists(executable) {
-                    return res.fail(prefix + "C compilation created no executable");
-                }
-            } else {
-                list.set(run_args, 0, output);
-            }
-            position := 0;
-            while position < list.length(args) {
-                list.set(run_args, list.length(run_args), list.get(args, position));
-                position = position + 1;
-            }
-            result = process.capture(executable, run_args, files, map.get(input, "bytes"));
-            if target == "c" && text.length(map.get(result, "error")) > 0 {
-                return res.fail(prefix + "native execution failed" + case_diagnostic(result));
-            }
-            checked_files := case_check_output_files(scenario, directory, files, prefix);
-            if res.is_fail(checked_files) {
-                return checked_files;
-            }
+        checked_files := case_check_output_files(scenario, directory, files, prefix);
+        if res.is_fail(checked_files) {
+            return checked_files;
         }
     }
+    out := res.ok();
+    map.set(out, "result", result);
+    map.set(out, "workspace", project_root);
+    map.set(out, "artifact", artifact);
+    return out;
+}
+
+/// Verify exit status, stdout, stderr, rejection invariants, and expected files.
+fn verify_scenario_outputs(kind, scenario, directory, workspace, prefix, result) {
     if map.get(result, "status") != map.get(scenario, "exitCode") {
         return res.fail(prefix + "exit status" + case_diagnostic(result));
     }
@@ -597,10 +569,8 @@ fn case_verify_in_work(fixture, scenario, project_root, compiler_override, work,
     if !case_bytes_equal(map.get(result, "stderr"), map.get(stderr, "bytes")) {
         return res.fail(prefix + "stderr");
     }
-    if kind == "reject" {
-        if map.get(scenario, "exitCode") == 0 || list.length(map.get(result, "stdout")) != 0 {
-            return res.fail(prefix + "rejection result");
-        }
+    if kind == "reject" && (map.get(scenario, "exitCode") == 0 || list.length(map.get(result, "stdout")) != 0) {
+        return res.fail(prefix + "rejection result");
     }
     if map.has(scenario, "files") {
         files := map.get(scenario, "files");
@@ -612,8 +582,51 @@ fn case_verify_in_work(fixture, scenario, project_root, compiler_override, work,
             position = position + 1;
         }
     }
+    return res.ok();
+}
+
+/// Verify one scenario inside a temporary directory.
+fn case_verify_in_work(fixture, scenario, project_root, compiler_override, work, prefix) {
+    definition := map.get(fixture, "definition");
+    kind := map.get(definition, "kind");
+    directory := fpath.parent(map.get(fixture, "path"));
+    input := case_stream_bytes(map.get(scenario, "stdin"), directory);
+    args := list.new();
+    if map.has(scenario, "args") {
+        args = map.get(scenario, "args");
+    }
+    exec_out := 0;
+    if kind == "tool" {
+        exec_out = run_tool_scenario(definition, scenario, project_root, work, prefix, args, map.get(input, "bytes"));
+    } else {
+        exec_out = run_source_scenario(
+            definition,
+            scenario,
+            directory,
+            project_root,
+            compiler_override,
+            work,
+            prefix,
+            args,
+            map.get(input, "bytes")
+        );
+    }
+    if res.is_fail(exec_out) {
+        return exec_out;
+    }
+    checked := verify_scenario_outputs(
+        kind,
+        scenario,
+        directory,
+        map.get(exec_out, "workspace"),
+        prefix,
+        map.get(exec_out, "result")
+    );
+    if res.is_fail(checked) {
+        return checked;
+    }
     done := res.ok();
-    map.set(done, "artifact", artifact);
+    map.set(done, "artifact", map.get(exec_out, "artifact"));
     return done;
 }
 

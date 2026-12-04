@@ -12,6 +12,10 @@ file := import "core/file";
 result := import "util/result";
 project_config := import "compiler/project-config";
 
+MINI_CMD_PREFIX := "mini-";
+MINI_EXT := ".mini";
+MAX_COMPILE_REST_ARGS := 2;
+
 /// Return the active compiler entry.
 fn mini_compiler(root) {
     path := fpath.join(root, "config/compiler.json");
@@ -150,37 +154,40 @@ fn mini_component(command) {
     return "";
 }
 
-/// Run a generated tool with inherited standard streams.
-fn mini_spawn(root, tool, args) {
-    command_args := list.new();
-    list.set(command_args, 0, fpath.join(root, tool));
+/// Spawn a Node tool with inherited stdio, optionally inside `directory`.
+fn spawn_node_tool(root, tool, args, use_root_dir) {
+    command_args := list.of(fpath.join(root, tool));
     position := 0;
     while position < list.length(args) {
-        list.set(command_args, list.length(command_args), list.get(args, position));
+        list.push_back(command_args, list.get(args, position));
         position = position + 1;
     }
     options := map.new();
     map.set(options, "command", "node");
     map.set(options, "arguments", command_args);
-    map.set(options, "directory", root);
+    if use_root_dir {
+        map.set(options, "directory", root);
+    }
     map.set(options, "mode", "inherit");
     return map.get(process.spawn(options), "status");
 }
 
+/// Run a generated tool with inherited standard streams in the repo root.
+fn mini_spawn(root, tool, args) {
+    return spawn_node_tool(root, tool, args, true);
+}
+
 /// Run a generated tool in the caller's current working directory.
 fn mini_spawn_cwd(root, tool, args) {
-    command_args := list.new();
-    list.set(command_args, 0, fpath.join(root, tool));
-    position := 0;
-    while position < list.length(args) {
-        list.set(command_args, list.length(command_args), list.get(args, position));
-        position = position + 1;
+    return spawn_node_tool(root, tool, args, false);
+}
+
+/// Run a user-facing tool via its native sibling binary when present, else via Node in CWD.
+fn spawn_user_tool(root, native_dir, native_name, js_tool, args) {
+    if native_dir != "" {
+        return mini_spawn_native(fpath.join(native_dir, native_name), args);
     }
-    options := map.new();
-    map.set(options, "command", "node");
-    map.set(options, "arguments", command_args);
-    map.set(options, "mode", "inherit");
-    return map.get(process.spawn(options), "status");
+    return mini_spawn_cwd(root, js_tool, args);
 }
 
 /// Return true when running inside a standalone user project (`mini.json` present outside Mini repo).
@@ -208,12 +215,7 @@ fn mini_run_project_tests(root, args) {
         if text.ends_with(entry, ".test.mini") && (filter == "" || text.find(entry, filter) >= 0) {
             total = total + 1;
             test_path := fpath.join("test", entry);
-            status := 0;
-            if native_dir != "" {
-                status = mini_spawn_native(fpath.join(native_dir, "mini-run"), list.of(test_path));
-            } else {
-                status = mini_spawn_cwd(root, "dist/mini-run.js", list.of(test_path));
-            }
+            status := spawn_user_tool(root, native_dir, "mini-run", "dist/mini-run.js", list.of(test_path));
             if status == 0 {
                 passed = passed + 1;
             } else {
@@ -252,94 +254,168 @@ fn mini_help() {
     return 0;
 }
 
+/// Return true if first arg is a compiler passthrough inspection flag.
+fn is_compile_passthrough(first) {
+    return first == "--dump-tokens" || first == "--dump-ast" || first == "--dump-ir"
+        || first == "--dump-ir=pre-opt" || first == "--dump-ir=post-opt" || first == "--dump-code"
+        || first == "--export-docs";
+}
+
+/// Parse compile subcommand flags and resolve source/output paths.
+fn run_compile_command(root, native_dir, args) {
+    if list.length(args) > 0 && is_compile_passthrough(list.get(args, 0)) {
+        return spawn_user_tool(root, native_dir, "compile", mini_compiler(root), args);
+    }
+    if list.length(args) > 0 && list.get(args, 0) == "--tokens" {
+        return spawn_user_tool(
+            root,
+            native_dir,
+            "compile",
+            mini_compiler(root),
+            list.of("tokens", list.get(args, 1))
+        );
+    }
+    target := "js";
+    explicit_target := false;
+    project_dir := "";
+    extra_flags := list.new();
+    rest := list.new();
+    position := 0;
+    while position < list.length(args) {
+        arg := list.get(args, position);
+        if arg == "--target" {
+            if explicit_target || position + 1 >= list.length(args) {
+                return mini_usage("usage: mini-compile [--target js|c] [SOURCE.mini] [OUTPUT]");
+            }
+            target = list.get(args, position + 1);
+            if target != "js" && target != "c" {
+                return mini_usage("unknown compilation target: " + target);
+            }
+            explicit_target = true;
+            position = position + 1;
+        } else if (arg == "--stdlib" || arg == "--project" || arg == "--pkg" || arg == "--export-fn")
+            && position + 1 < list.length(args) {
+            val := list.get(args, position + 1);
+            if arg == "--project" {
+                project_dir = val;
+            }
+            list.push_back(extra_flags, arg);
+            list.push_back(extra_flags, val);
+            position = position + 1;
+        } else if arg == "--opt" || arg == "--no-opt" || arg == "--library" {
+            list.push_back(extra_flags, arg);
+        } else {
+            list.push_back(rest, arg);
+        }
+        position = position + 1;
+    }
+
+    source := "";
+    if list.length(rest) == 0 {
+        mf := project_config.project_load_manifest(project_config.project_discover_dir(project_dir, ""));
+        if !map.get(mf, "ok") {
+            return mini_usage(map.get(mf, "error"));
+        }
+        if map.get(mf, "found") && map.get(mf, "entry") != "" {
+            source = map.get(mf, "entry");
+            if !explicit_target && (map.get(mf, "target") == "js" || map.get(mf, "target") == "c") {
+                target = map.get(mf, "target");
+                explicit_target = true;
+            }
+        } else {
+            return mini_usage("usage: mini-compile [--target js|c] SOURCE.mini [OUTPUT]");
+        }
+    } else if list.length(rest) <= MAX_COMPILE_REST_ARGS {
+        source = list.get(rest, 0);
+    } else {
+        return mini_usage("usage: mini-compile [--target js|c] SOURCE.mini [OUTPUT]");
+    }
+    if !text.ends_with(source, MINI_EXT) {
+        return mini_usage("mini source must use .mini");
+    }
+    output := source + "." + target;
+    if list.length(rest) > 1 {
+        output = list.get(rest, 1);
+    }
+    compile_args := list.new();
+    if explicit_target {
+        list.push_back(compile_args, "--target");
+        list.push_back(compile_args, target);
+    }
+    fi := 0;
+    while fi < list.length(extra_flags) {
+        list.push_back(compile_args, list.get(extra_flags, fi));
+        fi = fi + 1;
+    }
+    list.push_back(compile_args, source);
+    list.push_back(compile_args, output);
+    status := spawn_user_tool(root, native_dir, "compile", mini_compiler(root), compile_args);
+    if status == 0 && target == "js" && text.starts_with(file.read(source), "#!") {
+        process.capture("chmod", list.of("755", output), "", list.new());
+    }
+    return status;
+}
+
+/// Dispatch the `check` subcommand between repository check and single-source check.
+fn run_check_command(root, native_dir, args) {
+    if native_dir != "" {
+        return mini_spawn_native(fpath.join(native_dir, "check-source"), args);
+    }
+    if list.length(args) == 0 && mini_is_external_project() {
+        return mini_spawn_cwd(root, "dist/check-source.js", args);
+    }
+    if list.length(args) == 0 || (list.length(args) == 1 && list.get(args, 0) == "--docs") {
+        return mini_spawn(root, "dist/check.js", args);
+    }
+    return mini_spawn_cwd(root, "dist/check-source.js", args);
+}
+
+/// Dispatch the `run` subcommand across Tier 1 (source), Tier 2 (--ir), and Tier 3 (--vm).
+fn run_exec_command(root, native_dir, args) {
+    if list.length(args) > 0 && list.get(args, 0) == "--ir" {
+        return spawn_user_tool(root, native_dir, "mini-run-ir", "dist/mini-run-ir.js", mini_rest(args, 1));
+    }
+    if list.length(args) > 0 && list.get(args, 0) == "--vm" {
+        return spawn_user_tool(root, native_dir, "mini-run-vm", "dist/mini-run-vm.js", mini_rest(args, 1));
+    }
+    return spawn_user_tool(root, native_dir, "mini-run", "dist/mini-run.js", args);
+}
+
 /// Run a selected command and return its status.
 fn mini_command(root, command, args) {
     native_dir := mini_native_bin_dir();
     if command == "new" {
-        if native_dir != "" {
-            return mini_spawn_native(fpath.join(native_dir, "new"), args);
-        }
-        return mini_spawn_cwd(root, "dist/new.js", args);
-    }
-    if command == "build" {
-        return mini_spawn(root, "dist/build.js", args);
-    }
-    if command == "ci" {
-        return mini_spawn(root, "dist/ci.js", args);
-    }
-    if command == "check" {
-        if native_dir != "" {
-            return mini_spawn_native(fpath.join(native_dir, "check-source"), args);
-        }
-        if list.length(args) == 0 && mini_is_external_project() {
-            return mini_spawn_cwd(root, "dist/check-source.js", args);
-        }
-        if list.length(args) == 0 || (list.length(args) == 1 && list.get(args, 0) == "--docs") {
-            return mini_spawn(root, "dist/check.js", args);
-        }
-        return mini_spawn_cwd(root, "dist/check-source.js", args);
+        return spawn_user_tool(root, native_dir, "new", "dist/new.js", args);
     }
     if command == "format" {
-        if native_dir != "" {
-            return mini_spawn_native(fpath.join(native_dir, "format"), args);
-        }
-        return mini_spawn_cwd(root, "dist/format.js", args);
-    }
-    if command == "run" {
-        if list.length(args) > 0 && list.get(args, 0) == "--ir" {
-            ir_args := mini_rest(args, 1);
-            if native_dir != "" {
-                return mini_spawn_native(fpath.join(native_dir, "mini-run-ir"), ir_args);
-            }
-            return mini_spawn_cwd(root, "dist/mini-run-ir.js", ir_args);
-        }
-        if list.length(args) > 0 && list.get(args, 0) == "--vm" {
-            vm_args := mini_rest(args, 1);
-            if native_dir != "" {
-                return mini_spawn_native(fpath.join(native_dir, "mini-run-vm"), vm_args);
-            }
-            return mini_spawn_cwd(root, "dist/mini-run-vm.js", vm_args);
-        }
-        if native_dir != "" {
-            return mini_spawn_native(fpath.join(native_dir, "mini-run"), args);
-        }
-        return mini_spawn_cwd(root, "dist/mini-run.js", args);
+        return spawn_user_tool(root, native_dir, "format", "dist/format.js", args);
     }
     if command == "run-ir" {
-        if native_dir != "" {
-            return mini_spawn_native(fpath.join(native_dir, "mini-run-ir"), args);
-        }
-        return mini_spawn_cwd(root, "dist/mini-run-ir.js", args);
+        return spawn_user_tool(root, native_dir, "mini-run-ir", "dist/mini-run-ir.js", args);
     }
     if command == "run-vm" {
-        if native_dir != "" {
-            return mini_spawn_native(fpath.join(native_dir, "mini-run-vm"), args);
-        }
-        return mini_spawn_cwd(root, "dist/mini-run-vm.js", args);
+        return spawn_user_tool(root, native_dir, "mini-run-vm", "dist/mini-run-vm.js", args);
     }
     if command == "lsp" {
-        if native_dir != "" {
-            return mini_spawn_native(fpath.join(native_dir, "mini-lang-server"), args);
-        }
-        return mini_spawn_cwd(root, "dist/lang-server.js", args);
+        return spawn_user_tool(root, native_dir, "mini-lang-server", "dist/lang-server.js", args);
     }
     if command == "repl" {
-        if native_dir != "" {
-            return mini_spawn_native(fpath.join(native_dir, "repl"), args);
-        }
-        return mini_spawn_cwd(root, "dist/repl.js", args);
+        return spawn_user_tool(root, native_dir, "repl", "dist/repl.js", args);
     }
     if command == "doc" {
-        if native_dir != "" {
-            return mini_spawn_native(fpath.join(native_dir, "doc"), args);
-        }
-        return mini_spawn_cwd(root, "dist/doc.js", args);
+        return spawn_user_tool(root, native_dir, "doc", "dist/doc.js", args);
     }
     if command == "help" {
-        if native_dir != "" {
-            return mini_spawn_native(fpath.join(native_dir, "help"), args);
-        }
-        return mini_spawn_cwd(root, "dist/help.js", args);
+        return spawn_user_tool(root, native_dir, "help", "dist/help.js", args);
+    }
+    if command == "check" {
+        return run_check_command(root, native_dir, args);
+    }
+    if command == "run" {
+        return run_exec_command(root, native_dir, args);
+    }
+    if command == "compile" {
+        return run_compile_command(root, native_dir, args);
     }
     if command == "test" {
         if native_dir != "" || mini_is_external_project() {
@@ -347,122 +423,13 @@ fn mini_command(root, command, args) {
         }
         return mini_spawn(root, "dist/test.js", args);
     }
-    if command == "bench" {
-        return mini_spawn(root, "dist/bench.js", args);
-    }
-    if command == "verify" {
-        return mini_spawn(root, "dist/verify.js", args);
+    if command == "build" || command == "ci" || command == "bench" || command == "verify" {
+        return mini_spawn(root, "dist/" + command + ".js", args);
     }
     if command == "release" {
         status := mini_spawn(root, "dist/release.js", args);
         if status == 0 {
             io.write("Release prepared.\n");
-        }
-        return status;
-    }
-    if command == "compile" {
-        if list.length(args) > 0 && (list.get(args, 0) == "--dump-tokens" || list.get(args, 0) == "--dump-ast"
-            || list.get(args, 0) == "--dump-ir" || list.get(args, 0) == "--dump-ir=pre-opt"
-            || list.get(args, 0) == "--dump-ir=post-opt" || list.get(args, 0) == "--dump-code"
-            || list.get(args, 0) == "--export-docs") {
-            if native_dir != "" {
-                return mini_spawn_native(fpath.join(native_dir, "compile"), args);
-            }
-            return mini_spawn_cwd(root, mini_compiler(root), args);
-        }
-        if list.length(args) > 0 && list.get(args, 0) == "--tokens" {
-            token_args := list.of("tokens", list.get(args, 1));
-            if native_dir != "" {
-                return mini_spawn_native(fpath.join(native_dir, "compile"), token_args);
-            }
-            return mini_spawn_cwd(root, mini_compiler(root), token_args);
-        }
-        target := "js";
-        explicit_target := false;
-        project_dir := "";
-        extra_flags := list.new();
-        rest := list.new();
-        position := 0;
-        while position < list.length(args) {
-            arg := list.get(args, position);
-            if arg == "--target" {
-                if explicit_target || position + 1 >= list.length(args) {
-                    return mini_usage("usage: mini-compile [--target js|c] [SOURCE.mini] [OUTPUT]");
-                }
-                target = list.get(args, position + 1);
-                if target != "js" && target != "c" {
-                    return mini_usage("unknown compilation target: " + target);
-                }
-                explicit_target = true;
-                position = position + 1;
-            } else if (arg == "--stdlib" || arg == "--project" || arg == "--pkg" || arg == "--export-fn")
-                && position + 1 < list.length(args) {
-                val := list.get(args, position + 1);
-                if arg == "--project" {
-                    project_dir = val;
-                }
-                list.push_back(extra_flags, arg);
-                list.push_back(extra_flags, val);
-                position = position + 1;
-            } else if arg == "--opt" || arg == "--no-opt" || arg == "--library" {
-                list.push_back(extra_flags, arg);
-            } else {
-                list.set(rest, list.length(rest), arg);
-            }
-            position = position + 1;
-        }
-        source := "";
-        if list.length(rest) == 0 {
-            disc := project_config.project_discover_dir(project_dir, "");
-            mf := project_config.project_load_manifest(disc);
-            if !map.get(mf, "ok") {
-                return mini_usage(map.get(mf, "error"));
-            }
-            if map.get(mf, "found") && map.get(mf, "entry") != "" {
-                source = map.get(mf, "entry");
-                if !explicit_target && (map.get(mf, "target") == "js" || map.get(mf, "target") == "c") {
-                    target = map.get(mf, "target");
-                    explicit_target = true;
-                }
-            } else {
-                return mini_usage("usage: mini-compile [--target js|c] SOURCE.mini [OUTPUT]");
-            }
-        } else if list.length(rest) <= 2 {
-            source = list.get(rest, 0);
-        } else {
-            return mini_usage("usage: mini-compile [--target js|c] SOURCE.mini [OUTPUT]");
-        }
-        if !text.ends_with(source, ".mini") {
-            return mini_usage("mini source must use .mini");
-        }
-        output := source + ".js";
-        if target == "c" {
-            output = source + ".c";
-        }
-        if list.length(rest) > 1 {
-            output = list.get(rest, 1);
-        }
-        compile_args := list.new();
-        if explicit_target {
-            list.push_back(compile_args, "--target");
-            list.push_back(compile_args, target);
-        }
-        fi := 0;
-        while fi < list.length(extra_flags) {
-            list.push_back(compile_args, list.get(extra_flags, fi));
-            fi = fi + 1;
-        }
-        list.push_back(compile_args, source);
-        list.push_back(compile_args, output);
-        status := 0;
-        if native_dir != "" {
-            status = mini_spawn_native(fpath.join(native_dir, "compile"), compile_args);
-        } else {
-            status = mini_spawn_cwd(root, mini_compiler(root), compile_args);
-        }
-        if status == 0 && target == "js" && text.starts_with(file.read(source), "#!") {
-            chmod_args := list.of("755", output);
-            process.capture("chmod", chmod_args, "", list.new());
         }
         return status;
     }
@@ -492,14 +459,10 @@ fn mini_run(executable, args, root) {
         }
         command = list.get(args, 0);
         rest = mini_rest(args, 1);
-    } else {
-        if executable == "minic" {
-            command = "compile";
-        } else {
-            if text.starts_with(executable, "mini-") {
-                command = text.slice(executable, 5, text.length(executable));
-            }
-        }
+    } else if executable == "minic" {
+        command = "compile";
+    } else if text.starts_with(executable, MINI_CMD_PREFIX) {
+        command = text.slice(executable, text.length(MINI_CMD_PREFIX), text.length(executable));
     }
     if command == "fmt" {
         command = "format";

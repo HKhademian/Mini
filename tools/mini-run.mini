@@ -7,9 +7,9 @@ io := import "core/io";
 list := import "core/list";
 map := import "core/map";
 number := import "core/number";
+path := import "core/path";
 process := import "core/process";
 text := import "core/text";
-upath := import "core/path";
 diag := import "compiler/diagnostic";
 modules := import "compiler/modules";
 project_config := import "compiler/project-config";
@@ -20,24 +20,13 @@ bytecode := import "compiler/bytecode";
 minivm := import "compiler/vm";
 vm_host_std := import "compiler/vm-host-std";
 
-/// Return true if raw is a non-empty unsigned decimal integer string.
-fn run_is_uint(raw) {
-    n := text.length(raw);
-    if n == 0 {
-        return false;
-    }
-    i := 0;
-    while i < n {
-        if text.find("0123456789", text.get(raw, i)) < 0 {
-            return false;
-        }
-        i = i + 1;
-    }
-    return true;
-}
+GAS_FLAG_PREFIX := "--gas=";
+MINI_EXT := ".mini";
+EXIT_USAGE := 2;
+EXIT_OUT_OF_GAS := 124;
 
-/// Evaluate a Mini source file in-process via MiniVM with hosted MiniSTD dispatch.
-fn main(args) {
+/// Parse CLI flags, optional source file, and program arguments for mini-run.
+fn parse_args(args) {
     gas := -1;
     explicit_stdlib := "";
     project_dir := "";
@@ -48,17 +37,17 @@ fn main(args) {
     while i < list.length(args) {
         arg := list.get(args, i);
         if source == "" && arg == "--gas" {
-            if i + 1 >= list.length(args) || !run_is_uint(list.get(args, i + 1)) {
+            if i + 1 >= list.length(args) || !number.is_uint(list.get(args, i + 1)) {
                 io.write_error("mini-run: --gas requires a non-negative integer\n");
-                process.exit(2);
+                process.exit(EXIT_USAGE);
             }
             gas = number.from_text(list.get(args, i + 1));
             i = i + 1;
-        } else if source == "" && text.starts_with(arg, "--gas=") {
-            raw := text.slice(arg, 6, text.length(arg));
-            if !run_is_uint(raw) {
+        } else if source == "" && text.starts_with(arg, GAS_FLAG_PREFIX) {
+            raw := text.slice(arg, text.length(GAS_FLAG_PREFIX), text.length(arg));
+            if !number.is_uint(raw) {
                 io.write_error("mini-run: --gas requires a non-negative integer\n");
-                process.exit(2);
+                process.exit(EXIT_USAGE);
             }
             gas = number.from_text(raw);
         } else if source == "" && arg == "--stdlib" && i + 1 < list.length(args) {
@@ -71,12 +60,12 @@ fn main(args) {
             parsed_pkg := project_config.project_parse_pkg_spec(list.get(args, i + 1));
             if !map.get(parsed_pkg, "ok") {
                 io.write_error("mini-run: invalid --pkg argument (expected NAME=DIR)\n");
-                process.exit(2);
+                process.exit(EXIT_USAGE);
             }
             map.set(cli_pkg_roots, map.get(parsed_pkg, "name"), map.get(parsed_pkg, "dir"));
             i = i + 1;
         } else if source == "" {
-            if text.ends_with(arg, ".mini") {
+            if text.ends_with(arg, MINI_EXT) {
                 source = arg;
             } else {
                 disc0 := project_config.project_discover_dir(project_dir, "");
@@ -94,24 +83,20 @@ fn main(args) {
         }
         i = i + 1;
     }
+    parsed := map.new();
+    map.set(parsed, "gas", gas);
+    map.set(parsed, "stdlib", explicit_stdlib);
+    map.set(parsed, "project_dir", project_dir);
+    map.set(parsed, "cli_pkg_roots", cli_pkg_roots);
+    map.set(parsed, "source", source);
+    map.set(parsed, "prog_args", prog_args);
+    return parsed;
+}
 
-    disc := project_config.project_discover_dir(project_dir, source);
-    mf := project_config.project_load_manifest(disc);
-    if !map.get(mf, "ok") {
-        io.write_error(map.get(mf, "error") + "\n");
-        process.exit(1);
-    }
-    if source == "" && map.get(mf, "found") && map.get(mf, "entry") != "" {
-        source = map.get(mf, "entry");
-    }
-    if source == "" {
-        io.write_error(
-            "usage: mini-run [--gas N] [--stdlib DIR] [--project DIR] [--pkg NAME=DIR] [SOURCE.mini] [ARGS...]\n"
-        );
-        process.exit(1);
-    }
-
-    pkg_roots := map.copy(map.get(mf, "packages"));
+/// Merge CLI package overrides over manifest packages and compile source to MiniCode.
+fn compile_to_bytecode(source, manifest, parsed) {
+    pkg_roots := map.copy(map.get(manifest, "packages"));
+    cli_pkg_roots := map.get(parsed, "cli_pkg_roots");
     pkeys := map.keys(cli_pkg_roots);
     pk := 0;
     while pk < list.length(pkeys) {
@@ -121,10 +106,10 @@ fn main(args) {
     }
     opts := map.new();
     map.set(opts, "read_disk", true);
-    map.set(opts, "libs_root", project_config.project_resolve_stdlib(explicit_stdlib));
-    map.set(opts, "extra_libs", map.get(mf, "libs"));
+    map.set(opts, "libs_root", project_config.project_resolve_stdlib(map.get(parsed, "stdlib")));
+    map.set(opts, "extra_libs", map.get(manifest, "libs"));
     map.set(opts, "pkg_roots", pkg_roots);
-    map.set(opts, "display_name", upath.basename(source));
+    map.set(opts, "display_name", path.basename(source));
     loaded := modules.modules_load(source, map.new(), opts);
     diags := list.copy(map.get(loaded, "diagnostics"));
     checked_val := 0;
@@ -144,24 +129,26 @@ fn main(args) {
         io.write_error(diag.diag_format_all(diags));
         process.exit(1);
     }
-
     lower_opts := map.new();
     map.set(lower_opts, "reference", false);
     mir_prog := opt.mir_optimize(lower.lower_program(checked_val, lower_opts));
-    code_mod := bytecode.minicode_compile(mir_prog);
+    return bytecode.minicode_compile(mir_prog);
+}
 
+/// Run compiled MiniCode on MiniVM while servicing hosted MiniSTD calls.
+fn run_vm_hosted(code_mod, prog_args, gas, script_path) {
     vm_opts := map.new();
     map.set(vm_opts, "gas", gas);
     map.set(vm_opts, "trap_errors", true);
     map.set(vm_opts, "yield_host_calls", true);
     vm := minivm.minivm_init(code_mod, prog_args, vm_opts);
-    script_path := upath.normalize(source);
-
     status := minivm.minivm_run_until_yield(vm);
     while status == "host_call" {
-        hname := map.get(vm, "host_name");
-        hargs := map.get(vm, "host_args");
-        hres := vm_host_std.vm_host_std_dispatch(hname, hargs, script_path);
+        hres := vm_host_std.vm_host_std_dispatch(
+            map.get(vm, "host_name"),
+            map.get(vm, "host_args"),
+            script_path
+        );
         if map.get(hres, "ok") != true {
             io.write_error("mini-run: " + map.get(hres, "error") + "\n");
             process.exit(1);
@@ -169,16 +156,43 @@ fn main(args) {
         minivm.minivm_resume_host(vm, map.get(hres, "value"));
         status = minivm.minivm_run_until_yield(vm);
     }
-
     if status == "out_of_gas" {
         io.write_error("mini-run: " + map.get(vm, "error") + "\n");
-        process.exit(124);
+        process.exit(EXIT_OUT_OF_GAS);
     }
     if status != "halted" {
         io.write_error("mini-run: " + map.get(vm, "error") + "\n");
         process.exit(1);
     }
     return 0;
+}
+
+/// Evaluate a Mini source file in-process via MiniVM with hosted MiniSTD dispatch.
+fn main(args) {
+    parsed := parse_args(args);
+    source := map.get(parsed, "source");
+    disc := project_config.project_discover_dir(map.get(parsed, "project_dir"), source);
+    mf := project_config.project_load_manifest(disc);
+    if !map.get(mf, "ok") {
+        io.write_error(map.get(mf, "error") + "\n");
+        process.exit(1);
+    }
+    if source == "" && map.get(mf, "found") && map.get(mf, "entry") != "" {
+        source = map.get(mf, "entry");
+    }
+    if source == "" {
+        io.write_error(
+            "usage: mini-run [--gas N] [--stdlib DIR] [--project DIR] [--pkg NAME=DIR] [SOURCE.mini] [ARGS...]\n"
+        );
+        process.exit(1);
+    }
+    code_mod := compile_to_bytecode(source, mf, parsed);
+    return run_vm_hosted(
+        code_mod,
+        map.get(parsed, "prog_args"),
+        map.get(parsed, "gas"),
+        path.normalize(source)
+    );
 }
 
 main(fn_args());

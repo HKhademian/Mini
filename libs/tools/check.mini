@@ -16,6 +16,12 @@ cases := import "./cases";
 links := import "./links";
 fpath := import "core/path";
 
+VERSION_PART_COUNT := 3;
+MIN_NODE_MAJOR := 22;
+MIN_NODE_MINOR := 18;
+DECIMAL_DIGITS := "0123456789";
+URL_SCHEME_LETTERS := "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
 /// Report a check failure and stop.
 fn check_fail(message) {
     io.write_error(message + "\n");
@@ -43,7 +49,7 @@ fn check_digits(text) {
     }
     position := 0;
     while position < str.length(text) {
-        if str.find("0123456789", str.get(text, position)) < 0 {
+        if str.find(DECIMAL_DIGITS, str.get(text, position)) < 0 {
             return false;
         }
         position = position + 1;
@@ -54,7 +60,7 @@ fn check_digits(text) {
 /// Return whether a dotted numeric version has three parts.
 fn check_plain_version(text) {
     parts := str.split(text, ".");
-    if list.length(parts) != 3 {
+    if list.length(parts) != VERSION_PART_COUNT {
         return false;
     }
     position := 0;
@@ -86,8 +92,6 @@ fn check_product_version(text) {
     }
     return check_digits(list.get(pre, 1));
 }
-
-/// Return a sorted text list.
 
 /// Return sorted map keys.
 fn check_keys(value) {
@@ -179,7 +183,7 @@ fn check_is_url(target) {
     position := 0;
     while position < str.length(prefix) {
         character := str.get(prefix, position);
-        if str.find("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", character) < 0 {
+        if str.find(URL_SCHEME_LETTERS, character) < 0 {
             return false;
         }
         position = position + 1;
@@ -324,8 +328,7 @@ fn check_sample_walk(directory, relative, covered) {
 /// Check the version registry and editor metadata.
 fn check_versions(root) {
     current := check_json(fpath.join(root, "config/versions.json"));
-    expected := list.new();
-    names := list.of(
+    expected := list.of(
         "group",
         "mini",
         "language",
@@ -347,11 +350,6 @@ fn check_versions(root) {
         "vscode",
         "play"
     );
-    position := 0;
-    while position < list.length(names) {
-        list.set(expected, position, list.get(names, position));
-        position = position + 1;
-    }
     if !check_same_list(check_keys(current), list.sorted(expected)) {
         check_fail("invalid version registry keys");
     }
@@ -359,7 +357,7 @@ fn check_versions(root) {
     if !val.is_text(group) || !check_plain_version(group) {
         check_fail("group requires MAJOR.MINOR.PATCH");
     }
-    position = 0;
+    position := 0;
     while position < list.length(expected) {
         key := list.get(expected, position);
         version := map.get(current, key);
@@ -405,7 +403,7 @@ fn check_node(root) {
     }
     major := number.from_text(list.get(parts, 0));
     minor := number.from_text(list.get(parts, 1));
-    if major < 22 || (major == 22 && minor < 18) {
+    if major < MIN_NODE_MAJOR || (major == MIN_NODE_MAJOR && minor < MIN_NODE_MINOR) {
         check_fail("use Node 22.18.0 or newer");
     }
     return 0;

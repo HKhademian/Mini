@@ -13,6 +13,17 @@ parser := import "compiler/parser";
 modules := import "compiler/modules";
 project_config := import "compiler/project-config";
 
+ASCII_LOWER_A := 97;
+ASCII_LOWER_Z := 122;
+ASCII_DIGIT_0 := 48;
+ASCII_DIGIT_9 := 57;
+ASCII_SPACE := 32;
+ASCII_DASH := 45;
+ASCII_UNDERSCORE := 95;
+ASCII_SLASH := 47;
+LIBS_PREFIX := "libs/";
+MINI_EXT := ".mini";
+
 /// Return the Mini installation root directory containing `libs/` (and `docs/` when present).
 fn doc_resolve_root() {
     stdlib_dir := project_config.project_resolve_stdlib("");
@@ -25,50 +36,27 @@ fn doc_resolve_root() {
     return path.parent(stdlib_dir);
 }
 
-/// Convert ASCII uppercase letters to lowercase.
-fn doc_ascii_lower(source) {
-    codes := text.to_codes(source);
-    out := list.new();
-    i := 0;
-    while i < list.length(codes) {
-        c := list.get(codes, i);
-        if c >= 65 && c <= 90 {
-            c = c + 32;
-        }
-        list.push_back(out, c);
-        i = i + 1;
-    }
-    return text.from_codes(out);
-}
-
 /// Normalize a heading or query into a lowercase slug for fuzzy matching.
 fn doc_slugify(source) {
-    lower := doc_ascii_lower(source);
-    codes := text.to_codes(lower);
+    codes := text.to_codes(text.ascii_lower(source));
     out := list.new();
     prev_dash := true;
     i := 0;
     while i < list.length(codes) {
         c := list.get(codes, i);
-        is_alnum := (c >= 97 && c <= 122) || (c >= 48 && c <= 57);
+        is_alnum := (c >= ASCII_LOWER_A && c <= ASCII_LOWER_Z) || (c >= ASCII_DIGIT_0 && c <= ASCII_DIGIT_9);
         if is_alnum {
             list.push_back(out, c);
             prev_dash = false;
-        } else if !prev_dash && (c == 32 || c == 45 || c == 95 || c == 47) {
-            list.push_back(out, 45);
+        } else if !prev_dash && (c == ASCII_SPACE || c == ASCII_DASH || c == ASCII_UNDERSCORE || c == ASCII_SLASH) {
+            list.push_back(out, ASCII_DASH);
             prev_dash = true;
         }
         i = i + 1;
     }
     n := list.length(out);
-    if n > 0 && list.get(out, n - 1) == 45 {
-        trimmed := list.new();
-        k := 0;
-        while k < n - 1 {
-            list.push_back(trimmed, list.get(out, k));
-            k = k + 1;
-        }
-        out = trimmed;
+    if n > 0 && list.get(out, n - 1) == ASCII_DASH {
+        list.truncate(out, n - 1);
     }
     return text.from_codes(out);
 }
@@ -151,11 +139,11 @@ fn doc_export_file(file_path) {
 fn doc_find_module(exported, query) {
     mods := map.get(exported, "modules");
     normalized := query;
-    if text.starts_with(normalized, "libs/") {
-        normalized = text.slice(normalized, 5, text.length(normalized));
+    if text.starts_with(normalized, LIBS_PREFIX) {
+        normalized = text.slice(normalized, text.length(LIBS_PREFIX), text.length(normalized));
     }
-    if text.ends_with(normalized, ".mini") {
-        normalized = text.slice(normalized, 0, text.length(normalized) - 5);
+    if text.ends_with(normalized, MINI_EXT) {
+        normalized = text.slice(normalized, 0, text.length(normalized) - text.length(MINI_EXT));
     }
     i := 0;
     while i < list.length(mods) {
@@ -215,7 +203,7 @@ fn doc_find_symbol(exported, query) {
 
 /// Return up to `limit` deterministic candidate names from `candidates` matching `query`.
 fn doc_suggest_from_list(candidates, query, limit) {
-    q_low := doc_ascii_lower(query);
+    q_low := text.ascii_lower(query);
     q_slug := doc_slugify(query);
     prefix_hits := list.new();
     sub_hits := list.new();
@@ -224,7 +212,7 @@ fn doc_suggest_from_list(candidates, query, limit) {
     while i < list.length(candidates) {
         cand := list.get(candidates, i);
         if !map.has(seen, cand) {
-            c_low := doc_ascii_lower(cand);
+            c_low := text.ascii_lower(cand);
             c_slug := doc_slugify(cand);
             if q_low != "" && (text.starts_with(c_low, q_low) || (q_slug != "" && text.starts_with(c_slug, q_slug))) {
                 map.set(seen, cand, true);

@@ -5,6 +5,7 @@ io := import "core/io";
 list := import "core/list";
 map := import "core/map";
 number := import "core/number";
+path := import "core/path";
 process := import "core/process";
 text := import "core/text";
 project := import "util/project";
@@ -16,33 +17,21 @@ opt := import "compiler/opt";
 mir := import "compiler/mir";
 bytecode := import "compiler/bytecode";
 vm := import "compiler/vm";
-path := import "core/path";
 
-/// Return true if raw is a non-empty unsigned decimal integer string.
-fn repl_is_uint(raw) {
-    n := text.length(raw);
-    if n == 0 {
-        return false;
-    }
-    i := 0;
-    while i < n {
-        if text.find("0123456789", text.get(raw, i)) < 0 {
-            return false;
-        }
-        i = i + 1;
-    }
-    return true;
-}
+DEFAULT_GAS := 100000;
+UNLIMITED_GAS := -1;
+LF_BYTE := 10;
+GAS_CMD_PREFIX := ":gas ";
 
 /// Count unquoted brace depth delta (+1 for '{', -1 for '}').
-fn repl_brace_delta(s) {
+fn brace_delta(source) {
     delta := 0;
     in_str := false;
     esc := false;
     i := 0;
-    n := text.length(s);
-    while i < n {
-        ch := text.get(s, i);
+    size := text.length(source);
+    while i < size {
+        ch := text.get(source, i);
         if in_str {
             if esc {
                 esc = false;
@@ -51,14 +40,12 @@ fn repl_brace_delta(s) {
             } else if ch == "\"" {
                 in_str = false;
             }
-        } else {
-            if ch == "\"" {
-                in_str = true;
-            } else if ch == "{" {
-                delta = delta + 1;
-            } else if ch == "}" {
-                delta = delta - 1;
-            }
+        } else if ch == "\"" {
+            in_str = true;
+        } else if ch == "{" {
+            delta = delta + 1;
+        } else if ch == "}" {
+            delta = delta - 1;
         }
         i = i + 1;
     }
@@ -66,7 +53,7 @@ fn repl_brace_delta(s) {
 }
 
 /// Read one line from stdin preserving trailing newline; returns "" only on EOF.
-fn repl_read_line() {
+fn read_line() {
     bytes := list.new();
     reading := true;
     while reading {
@@ -76,7 +63,7 @@ fn repl_read_line() {
         } else {
             b := list.get(chunk, 0);
             list.push_back(bytes, b);
-            if b == 10 {
+            if b == LF_BYTE {
                 reading = false;
             }
         }
@@ -87,25 +74,22 @@ fn repl_read_line() {
     return text.from_bytes(bytes);
 }
 
-/// Assemble a complete REPL source string from imports, functions, state statements, and tail.
-fn repl_build_source(imports, fns, stmts, tail) {
-    parts := list.new();
-    list.push_back(parts, "__repl_io := import \"core/io\";");
+/// Append all strings from items into target.
+fn append_lines(target, items) {
     i := 0;
-    while i < list.length(imports) {
-        list.push_back(parts, list.get(imports, i));
+    while i < list.length(items) {
+        list.push_back(target, list.get(items, i));
         i = i + 1;
     }
-    i = 0;
-    while i < list.length(fns) {
-        list.push_back(parts, list.get(fns, i));
-        i = i + 1;
-    }
-    i = 0;
-    while i < list.length(stmts) {
-        list.push_back(parts, list.get(stmts, i));
-        i = i + 1;
-    }
+    return 0;
+}
+
+/// Assemble a complete REPL source string from imports, functions, state statements, and tail.
+fn build_source(imports, fns, stmts, tail) {
+    parts := list.of("__repl_io := import \"core/io\";");
+    append_lines(parts, imports);
+    append_lines(parts, fns);
+    append_lines(parts, stmts);
     if tail != "" {
         list.push_back(parts, tail);
     }
@@ -113,7 +97,7 @@ fn repl_build_source(imports, fns, stmts, tail) {
 }
 
 /// Compile a REPL source buffer into MiniIR + MiniCode or return formatted diagnostics.
-fn repl_compile(source, libs_root) {
+fn compile_buffer(source, libs_root) {
     vfs := map.new();
     map.set(vfs, "repl.mini", source);
     opts := map.new();
@@ -128,12 +112,7 @@ fn repl_compile(source, libs_root) {
         map.set(check_opts, "warn", false);
         checked := check.check_program(map.get(loaded, "program"), check_opts);
         checked_val = map.get(checked, "checked");
-        cd := map.get(checked, "diagnostics");
-        j := 0;
-        while j < list.length(cd) {
-            list.push_back(diags, list.get(cd, j));
-            j = j + 1;
-        }
+        append_lines(diags, map.get(checked, "diagnostics"));
     }
     out := map.new();
     if diag.diag_has_errors(diags) {
@@ -152,32 +131,19 @@ fn repl_compile(source, libs_root) {
 }
 
 /// Return true if trimmed line looks like a stateful statement (declaration/assignment/control).
-fn repl_is_statement(trimmed) {
-    if text.starts_with(trimmed, "if ") || text.starts_with(trimmed, "while ") || text.starts_with(trimmed, "return ") {
-        return true;
-    }
-    if text.find(trimmed, ":=") >= 0 {
-        return true;
-    }
-    if text.ends_with(trimmed, ";") {
-        return true;
-    }
-    return false;
+fn is_statement(trimmed) {
+    return text.starts_with(trimmed, "if ") || text.starts_with(trimmed, "while ") || text.starts_with(trimmed,
+        "return ")
+        || text.find(trimmed, ":=") >= 0 || text.ends_with(trimmed, ";");
 }
 
 /// Return true if a statement should persist in session state (bindings/assignments, not I/O).
-fn repl_should_persist(trimmed) {
-    if text.find(trimmed, ".write") >= 0 {
-        return false;
-    }
-    if text.find(trimmed, ":=") >= 0 {
-        return true;
-    }
-    return false;
+fn should_persist(trimmed) {
+    return text.find(trimmed, ".write") < 0 && text.find(trimmed, ":=") >= 0;
 }
 
 /// Print REPL usage commands.
-fn repl_print_help() {
+fn print_help() {
     io.write("Mini REPL commands:\n");
     io.write("  :help          show this help\n");
     io.write("  :ir            dump MiniIR of last evaluation\n");
@@ -188,12 +154,24 @@ fn repl_print_help() {
     return 0;
 }
 
+/// Compile a candidate session definition and commit it to state if valid.
+fn try_commit_definition(state, field, cand_list, source, libs_root) {
+    compiled := compile_buffer(source, libs_root);
+    if map.get(compiled, "ok") != true {
+        io.write_error(map.get(compiled, "error"));
+        return 0;
+    }
+    map.set(state, field, cand_list);
+    map.set(state, "last_mir", map.get(compiled, "mir"));
+    map.set(state, "last_code", map.get(compiled, "code"));
+    return 0;
+}
+
 /// Evaluate one complete non-command REPL input buffer against session state.
-fn repl_eval_input(state, buf, libs_root) {
+fn eval_input(state, buf, libs_root) {
     imports := map.get(state, "imports");
     fns := map.get(state, "fns");
     stmts := map.get(state, "stmts");
-    gas := map.get(state, "gas");
 
     if text.find(buf, ":= import ") >= 0 {
         imp := buf;
@@ -202,41 +180,37 @@ fn repl_eval_input(state, buf, libs_root) {
         }
         cand_imports := list.copy(imports);
         list.push_back(cand_imports, imp);
-        compiled := repl_compile(repl_build_source(cand_imports, fns, stmts, ""), libs_root);
-        if map.get(compiled, "ok") != true {
-            io.write_error(map.get(compiled, "error"));
-        } else {
-            map.set(state, "imports", cand_imports);
-            map.set(state, "last_mir", map.get(compiled, "mir"));
-            map.set(state, "last_code", map.get(compiled, "code"));
-        }
-        return 0;
+        return try_commit_definition(
+            state,
+            "imports",
+            cand_imports,
+            build_source(cand_imports, fns, stmts, ""),
+            libs_root
+        );
     }
 
     if text.starts_with(buf, "fn ") {
         cand_fns := list.copy(fns);
         list.push_back(cand_fns, buf);
-        compiled := repl_compile(repl_build_source(imports, cand_fns, stmts, ""), libs_root);
-        if map.get(compiled, "ok") != true {
-            io.write_error(map.get(compiled, "error"));
-        } else {
-            map.set(state, "fns", cand_fns);
-            map.set(state, "last_mir", map.get(compiled, "mir"));
-            map.set(state, "last_code", map.get(compiled, "code"));
-        }
-        return 0;
+        return try_commit_definition(
+            state,
+            "fns",
+            cand_fns,
+            build_source(imports, cand_fns, stmts, ""),
+            libs_root
+        );
     }
 
-    is_stmt := repl_is_statement(buf);
+    stmt_mode := is_statement(buf);
     tail := buf;
-    if is_stmt {
+    if stmt_mode {
         if !text.ends_with(tail, ";") && !text.ends_with(tail, "}") {
             tail = tail + ";";
         }
     } else {
         tail = "__repl_io.write_line(" + buf + ");";
     }
-    compiled := repl_compile(repl_build_source(imports, fns, stmts, tail), libs_root);
+    compiled := compile_buffer(build_source(imports, fns, stmts, tail), libs_root);
     if map.get(compiled, "ok") != true {
         io.write_error(map.get(compiled, "error"));
         return 0;
@@ -245,44 +219,45 @@ fn repl_eval_input(state, buf, libs_root) {
     map.set(state, "last_mir", map.get(compiled, "mir"));
     map.set(state, "last_code", last_code);
     vm_opts := map.new();
-    map.set(vm_opts, "gas", gas);
+    map.set(vm_opts, "gas", map.get(state, "gas"));
     map.set(vm_opts, "trap_errors", true);
     res := vm.minivm_run_with_options(last_code, list.new(), vm_opts);
     if map.get(res, "ok") != true {
         io.write_error(map.get(res, "error") + "\n");
         return 0;
     }
-    if is_stmt && repl_should_persist(buf) {
+    if stmt_mode && should_persist(buf) {
         list.push_back(stmts, tail);
     }
     return 0;
 }
 
-/// Run the interactive Mini REPL reading lines from stdin.
-fn main(args) {
-    gas := 100000;
+/// Parse CLI flags (--quiet/-q and --gas N) for the REPL.
+fn parse_args(args) {
+    gas := DEFAULT_GAS;
     quiet := false;
     i := 0;
     while i < list.length(args) {
         arg := list.get(args, i);
         if arg == "--quiet" || arg == "-q" {
             quiet = true;
-        } else if arg == "--gas" && i + 1 < list.length(args) && repl_is_uint(list.get(args, i + 1)) {
+        } else if arg == "--gas" && i + 1 < list.length(args) && number.is_uint(list.get(args, i + 1)) {
             gas = number.from_text(list.get(args, i + 1));
             if gas == 0 {
-                gas = -1;
+                gas = UNLIMITED_GAS;
             }
             i = i + 1;
         }
         i = i + 1;
     }
+    cfg := map.new();
+    map.set(cfg, "gas", gas);
+    map.set(cfg, "quiet", quiet);
+    return cfg;
+}
 
-    root := project.root();
-    libs_root := path.join(root, "libs");
-    if !path.is_directory(libs_root) {
-        libs_root = "libs";
-    }
-
+/// Create a fresh REPL session state map with the given gas budget.
+fn init_state(gas) {
     state := map.new();
     map.set(state, "imports", list.new());
     map.set(state, "fns", list.new());
@@ -290,7 +265,100 @@ fn main(args) {
     map.set(state, "last_mir", 0);
     map.set(state, "last_code", 0);
     map.set(state, "gas", gas);
+    return state;
+}
 
+/// Reset definitions and cached artifacts in an active REPL session.
+fn reset_state(state) {
+    map.set(state, "imports", list.new());
+    map.set(state, "fns", list.new());
+    map.set(state, "stmts", list.new());
+    map.set(state, "last_mir", 0);
+    map.set(state, "last_code", 0);
+    io.write("session reset\n");
+    return 0;
+}
+
+/// Update REPL gas budget from a `:gas <N>` command line.
+fn handle_gas_command(state, trimmed) {
+    raw_gas := text.trim(text.slice(trimmed, text.length(GAS_CMD_PREFIX), text.length(trimmed)));
+    if !number.is_uint(raw_gas) {
+        io.write_error("repl: :gas requires a non-negative integer\n");
+        return 0;
+    }
+    g := number.from_text(raw_gas);
+    if g == 0 {
+        map.set(state, "gas", UNLIMITED_GAS);
+        io.write("gas: unlimited\n");
+        return 0;
+    }
+    map.set(state, "gas", g);
+    io.write("gas: " + number.to_text(g) + "\n");
+    return 0;
+}
+
+/// Handle a colon REPL meta-command; returns true if handled.
+fn handle_meta_command(state, trimmed) {
+    if trimmed == ":help" {
+        print_help();
+        return true;
+    }
+    if trimmed == ":reset" {
+        reset_state(state);
+        return true;
+    }
+    if trimmed == ":ir" {
+        last_mir := map.get(state, "last_mir");
+        if last_mir == 0 {
+            io.write("(no MiniIR yet)\n");
+        } else {
+            io.write(mir.mir_format(last_mir));
+        }
+        return true;
+    }
+    if trimmed == ":code" {
+        last_code := map.get(state, "last_code");
+        if last_code == 0 {
+            io.write("(no MiniCode yet)\n");
+        } else {
+            io.write(bytecode.minicode_format(last_code));
+        }
+        return true;
+    }
+    if text.starts_with(trimmed, GAS_CMD_PREFIX) {
+        handle_gas_command(state, trimmed);
+        return true;
+    }
+    return false;
+}
+
+/// Read continuation lines until brace depth balances or EOF is reached.
+fn read_block(first_line, quiet) {
+    buf := first_line;
+    depth := brace_delta(buf);
+    while depth > 0 {
+        if !quiet {
+            io.write("....> ");
+        }
+        more := read_line();
+        if more == "" {
+            return buf;
+        }
+        buf = buf + "\n" + more;
+        depth = depth + brace_delta(more);
+    }
+    return buf;
+}
+
+/// Run the interactive Mini REPL reading lines from stdin.
+fn main(args) {
+    cfg := parse_args(args);
+    quiet := map.get(cfg, "quiet");
+    libs_root := path.join(project.root(), "libs");
+    if !path.is_directory(libs_root) {
+        libs_root = "libs";
+    }
+    state := init_state(map.get(cfg, "gas"));
     if !quiet {
         io.write("mini repl (MiniVM) — type :help for commands, :quit to exit\n");
     }
@@ -300,70 +368,15 @@ fn main(args) {
         if !quiet {
             io.write("mini> ");
         }
-        line := repl_read_line();
+        line := read_line();
         if line == "" {
             running = false;
         } else {
             trimmed := text.trim(line);
             if trimmed == ":quit" || trimmed == ":q" || trimmed == ":exit" {
                 running = false;
-            } else if trimmed == "" {
-                // Skip blank line.
-            } else if trimmed == ":help" {
-                repl_print_help();
-            } else if trimmed == ":reset" {
-                map.set(state, "imports", list.new());
-                map.set(state, "fns", list.new());
-                map.set(state, "stmts", list.new());
-                map.set(state, "last_mir", 0);
-                map.set(state, "last_code", 0);
-                io.write("session reset\n");
-            } else if trimmed == ":ir" {
-                last_mir := map.get(state, "last_mir");
-                if last_mir == 0 {
-                    io.write("(no MiniIR yet)\n");
-                } else {
-                    io.write(mir.mir_format(last_mir));
-                }
-            } else if trimmed == ":code" {
-                last_code := map.get(state, "last_code");
-                if last_code == 0 {
-                    io.write("(no MiniCode yet)\n");
-                } else {
-                    io.write(bytecode.minicode_format(last_code));
-                }
-            } else if text.starts_with(trimmed, ":gas ") {
-                raw_gas := text.trim(text.slice(trimmed, 5, text.length(trimmed)));
-                if !repl_is_uint(raw_gas) {
-                    io.write_error("repl: :gas requires a non-negative integer\n");
-                } else {
-                    g := number.from_text(raw_gas);
-                    if g == 0 {
-                        map.set(state, "gas", -1);
-                        io.write("gas: unlimited\n");
-                    } else {
-                        map.set(state, "gas", g);
-                        io.write("gas: " + number.to_text(g) + "\n");
-                    }
-                }
-            } else {
-                buf := trimmed;
-                depth := repl_brace_delta(buf);
-                reading_block := depth > 0;
-                while reading_block {
-                    if !quiet {
-                        io.write("....> ");
-                    }
-                    more := repl_read_line();
-                    if more == "" {
-                        reading_block = false;
-                    } else {
-                        buf = buf + "\n" + more;
-                        depth = depth + repl_brace_delta(more);
-                        reading_block = depth > 0;
-                    }
-                }
-                repl_eval_input(state, buf, libs_root);
+            } else if trimmed != "" && !handle_meta_command(state, trimmed) {
+                eval_input(state, read_block(trimmed, quiet), libs_root);
             }
         }
     }

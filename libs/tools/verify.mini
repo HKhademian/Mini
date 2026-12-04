@@ -17,6 +17,8 @@ res := import "util/result";
 cases := import "./cases";
 path := import "core/path";
 
+BOOTSTRAP_GENERATIONS := 3;
+
 /// Report a verification failure and stop.
 fn verify_fail(message) {
     io.write_error(message + "\n");
@@ -36,8 +38,8 @@ fn verify_text(value, key) {
     return field;
 }
 
-/// Verify the promoted bootstrap and return its JSON identity record.
-fn verify_bootstrap(root) {
+/// Validate and load config/bootstrap.json and config/versions.json.
+fn load_bootstrap_config(root) {
     bootstrap_path := path.join(root, "config/bootstrap.json");
     if !path.is_exists(bootstrap_path) {
         verify_fail("Self-hosted bootstrap unavailable: finish and promote the mini-written compiler first.");
@@ -47,10 +49,8 @@ fn verify_bootstrap(root) {
         verify_fail("invalid config/bootstrap.json");
     }
     config := res.get_value(parsed);
-    compiler := verify_text(config, "compiler");
-    source := verify_text(config, "source");
-    example := verify_text(config, "example");
-    if compiler == "" || source == "" || example == "" {
+    if verify_text(config, "compiler") == "" || verify_text(config, "source") == ""
+        || verify_text(config, "example") == "" {
         verify_fail("bootstrap.json needs compiler, source, and example");
     }
     versions_parsed := json.value(file.read(path.join(root, "config/versions.json")));
@@ -62,24 +62,18 @@ fn verify_bootstrap(root) {
         || verify_text(current, "bootstrap") == "" {
         verify_fail("assign the language, compiler, and bootstrap versions before verifying the bootstrap");
     }
-    source_path := path.join(root, source);
-    seed_path := path.join(root, compiler);
-    source_bytes := file.read_bytes(source_path);
-    seed_bytes := file.read_bytes(seed_path);
-    work := path.temp_directory();
-    if text.length(work) == 0 {
-        verify_fail("cannot create a temporary directory");
-    }
-    path.copy(path.join(root, "libs"), path.join(work, "libs"));
-    file.write(path.join(work, "package.json"), "{\"type\":\"module\"}\n");
+    return config;
+}
+
+/// Run BOOTSTRAP_GENERATIONS self-compilation stages and verify byte-exact fixed point.
+fn verify_generations(work, source_path, seed_bytes) {
     previous := path.join(work, "compiler0.js");
     file.write_bytes(previous, seed_bytes);
     generations := list.new();
     stage := 1;
-    while stage <= 3 {
+    while stage <= BOOTSTRAP_GENERATIONS {
         next := path.join(work, "compiler" + number.to_text(stage) + ".js");
-        compile_args := list.of(previous, source_path, next);
-        result := process.capture("node", compile_args, work, list.new());
+        result := process.capture("node", list.of(previous, source_path, next), work, list.new());
         if map.get(result, "status") != 0 {
             path.remove(work);
             verify_fail(
@@ -94,12 +88,19 @@ fn verify_bootstrap(root) {
                 + "; regenerate and promote the matching compiler"
             );
         }
-        list.set(generations, list.length(generations), hash.sha256(output));
+        list.push_back(generations, hash.sha256(output));
         previous = next;
         stage = stage + 1;
     }
-    case_path := path.resolve(root, example);
-    loaded := cases.case_load_case(case_path);
+    out := map.new();
+    map.set(out, "generations", generations);
+    map.set(out, "compiler_path", previous);
+    return out;
+}
+
+/// Verify the configured bootstrap example case using the fixed-point compiler.
+fn verify_example_case(root, work, example, compiler_path) {
+    loaded := cases.case_load_case(path.resolve(root, example));
     if res.is_fail(loaded) {
         path.remove(work);
         verify_fail(res.get_message(loaded));
@@ -114,20 +115,41 @@ fn verify_bootstrap(root) {
     scenarios := map.get(definition, "cases");
     position := 0;
     while position < list.length(scenarios) {
-        verified := cases.case_verify_scenario(fixture, list.get(scenarios, position), root, previous);
+        verified := cases.case_verify_scenario(fixture, list.get(scenarios, position), root, compiler_path);
         if res.is_fail(verified) {
             path.remove(work);
             verify_fail(res.get_message(verified));
         }
-        list.set(artifacts, list.length(artifacts), map.get(verified, "artifact"));
+        list.push_back(artifacts, map.get(verified, "artifact"));
         position = position + 1;
     }
+    out := map.new();
+    map.set(out, "example", cases.case_case_identity(fixture, root));
+    map.set(out, "artifacts", artifacts);
+    return out;
+}
+
+/// Verify the promoted bootstrap and return its JSON identity record.
+fn verify_bootstrap(root) {
+    config := load_bootstrap_config(root);
+    source_path := path.join(root, verify_text(config, "source"));
+    seed_path := path.join(root, verify_text(config, "compiler"));
+    source_bytes := file.read_bytes(source_path);
+    seed_bytes := file.read_bytes(seed_path);
+    work := path.temp_directory();
+    if text.length(work) == 0 {
+        verify_fail("cannot create a temporary directory");
+    }
+    path.copy(path.join(root, "libs"), path.join(work, "libs"));
+    file.write(path.join(work, "package.json"), "{\"type\":\"module\"}\n");
+    gen_res := verify_generations(work, source_path, seed_bytes);
+    ex_res := verify_example_case(root, work, verify_text(config, "example"), map.get(gen_res, "compiler_path"));
     record := map.new();
     map.set(record, "source", hash.sha256(source_bytes));
     map.set(record, "compiler", hash.sha256(seed_bytes));
-    map.set(record, "generations", generations);
-    map.set(record, "example", cases.case_case_identity(fixture, root));
-    map.set(record, "artifacts", artifacts);
+    map.set(record, "generations", map.get(gen_res, "generations"));
+    map.set(record, "example", map.get(ex_res, "example"));
+    map.set(record, "artifacts", map.get(ex_res, "artifacts"));
     path.remove(work);
     return json.text(record) + "\n";
 }
