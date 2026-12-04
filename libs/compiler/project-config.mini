@@ -97,13 +97,14 @@ fn project_discover_dir(project_dir, source_path) {
 /// Extract the optional `lint` section from raw parsed `mini.json` data.
 fn parse_manifest_lint(raw_lint) {
     lint := config_type.new_lint_config();
-    if map.has(raw_lint, config_type.KEY_MAX_FN_LINES)
-        && value.is_number(map.get(raw_lint, config_type.KEY_MAX_FN_LINES)) {
-        config_type.set_max_fn_lines(lint, map.get(raw_lint, config_type.KEY_MAX_FN_LINES));
-    }
-    if map.has(raw_lint, config_type.KEY_MAX_FN_SYMBOLS)
-        && value.is_number(map.get(raw_lint, config_type.KEY_MAX_FN_SYMBOLS)) {
-        config_type.set_max_fn_symbols(lint, map.get(raw_lint, config_type.KEY_MAX_FN_SYMBOLS));
+    keys := config_type.numeric_lint_keys();
+    i := 0;
+    while i < list.length(keys) {
+        k := list.get(keys, i);
+        if map.has(raw_lint, k) && value.is_number(map.get(raw_lint, k)) {
+            map.set(lint, k, map.get(raw_lint, k));
+        }
+        i = i + 1;
     }
     if map.has(raw_lint, config_type.KEY_JSON_UNDOCUMENTED)
         && value.is_boolean(map.get(raw_lint, config_type.KEY_JSON_UNDOCUMENTED)) {
@@ -186,19 +187,28 @@ fn project_load_manifest(project_dir) {
     return out;
 }
 
-/// Merge lint thresholds into check_opts with precedence: cli_lint > manifest_lint > defaults.
-fn project_apply_lint_opts(check_opts, manifest_lint, cli_lint, default_lines, default_symbols) {
-    max_lines := default_lines;
-    max_symbols := default_symbols;
+/// Merge all lint thresholds into check_opts with precedence: cli_lint > manifest_lint > defaults_map.
+fn project_apply_lint_defaults(check_opts, manifest_lint, cli_lint, defaults_map) {
+    keys := config_type.numeric_lint_keys();
+    i := 0;
+    while i < list.length(keys) {
+        k := list.get(keys, i);
+        val := 0;
+        if value.is_map(defaults_map) && map.has(defaults_map, k) {
+            val = map.get(defaults_map, k);
+        }
+        if value.is_map(manifest_lint) && map.has(manifest_lint, k) {
+            val = map.get(manifest_lint, k);
+        }
+        if value.is_map(cli_lint) && map.has(cli_lint, k) {
+            val = map.get(cli_lint, k);
+        }
+        map.set(check_opts, k, val);
+        i = i + 1;
+    }
     warn_undoc := false;
     warn_all := false;
     if value.is_map(manifest_lint) {
-        if config_type.has_max_fn_lines(manifest_lint) {
-            max_lines = config_type.get_max_fn_lines(manifest_lint);
-        }
-        if config_type.has_max_fn_symbols(manifest_lint) {
-            max_symbols = config_type.get_max_fn_symbols(manifest_lint);
-        }
         if config_type.has_warn_undocumented(manifest_lint) {
             warn_undoc = config_type.get_warn_undocumented(manifest_lint);
         }
@@ -207,12 +217,6 @@ fn project_apply_lint_opts(check_opts, manifest_lint, cli_lint, default_lines, d
         }
     }
     if value.is_map(cli_lint) {
-        if config_type.has_max_fn_lines(cli_lint) {
-            max_lines = config_type.get_max_fn_lines(cli_lint);
-        }
-        if config_type.has_max_fn_symbols(cli_lint) {
-            max_symbols = config_type.get_max_fn_symbols(cli_lint);
-        }
         if config_type.has_warn_undocumented(cli_lint) {
             warn_undoc = config_type.get_warn_undocumented(cli_lint);
         }
@@ -220,11 +224,17 @@ fn project_apply_lint_opts(check_opts, manifest_lint, cli_lint, default_lines, d
             warn_all = config_type.get_warn_all_modules(cli_lint);
         }
     }
-    config_type.set_max_fn_lines(check_opts, max_lines);
-    config_type.set_max_fn_symbols(check_opts, max_symbols);
     config_type.set_warn_undocumented(check_opts, warn_undoc);
     config_type.set_warn_all_modules(check_opts, warn_all);
     return check_opts;
+}
+
+/// Merge lint thresholds into check_opts with precedence: cli_lint > manifest_lint > defaults.
+fn project_apply_lint_opts(check_opts, manifest_lint, cli_lint, default_lines, default_symbols) {
+    defaults_map := config_type.new_lint_config();
+    config_type.set_max_fn_lines(defaults_map, default_lines);
+    config_type.set_max_fn_symbols(defaults_map, default_symbols);
+    return project_apply_lint_defaults(check_opts, manifest_lint, cli_lint, defaults_map);
 }
 
 /// Try to parse one CLI lint flag starting at args[index] into lint_cfg.
@@ -256,38 +266,37 @@ fn project_parse_lint_flag(args, index, lint_cfg) {
         config_type.set_advance(out, 1);
         return out;
     }
-    key := "";
-    raw := "";
-    advance := 0;
-    if arg == config_type.FLAG_MAX_FN_LINES {
-        key = config_type.KEY_MAX_FN_LINES;
-        if index + 1 < list.length(args) {
-            raw = list.get(args, index + 1);
-            advance = 2;
+    keys := config_type.numeric_lint_keys();
+    ki := 0;
+    while ki < list.length(keys) {
+        key := list.get(keys, ki);
+        flag := "--" + text.replace(key, "_", "-");
+        flag_eq := flag + "=";
+        matched := false;
+        raw := "";
+        advance := 0;
+        if arg == flag {
+            matched = true;
+            if index + 1 < list.length(args) {
+                raw = list.get(args, index + 1);
+                advance = 2;
+            }
+        } else if text.starts_with(arg, flag_eq) {
+            matched = true;
+            raw = text.slice(arg, text.length(flag_eq), text.length(arg));
+            advance = 1;
         }
-    } else if text.starts_with(arg, config_type.FLAG_MAX_FN_LINES_EQ) {
-        key = config_type.KEY_MAX_FN_LINES;
-        raw = text.slice(arg, text.length(config_type.FLAG_MAX_FN_LINES_EQ), text.length(arg));
-        advance = 1;
-    } else if arg == config_type.FLAG_MAX_FN_SYMBOLS {
-        key = config_type.KEY_MAX_FN_SYMBOLS;
-        if index + 1 < list.length(args) {
-            raw = list.get(args, index + 1);
-            advance = 2;
-        }
-    } else if text.starts_with(arg, config_type.FLAG_MAX_FN_SYMBOLS_EQ) {
-        key = config_type.KEY_MAX_FN_SYMBOLS;
-        raw = text.slice(arg, text.length(config_type.FLAG_MAX_FN_SYMBOLS_EQ), text.length(arg));
-        advance = 1;
-    }
-    if key != "" {
-        config_type.set_matched(out, true);
-        if advance == 0 || !number.is_uint(raw) {
-            config_type.set_error(out, "--" + text.replace(key, "_", "-") + " requires a non-negative integer");
+        if matched {
+            config_type.set_matched(out, true);
+            if advance == 0 || !number.is_uint(raw) {
+                config_type.set_error(out, flag + " requires a non-negative integer");
+                return out;
+            }
+            map.set(lint_cfg, key, number.from_text(raw));
+            config_type.set_advance(out, advance);
             return out;
         }
-        map.set(lint_cfg, key, number.from_text(raw));
-        config_type.set_advance(out, advance);
+        ki = ki + 1;
     }
     return out;
 }

@@ -6,15 +6,22 @@ map := import "core/map";
 number := import "core/number";
 value := import "core/value";
 diag := import "./diagnostic";
+lint := import "./lint";
 ast_type := import "./type/ast";
 check_type := import "./type/check";
+config_type := import "./type/config";
 diag_type := import "./type/diagnostic";
 mod_type := import "./type/module";
 symbols := import "./type/symbols";
 token_type := import "./type/token";
 
-DEFAULT_LINT_MAX_FN_LINES := 100;
-DEFAULT_LINT_MAX_FN_SYMBOLS := 500;
+DEFAULT_LINT_MAX_FN_LINES := lint.DEFAULT_MAX_FN_LINES;
+DEFAULT_LINT_MAX_FN_SYMBOLS := lint.DEFAULT_MAX_FN_SYMBOLS;
+
+/// Return a map populated with Mini's default code quality and style lint limits.
+fn default_lint_limits() {
+    return lint.default_lint_limits();
+}
 
 /// Return whether kind can participate in addition.
 fn check_additive_kind(kind) {
@@ -326,7 +333,7 @@ fn check_block(state, block) {
     return 0;
 }
 
-/// Emit optional function-level lint warnings (documentation, line length, symbol count).
+/// Emit optional function-level lint warnings (doc, lines, symbols, params, nesting, complexity).
 fn check_function_lint(state, stmt) {
     if !check_type.get_warn(state) {
         return 0;
@@ -335,45 +342,13 @@ fn check_function_lint(state, stmt) {
         && check_type.get_current_module(state) != check_type.get_entry_module(state) {
         return 0;
     }
-    name := ast_type.get_name(stmt);
-    if name == "" {
-        return 0;
-    }
-    anchor := stmt;
-    if ast_type.has_name_token(stmt) && value.is_map(ast_type.get_name_token(stmt)) {
-        anchor = ast_type.get_name_token(stmt);
-    }
-    if check_type.get_warn_undocumented(state) {
-        doc := ast_type.get_doc(stmt);
-        if !value.is_list(doc) || list.length(doc) == 0 {
-            check_warn(state, anchor, "function '" + name + "' is missing a /// doc comment");
-        }
-    }
-    max_lines := check_type.get_max_fn_lines(state);
-    if max_lines > 0 && ast_type.has_line_count(stmt) {
-        lines := ast_type.get_line_count(stmt);
-        if lines > max_lines {
-            check_warn(
-                state,
-                anchor,
-                "function '" + name + "' is too long (" + number.to_text(lines) + " lines, max "
-                + number.to_text(max_lines) + ")"
-            );
-        }
-    }
-    max_symbols := check_type.get_max_fn_symbols(state);
-    if max_symbols > 0 && ast_type.has_symbol_count(stmt) {
-        sym_count := ast_type.get_symbol_count(stmt);
-        if sym_count > max_symbols {
-            check_warn(
-                state,
-                anchor,
-                "function '" + name + "' is too complex (" + number.to_text(sym_count) + " symbols, max "
-                + number.to_text(max_symbols) + ")"
-            );
-        }
-    }
-    return 0;
+    return lint.lint_function(
+        check_type.get_diagnostics(state),
+        check_type.get_lint_limits(state),
+        check_type.get_warn_undocumented(state),
+        check_type.get_current_module(state),
+        stmt
+    );
 }
 
 /// Check a top-level function declaration and record its inferred metadata.
@@ -593,6 +568,10 @@ fn check_module(state, canonical, record, module_exports) {
     check_type.set_module_aliases(state, aliases);
     check_type.set_variables(state, init_module_globals(module_exports, canonical, aliases));
     check_type.set_declared(state, map.new());
+    if check_type.get_warn(state)
+        && (check_type.get_warn_all_modules(state) || canonical == check_type.get_entry_module(state)) {
+        lint.lint_module(check_type.get_diagnostics(state), check_type.get_lint_limits(state), canonical, record);
+    }
     body := ast_type.get_body(ast_mod);
     s := 0;
     while s < list.length(body) {
@@ -609,6 +588,7 @@ fn check_program(program, options) {
     max_fn_symbols := 0;
     warn_undocumented := false;
     warn_all_modules := false;
+    lint_limits := config_type.new_lint_config();
     if value.is_map(options) {
         if map.has(options, check_type.KEY_WARN) {
             warn = map.get(options, check_type.KEY_WARN);
@@ -625,6 +605,15 @@ fn check_program(program, options) {
         if map.has(options, check_type.KEY_WARN_ALL_MODULES) {
             warn_all_modules = map.get(options, check_type.KEY_WARN_ALL_MODULES);
         }
+        nkeys := config_type.numeric_lint_keys();
+        ki := 0;
+        while ki < list.length(nkeys) {
+            k := list.get(nkeys, ki);
+            if map.has(options, k) {
+                map.set(lint_limits, k, map.get(options, k));
+            }
+            ki = ki + 1;
+        }
     }
     decl_index := mod_type.get_decl_index(program);
     module_exports := mod_type.get_module_exports(decl_index);
@@ -638,6 +627,7 @@ fn check_program(program, options) {
         warn_undocumented,
         warn_all_modules
     );
+    check_type.set_lint_limits(state, lint_limits);
 
     modules_map := mod_type.get_modules(program);
     order := mod_type.get_order(program);

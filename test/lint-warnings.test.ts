@@ -34,11 +34,11 @@ test("mini check warns on long, complex, and undocumented functions with configu
     const longFile = join(work, "src/long.mini");
     writeFileSync(longFile, longSource, "utf8");
 
-    // 1. Default mini check thresholds (100 lines / 500 symbols) warn on oversized().
+    // 1. Default mini check thresholds (60 lines / 350 symbols) warn on oversized().
     const defRes = runMini(["check", longFile], work);
     assert.equal(defRes.status, 0, defRes.stderr);
-    assert.match(defRes.stderr, /warning: function 'oversized' is too long \(109 lines, max 100\)/);
-    assert.match(defRes.stderr, /warning: function 'oversized' is too complex \(\d+ symbols, max 500\)/);
+    assert.match(defRes.stderr, /warning: function 'oversized' is too long \(109 lines, max 60\)/);
+    assert.match(defRes.stderr, /warning: function 'oversized' is too complex \(\d+ symbols, max 350\)/);
 
     // 2. --max-fn-lines=0 --max-fn-symbols=0 disables both warnings.
     const offRes = runMini(["check", "--max-fn-lines=0", "--max-fn-symbols=0", longFile], work);
@@ -58,7 +58,56 @@ test("mini check warns on long, complex, and undocumented functions with configu
     assert.match(compRes.stderr, /warning: function 'tiny' is too long \(3 lines, max 2\)/);
     assert.match(compRes.stderr, /warning: function 'tiny' is too complex \(\d+ symbols, max 5\)/);
 
-    // 5. mini.json "lint" settings override defaults and CLI flags override mini.json.
+    // 5. Structural & style metrics: nesting depth (ok 4, warns 5), branch complexity, params,
+    //    line chars (>100), line symbols (>20), file lines, and top-level declarations.
+    const styleFile = join(work, "src/style.mini");
+    const styleSource = [
+      "/// Deep nesting (depth 5) + 7 params + high branch complexity + long/dense line.",
+      "fn messy(a, b, c, d, e, f, g) {",
+      "    if a && b && c && d && e && f && g {",
+      "        if a || b || c || d || e || f || g {",
+      "            if a {",
+      "                if b {",
+      "                    if c {",
+      "                        very_long_variable_name := a + b + c + d + e + f + g + a + b + c + d + e + f + g + a + b + c;",
+      "                        return very_long_variable_name;",
+      "                    }",
+      "                }",
+      "            }",
+      "        }",
+      "    }",
+      "    return 0;",
+      "}",
+      "/// Depth 4 with else-if chain must pass default max_fn_depth=4.",
+      "fn depth_four(a, b, c, d) {",
+      "    if a {",
+      "        if b {",
+      "            if c {",
+      "                if d {",
+      "                    return 1;",
+      "                } else if a {",
+      "                    return 2;",
+      "                }",
+      "            }",
+      "        }",
+      "    }",
+      "    return 0;",
+      "}",
+      "",
+    ].join("\n");
+    writeFileSync(styleFile, styleSource, "utf8");
+    const styleRes = runMini(["check", "--max-file-lines=10", "--max-file-decls=1", styleFile], work);
+    assert.equal(styleRes.status, 0, styleRes.stderr);
+    assert.match(styleRes.stderr, /warning: file is too long \(\d+ lines, max 10\)/);
+    assert.match(styleRes.stderr, /warning: file has too many top-level declarations \(2, max 1\)/);
+    assert.match(styleRes.stderr, /warning: function 'messy' has too many parameters \(7, max 6\)/);
+    assert.match(styleRes.stderr, /warning: function 'messy' is nested too deeply \(depth 5, max 4\)/);
+    assert.match(styleRes.stderr, /warning: function 'messy' has high branch complexity \(\d+, max 15\)/);
+    assert.match(styleRes.stderr, /warning: line is too long \(\d+ chars, max 100\)/);
+    assert.match(styleRes.stderr, /warning: line has too many symbols \(\d+, max 20\)/);
+    assert.doesNotMatch(styleRes.stderr, /function 'depth_four' is nested too deeply/);
+
+    // 6. mini.json "lint" settings override defaults and CLI flags override mini.json.
     writeFileSync(
       join(work, "mini.json"),
       JSON.stringify(

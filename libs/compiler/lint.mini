@@ -1,0 +1,385 @@
+/// Code quality and style lint measurements over MiniAST and source modules.
+/// Checks function length, symbol count, nesting depth, branch complexity, parameter count,
+/// line length (chars and symbols), file length, and top-level declaration count.
+
+list := import "core/list";
+map := import "core/map";
+number := import "core/number";
+str := import "core/text";
+value := import "core/value";
+ast_type := import "./type/ast";
+config_type := import "./type/config";
+diag_type := import "./type/diagnostic";
+mod_type := import "./type/module";
+symbols := import "./type/symbols";
+token_type := import "./type/token";
+
+DEFAULT_MAX_FN_LINES := 60;
+DEFAULT_MAX_FN_SYMBOLS := 350;
+DEFAULT_MAX_FN_DEPTH := 4;
+DEFAULT_MAX_FN_COMPLEXITY := 15;
+DEFAULT_MAX_FN_PARAMS := 6;
+DEFAULT_MAX_LINE_CHARS := 100;
+DEFAULT_MAX_LINE_SYMBOLS := 20;
+DEFAULT_MAX_FILE_LINES := 600;
+DEFAULT_MAX_FILE_DECLS := 40;
+
+/// Return a fresh map populated with Mini's default code quality and style lint limits.
+fn default_lint_limits() {
+    limits := config_type.new_lint_config();
+    map.set(limits, config_type.KEY_MAX_FN_LINES, DEFAULT_MAX_FN_LINES);
+    map.set(limits, config_type.KEY_MAX_FN_SYMBOLS, DEFAULT_MAX_FN_SYMBOLS);
+    map.set(limits, config_type.KEY_MAX_FN_DEPTH, DEFAULT_MAX_FN_DEPTH);
+    map.set(limits, config_type.KEY_MAX_FN_COMPLEXITY, DEFAULT_MAX_FN_COMPLEXITY);
+    map.set(limits, config_type.KEY_MAX_FN_PARAMS, DEFAULT_MAX_FN_PARAMS);
+    map.set(limits, config_type.KEY_MAX_LINE_CHARS, DEFAULT_MAX_LINE_CHARS);
+    map.set(limits, config_type.KEY_MAX_LINE_SYMBOLS, DEFAULT_MAX_LINE_SYMBOLS);
+    map.set(limits, config_type.KEY_MAX_FILE_LINES, DEFAULT_MAX_FILE_LINES);
+    map.set(limits, config_type.KEY_MAX_FILE_DECLS, DEFAULT_MAX_FILE_DECLS);
+    return limits;
+}
+
+/// Return a numeric limit from limits map, or 0 when disabled/missing.
+fn get_limit(limits, key) {
+    if value.is_map(limits) && map.has(limits, key) {
+        return map.get(limits, key);
+    }
+    return 0;
+}
+
+/// Emit one check-phase warning diagnostic anchored to node/token in canonical file.
+fn emit_warn(diags, canonical, anchor, message) {
+    item := diag_type.new(diag_type.SEVERITY_WARNING, diag_type.PHASE_CHECK, anchor, message);
+    if canonical != "" {
+        diag_type.set_file(item, canonical);
+    }
+    list.push_back(diags, item);
+    return 0;
+}
+
+/// Count boolean short-circuit operators (&& / ||) inside an AST expression for branch complexity.
+fn count_expr_branches(expr) {
+    if expr == 0 || !value.is_map(expr) {
+        return 0;
+    }
+    kind := ast_type.get_kind(expr);
+    if kind == ast_type.KIND_BINARY {
+        op := ast_type.get_operator(expr);
+        extra := 0;
+        if op == symbols.OP_AND || op == symbols.OP_OR {
+            extra = 1;
+        }
+        return extra + count_expr_branches(ast_type.get_left(expr)) + count_expr_branches(ast_type.get_right(expr));
+    }
+    if kind == ast_type.KIND_UNARY {
+        return count_expr_branches(ast_type.get_operand(expr));
+    }
+    if kind == ast_type.KIND_GROUP {
+        return count_expr_branches(ast_type.get_expression(expr));
+    }
+    if kind == ast_type.KIND_CALL {
+        total := 0;
+        args := ast_type.get_arguments(expr);
+        i := 0;
+        while i < list.length(args) {
+            total = total + count_expr_branches(list.get(args, i));
+            i = i + 1;
+        }
+        return total;
+    }
+    return 0;
+}
+
+/// Walk statements to compute [max_nesting_depth, extra_branches]; `else if` keeps the same depth.
+fn measure_stmts(stmts, cur_depth, metrics) {
+    if cur_depth > list.get(metrics, 0) {
+        list.set(metrics, 0, cur_depth);
+    }
+    i := 0;
+    while i < list.length(stmts) {
+        stmt := list.get(stmts, i);
+        if stmt != 0 && value.is_map(stmt) {
+            kind := ast_type.get_kind(stmt);
+            if kind == ast_type.KIND_IF {
+                list.set(metrics, 1, list.get(metrics, 1) + 1 + count_expr_branches(ast_type.get_condition(stmt)));
+                consequent := ast_type.get_consequent(stmt);
+                if consequent != 0 && value.is_map(consequent) {
+                    measure_stmts(ast_type.get_statements(consequent), cur_depth + 1, metrics);
+                }
+                alt := ast_type.get_alternate(stmt);
+                if alt != 0 && value.is_map(alt) {
+                    if ast_type.get_kind(alt) == ast_type.KIND_IF {
+                        measure_stmts(list.of(alt), cur_depth, metrics);
+                    } else if ast_type.get_kind(alt) == ast_type.KIND_BLOCK {
+                        measure_stmts(ast_type.get_statements(alt), cur_depth + 1, metrics);
+                    }
+                }
+            } else if kind == ast_type.KIND_WHILE {
+                list.set(metrics, 1, list.get(metrics, 1) + 1 + count_expr_branches(ast_type.get_condition(stmt)));
+                body := ast_type.get_body(stmt);
+                if body != 0 && value.is_map(body) {
+                    measure_stmts(ast_type.get_statements(body), cur_depth + 1, metrics);
+                }
+            } else if kind == ast_type.KIND_BINDING {
+                list.set(metrics, 1, list.get(metrics, 1) + count_expr_branches(ast_type.get_initializer(stmt)));
+            } else if kind == ast_type.KIND_ASSIGNMENT || kind == ast_type.KIND_RETURN {
+                list.set(metrics, 1, list.get(metrics, 1) + count_expr_branches(ast_type.get_value(stmt)));
+            } else if kind == ast_type.KIND_CALL_STATEMENT {
+                list.set(metrics, 1, list.get(metrics, 1) + count_expr_branches(ast_type.get_expression(stmt)));
+            } else if kind == ast_type.KIND_BLOCK {
+                measure_stmts(ast_type.get_statements(stmt), cur_depth + 1, metrics);
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+/// Run function-level lint rules (doc, lines, symbols, params, nesting depth, branch complexity).
+fn lint_function(diags, limits, warn_undocumented, canonical, stmt) {
+    name := ast_type.get_name(stmt);
+    if name == "" {
+        return 0;
+    }
+    anchor := stmt;
+    if ast_type.has_name_token(stmt) && value.is_map(ast_type.get_name_token(stmt)) {
+        anchor = ast_type.get_name_token(stmt);
+    }
+    if warn_undocumented {
+        doc := ast_type.get_doc(stmt);
+        if !value.is_list(doc) || list.length(doc) == 0 {
+            emit_warn(diags, canonical, anchor, "function '" + name + "' is missing a /// doc comment");
+        }
+    }
+    max_lines := get_limit(limits, config_type.KEY_MAX_FN_LINES);
+    if max_lines > 0 && ast_type.has_line_count(stmt) {
+        lines := ast_type.get_line_count(stmt);
+        if lines > max_lines {
+            emit_warn(
+                diags,
+                canonical,
+                anchor,
+                "function '" + name + "' is too long (" + number.to_text(lines) + " lines, max "
+                + number.to_text(max_lines) + ")"
+            );
+        }
+    }
+    max_symbols := get_limit(limits, config_type.KEY_MAX_FN_SYMBOLS);
+    if max_symbols > 0 && ast_type.has_symbol_count(stmt) {
+        sym_count := ast_type.get_symbol_count(stmt);
+        if sym_count > max_symbols {
+            emit_warn(
+                diags,
+                canonical,
+                anchor,
+                "function '" + name + "' is too complex (" + number.to_text(sym_count) + " symbols, max "
+                + number.to_text(max_symbols) + ")"
+            );
+        }
+    }
+    max_params := get_limit(limits, config_type.KEY_MAX_FN_PARAMS);
+    if max_params > 0 {
+        pcount := list.length(ast_type.get_parameters(stmt));
+        if pcount > max_params {
+            emit_warn(
+                diags,
+                canonical,
+                anchor,
+                "function '" + name + "' has too many parameters (" + number.to_text(pcount) + ", max "
+                + number.to_text(max_params) + ")"
+            );
+        }
+    }
+    max_depth := get_limit(limits, config_type.KEY_MAX_FN_DEPTH);
+    max_complexity := get_limit(limits, config_type.KEY_MAX_FN_COMPLEXITY);
+    body := ast_type.get_body(stmt);
+    if (max_depth > 0 || max_complexity > 0) && body != 0 && value.is_map(body) {
+        metrics := list.of(0, 1);
+        measure_stmts(ast_type.get_statements(body), 0, metrics);
+        depth := list.get(metrics, 0);
+        complexity := list.get(metrics, 1);
+        if max_depth > 0 && depth > max_depth {
+            emit_warn(
+                diags,
+                canonical,
+                anchor,
+                "function '" + name + "' is nested too deeply (depth " + number.to_text(depth) + ", max "
+                + number.to_text(max_depth) + ")"
+            );
+        }
+        if max_complexity > 0 && complexity > max_complexity {
+            emit_warn(
+                diags,
+                canonical,
+                anchor,
+                "function '" + name + "' has high branch complexity (" + number.to_text(complexity) + ", max "
+                + number.to_text(max_complexity) + ")"
+            );
+        }
+    }
+    return 0;
+}
+
+/// Measure effective character length of a line after collapsing string literal payloads to "".
+fn effective_code_line_len(line) {
+    n := str.length(line);
+    in_str := false;
+    esc := false;
+    eff := 0;
+    i := 0;
+    while i < n {
+        ch := str.get(line, i);
+        if in_str {
+            if esc {
+                esc = false;
+            } else if ch == "\\" {
+                esc = true;
+            } else if ch == "\"" {
+                in_str = false;
+                eff = eff + 1;
+            }
+        } else {
+            if ch == "/" && i + 1 < n && str.get(line, i + 1) == "/" {
+                return eff;
+            }
+            eff = eff + 1;
+            if ch == "\"" {
+                in_str = true;
+            }
+        }
+        i = i + 1;
+    }
+    return eff;
+}
+
+/// Build a synthetic line anchor token for module-level and line-level lint warnings.
+fn make_line_anchor(display_name, line_num, line_text) {
+    return token_type.new(token_type.KIND_EOF, "", display_name, 0, 0, line_num, 1, line_text);
+}
+
+/// Check per-line character length across source lines, exempting comments and string payloads.
+fn lint_line_chars(diags, canonical, display_name, lines, max_chars) {
+    i := 0;
+    while i < list.length(lines) {
+        line := list.get(lines, i);
+        if str.length(line) > max_chars {
+            trimmed := str.trim(line);
+            if !str.starts_with(trimmed, "//") && !str.starts_with(trimmed, "#!") {
+                if effective_code_line_len(line) > max_chars {
+                    anchor := make_line_anchor(display_name, i + 1, line);
+                    emit_warn(
+                        diags,
+                        canonical,
+                        anchor,
+                        "line is too long (" + number.to_text(str.length(line)) + " chars, max "
+                        + number.to_text(max_chars) + ")"
+                    );
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+/// Check per-line token/symbol density using the already-lexed AST token stream.
+fn lint_line_symbols(diags, canonical, tokens, max_syms) {
+    cur_line := 0;
+    cur_count := 0;
+    cur_anchor := 0;
+    i := 0;
+    while i < list.length(tokens) {
+        tok := list.get(tokens, i);
+        kind := token_type.get_kind(tok);
+        if kind != token_type.KIND_EOF && kind != token_type.KIND_COMMENT && kind != token_type.KIND_SHEBANG {
+            tline := token_type.get_line(tok);
+            if tline != cur_line {
+                if cur_anchor != 0 && cur_count > max_syms {
+                    emit_warn(
+                        diags,
+                        canonical,
+                        cur_anchor,
+                        "line has too many symbols (" + number.to_text(cur_count) + ", max "
+                        + number.to_text(max_syms) + ")"
+                    );
+                }
+                cur_line = tline;
+                cur_count = 1;
+                cur_anchor = tok;
+            } else {
+                cur_count = cur_count + 1;
+            }
+        }
+        i = i + 1;
+    }
+    if cur_anchor != 0 && cur_count > max_syms {
+        emit_warn(
+            diags,
+            canonical,
+            cur_anchor,
+            "line has too many symbols (" + number.to_text(cur_count) + ", max " + number.to_text(max_syms) + ")"
+        );
+    }
+    return 0;
+}
+
+/// Run module-level lint rules (file lines, top-level declarations, line chars, line symbols).
+fn lint_module(diags, limits, canonical, record) {
+    source := mod_type.get_source(record);
+    display_name := mod_type.get_display_name(record);
+    ast_mod := mod_type.get_ast(record);
+    lines := str.split_lines(source);
+    first_line := "";
+    if list.length(lines) > 0 {
+        first_line = list.get(lines, 0);
+    }
+    file_anchor := make_line_anchor(display_name, 1, first_line);
+
+    max_file_lines := get_limit(limits, config_type.KEY_MAX_FILE_LINES);
+    if max_file_lines > 0 && list.length(lines) > max_file_lines {
+        emit_warn(
+            diags,
+            canonical,
+            file_anchor,
+            "file is too long (" + number.to_text(list.length(lines)) + " lines, max "
+            + number.to_text(max_file_lines) + ")"
+        );
+    }
+
+    max_file_decls := get_limit(limits, config_type.KEY_MAX_FILE_DECLS);
+    if max_file_decls > 0 {
+        body := ast_type.get_body(ast_mod);
+        decls := 0;
+        i := 0;
+        while i < list.length(body) {
+            stmt := list.get(body, i);
+            if stmt != 0 && value.is_map(stmt) {
+                k := ast_type.get_kind(stmt);
+                if k == ast_type.KIND_FUNCTION || k == ast_type.KIND_BINDING {
+                    decls = decls + 1;
+                }
+            }
+            i = i + 1;
+        }
+        if decls > max_file_decls {
+            emit_warn(
+                diags,
+                canonical,
+                file_anchor,
+                "file has too many top-level declarations (" + number.to_text(decls) + ", max "
+                + number.to_text(max_file_decls) + ")"
+            );
+        }
+    }
+
+    max_line_chars := get_limit(limits, config_type.KEY_MAX_LINE_CHARS);
+    if max_line_chars > 0 {
+        lint_line_chars(diags, canonical, display_name, lines, max_line_chars);
+    }
+
+    max_line_syms := get_limit(limits, config_type.KEY_MAX_LINE_SYMBOLS);
+    if max_line_syms > 0 && map.has(ast_mod, ast_type.KEY_TOKENS) {
+        lint_line_symbols(diags, canonical, ast_type.get_tokens(ast_mod), max_line_syms);
+    }
+    return 0;
+}

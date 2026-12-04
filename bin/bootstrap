@@ -2981,6 +2981,434 @@ function modules_load(entry_path = 0, sources = 0, options = 0) {
     let diagnostics = map_get(loader, "diagnostics");
     return new_load_result((!diag_has_errors(diagnostics)), program, diagnostics, loader);
 }
+function numeric_lint_keys() {
+    let $t0$0 = "max_fn_lines";
+    let $t1$1 = "max_fn_symbols";
+    let $t2$2 = "max_fn_depth";
+    let $t3$3 = "max_fn_complexity";
+    let $t4$4 = "max_fn_params";
+    return core_list__of($t0$0, $t1$1, $t2$2, $t3$3, $t4$4, "max_line_chars", "max_line_symbols", "max_file_lines", "max_file_decls");
+}
+function get_limit(limits = 0, key = 0) {
+    let $sc2$2 = false;
+    if ((value_kind(limits) === "map")) {
+        $sc2$2 = $mini_bool(map_has(limits, key));
+    }
+    if ($sc2$2) {
+        return map_get(limits, key);
+    }
+    return 0;
+}
+function emit_warn(diags = 0, canonical = 0, anchor = 0, message = 0) {
+    let item = compiler_type_diagnostic__new("warning", "check", anchor, message);
+    if ((canonical !== "")) {
+        map_set(item, "file", canonical);
+    }
+    push_back(diags, item);
+    return 0;
+}
+function count_expr_branches(expr = 0) {
+    let $sc1$1 = true;
+    if ((expr === 0)) {
+    } else {
+        $sc1$1 = (!(value_kind(expr) === "map"));
+    }
+    if ($sc1$1) {
+        return 0;
+    }
+    let kind = map_get(expr, "node_kind");
+    if ((kind === "Binary")) {
+        let op = map_get(expr, "operator");
+        let extra = 0;
+        let $sc5$5 = true;
+        if ((op === "&&")) {
+        } else {
+            $sc5$5 = (op === "||");
+        }
+        if ($sc5$5) {
+            extra = 1;
+        }
+        let $t6$6 = (extra + count_expr_branches(map_get(expr, "left")));
+        return ($t6$6 + count_expr_branches(map_get(expr, "right")));
+    }
+    if ((kind === "Unary")) {
+        return count_expr_branches(map_get(expr, "operand"));
+    }
+    if ((kind === "Group")) {
+        return count_expr_branches(map_get(expr, "expression"));
+    }
+    if ((kind === "Call")) {
+        let total = 0;
+        let args = map_get(expr, "arguments");
+        let i = 0;
+        while ((i < (args).length)) {
+            total = (total + count_expr_branches(list_get(args, i)));
+            i = (i + 1);
+        }
+        return total;
+    }
+    return 0;
+}
+function measure_stmts(stmts = 0, cur_depth = 0, metrics = 0) {
+    if ((cur_depth > list_get(metrics, 0))) {
+        list_set(metrics, 0, cur_depth);
+    }
+    let i = 0;
+    while ((i < (stmts).length)) {
+        let stmt = list_get(stmts, i);
+        let $sc5$5 = false;
+        if ((stmt !== 0)) {
+            $sc5$5 = (value_kind(stmt) === "map");
+        }
+        if ($sc5$5) {
+            let kind = map_get(stmt, "node_kind");
+            if ((kind === "If")) {
+                let $t7$7 = (list_get(metrics, 1) + 1);
+                list_set(metrics, 1, ($t7$7 + count_expr_branches(map_get(stmt, "condition"))));
+                let consequent = map_get(stmt, "consequent");
+                let $sc9$9 = false;
+                if ((consequent !== 0)) {
+                    $sc9$9 = (value_kind(consequent) === "map");
+                }
+                if ($sc9$9) {
+                    let $t10$10 = map_get(consequent, "statements");
+                    measure_stmts($t10$10, (cur_depth + 1), metrics);
+                }
+                let alt = map_get(stmt, "alternate");
+                let $sc12$12 = false;
+                if ((alt !== 0)) {
+                    $sc12$12 = (value_kind(alt) === "map");
+                }
+                if ($sc12$12) {
+                    let $t13$13 = map_get(alt, "node_kind");
+                    if (($t13$13 === "If")) {
+                        measure_stmts(core_list__of(alt), cur_depth, metrics);
+                    } else {
+                        let $t14$14 = map_get(alt, "node_kind");
+                        if (($t14$14 === "Block")) {
+                            let $t15$15 = map_get(alt, "statements");
+                            measure_stmts($t15$15, (cur_depth + 1), metrics);
+                        }
+                    }
+                }
+            } else {
+                if ((kind === "While")) {
+                    let $t16$16 = (list_get(metrics, 1) + 1);
+                    list_set(metrics, 1, ($t16$16 + count_expr_branches(map_get(stmt, "condition"))));
+                    let body = map_get(stmt, "body");
+                    let $sc18$18 = false;
+                    if ((body !== 0)) {
+                        $sc18$18 = (value_kind(body) === "map");
+                    }
+                    if ($sc18$18) {
+                        let $t19$19 = map_get(body, "statements");
+                        measure_stmts($t19$19, (cur_depth + 1), metrics);
+                    }
+                } else {
+                    if ((kind === "Binding")) {
+                        let $t20$20 = list_get(metrics, 1);
+                        list_set(metrics, 1, ($t20$20 + count_expr_branches(map_get(stmt, "initializer"))));
+                    } else {
+                        let $sc21$21 = true;
+                        if ((kind === "Assignment")) {
+                        } else {
+                            $sc21$21 = (kind === "Return");
+                        }
+                        if ($sc21$21) {
+                            let $t22$22 = list_get(metrics, 1);
+                            list_set(metrics, 1, ($t22$22 + count_expr_branches(map_get(stmt, "value"))));
+                        } else {
+                            if ((kind === "CallStatement")) {
+                                let $t23$23 = list_get(metrics, 1);
+                                list_set(metrics, 1, ($t23$23 + count_expr_branches(map_get(stmt, "expression"))));
+                            } else {
+                                if ((kind === "Block")) {
+                                    let $t24$24 = map_get(stmt, "statements");
+                                    measure_stmts($t24$24, (cur_depth + 1), metrics);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        i = (i + 1);
+    }
+    return 0;
+}
+function lint_function(diags = 0, limits = 0, warn_undocumented = 0, canonical = 0, stmt = 0) {
+    let name = map_get(stmt, "name");
+    if ((name === "")) {
+        return 0;
+    }
+    let anchor = stmt;
+    let $sc7$7 = false;
+    if ($mini_bool(map_has(stmt, "name_token"))) {
+        $sc7$7 = (value_kind(map_get(stmt, "name_token")) === "map");
+    }
+    if ($sc7$7) {
+        anchor = map_get(stmt, "name_token");
+    }
+    if ($mini_bool(warn_undocumented)) {
+        let doc = map_get(stmt, "doc");
+        let $sc9$9 = true;
+        if ((!(value_kind(doc) === "list"))) {
+        } else {
+            $sc9$9 = ((doc).length === 0);
+        }
+        if ($sc9$9) {
+            emit_warn(diags, canonical, anchor, (("function '" + name) + "' is missing a /// doc comment"));
+        }
+    }
+    let max_lines = get_limit(limits, "max_fn_lines");
+    let $sc11$11 = false;
+    if ((max_lines > 0)) {
+        $sc11$11 = $mini_bool(map_has(stmt, "line_count"));
+    }
+    if ($sc11$11) {
+        let lines = map_get(stmt, "line_count");
+        if ((lines > max_lines)) {
+            let $t13$13 = (("function '" + name) + "' is too long (");
+            let $t14$14 = (($t13$13 + number_to_text(lines)) + " lines, max ");
+            emit_warn(diags, canonical, anchor, (($t14$14 + number_to_text(max_lines)) + ")"));
+        }
+    }
+    let max_symbols = get_limit(limits, "max_fn_symbols");
+    let $sc16$16 = false;
+    if ((max_symbols > 0)) {
+        $sc16$16 = $mini_bool(map_has(stmt, "symbol_count"));
+    }
+    if ($sc16$16) {
+        let sym_count = map_get(stmt, "symbol_count");
+        if ((sym_count > max_symbols)) {
+            let $t18$18 = (("function '" + name) + "' is too complex (");
+            let $t19$19 = (($t18$18 + number_to_text(sym_count)) + " symbols, max ");
+            emit_warn(diags, canonical, anchor, (($t19$19 + number_to_text(max_symbols)) + ")"));
+        }
+    }
+    let max_params = get_limit(limits, "max_fn_params");
+    if ((max_params > 0)) {
+        let pcount = (map_get(stmt, "parameters")).length;
+        if ((pcount > max_params)) {
+            let $t22$22 = (("function '" + name) + "' has too many parameters (");
+            let $t23$23 = (($t22$22 + number_to_text(pcount)) + ", max ");
+            emit_warn(diags, canonical, anchor, (($t23$23 + number_to_text(max_params)) + ")"));
+        }
+    }
+    let max_depth = get_limit(limits, "max_fn_depth");
+    let max_complexity = get_limit(limits, "max_fn_complexity");
+    let body = map_get(stmt, "body");
+    let $sc27$27 = true;
+    if ((max_depth > 0)) {
+    } else {
+        $sc27$27 = (max_complexity > 0);
+    }
+    let $sc28$28 = false;
+    if ($sc27$27) {
+        $sc28$28 = (body !== 0);
+    }
+    let $sc29$29 = false;
+    if ($sc28$28) {
+        $sc29$29 = (value_kind(body) === "map");
+    }
+    if ($sc29$29) {
+        let metrics = core_list__of(0, 1);
+        measure_stmts(map_get(body, "statements"), 0, metrics);
+        let depth = list_get(metrics, 0);
+        let complexity = list_get(metrics, 1);
+        let $sc33$33 = false;
+        if ((max_depth > 0)) {
+            $sc33$33 = (depth > max_depth);
+        }
+        if ($sc33$33) {
+            let $t34$34 = (("function '" + name) + "' is nested too deeply (depth ");
+            let $t35$35 = (($t34$34 + number_to_text(depth)) + ", max ");
+            emit_warn(diags, canonical, anchor, (($t35$35 + number_to_text(max_depth)) + ")"));
+        }
+        let $sc36$36 = false;
+        if ((max_complexity > 0)) {
+            $sc36$36 = (complexity > max_complexity);
+        }
+        if ($sc36$36) {
+            let $t37$37 = (("function '" + name) + "' has high branch complexity (");
+            let $t38$38 = (($t37$37 + number_to_text(complexity)) + ", max ");
+            emit_warn(diags, canonical, anchor, (($t38$38 + number_to_text(max_complexity)) + ")"));
+        }
+    }
+    return 0;
+}
+function effective_code_line_len(line = 0) {
+    let n = text_length(line);
+    let in_str = false;
+    let esc = false;
+    let eff = 0;
+    let i = 0;
+    while ((i < n)) {
+        let ch = text_get(line, i);
+        if (in_str) {
+            if (esc) {
+                esc = false;
+            } else {
+                if ((ch === "\\")) {
+                    esc = true;
+                } else {
+                    if ((ch === "\"")) {
+                        in_str = false;
+                        eff = (eff + 1);
+                    }
+                }
+            }
+        } else {
+            let $sc7$7 = false;
+            if ((ch === "/")) {
+                $sc7$7 = ((i + 1) < n);
+            }
+            let $sc8$8 = false;
+            if ($sc7$7) {
+                $sc8$8 = (text_get(line, (i + 1)) === "/");
+            }
+            if ($sc8$8) {
+                return eff;
+            }
+            eff = (eff + 1);
+            if ((ch === "\"")) {
+                in_str = true;
+            }
+        }
+        i = (i + 1);
+    }
+    return eff;
+}
+function lint_line_chars(diags = 0, canonical = 0, display_name = 0, lines = 0, max_chars = 0) {
+    let i = 0;
+    while ((i < (lines).length)) {
+        let line = list_get(lines, i);
+        if ((text_length(line) > max_chars)) {
+            let trimmed = trim(line);
+            let $sc8$8 = false;
+            if ((!starts_with(trimmed, "//"))) {
+                $sc8$8 = (!starts_with(trimmed, "#!"));
+            }
+            if ($sc8$8) {
+                if ((effective_code_line_len(line) > max_chars)) {
+                    let anchor = compiler_type_token__new("eof", "", display_name, 0, 0, (i + 1), 1, line);
+                    let $t10$10 = (("line is too long (" + number_to_text(text_length(line))) + " chars, max ");
+                    emit_warn(diags, canonical, anchor, (($t10$10 + number_to_text(max_chars)) + ")"));
+                }
+            }
+        }
+        i = (i + 1);
+    }
+    return 0;
+}
+function lint_line_symbols(diags = 0, canonical = 0, tokens = 0, max_syms = 0) {
+    let cur_line = 0;
+    let cur_count = 0;
+    let cur_anchor = 0;
+    let i = 0;
+    while ((i < (tokens).length)) {
+        let tok = list_get(tokens, i);
+        let kind = map_get(tok, "kind");
+        let $sc10$10 = false;
+        if ((kind !== "eof")) {
+            $sc10$10 = (kind !== "comment");
+        }
+        let $sc11$11 = false;
+        if ($sc10$10) {
+            $sc11$11 = (kind !== "shebang");
+        }
+        if ($sc11$11) {
+            let tline = map_get(tok, "line");
+            if ((tline !== cur_line)) {
+                let $sc13$13 = false;
+                if ((cur_anchor !== 0)) {
+                    $sc13$13 = (cur_count > max_syms);
+                }
+                if ($sc13$13) {
+                    let $t14$14 = (("line has too many symbols (" + number_to_text(cur_count)) + ", max ");
+                    emit_warn(diags, canonical, cur_anchor, (($t14$14 + number_to_text(max_syms)) + ")"));
+                }
+                cur_line = tline;
+                cur_count = 1;
+                cur_anchor = tok;
+            } else {
+                cur_count = (cur_count + 1);
+            }
+        }
+        i = (i + 1);
+    }
+    let $sc15$15 = false;
+    if ((cur_anchor !== 0)) {
+        $sc15$15 = (cur_count > max_syms);
+    }
+    if ($sc15$15) {
+        let $t16$16 = (("line has too many symbols (" + number_to_text(cur_count)) + ", max ");
+        emit_warn(diags, canonical, cur_anchor, (($t16$16 + number_to_text(max_syms)) + ")"));
+    }
+    return 0;
+}
+function lint_module(diags = 0, limits = 0, canonical = 0, record = 0) {
+    let source = map_get(record, "source");
+    let display_name = map_get(record, "display_name");
+    let ast_mod = map_get(record, "ast");
+    let lines = split_lines(source);
+    let first_line = "";
+    if (((lines).length > 0)) {
+        first_line = list_get(lines, 0);
+    }
+    let file_anchor = compiler_type_token__new("eof", "", display_name, 0, 0, 1, 1, first_line);
+    let max_file_lines = get_limit(limits, "max_file_lines");
+    let $sc11$11 = false;
+    if ((max_file_lines > 0)) {
+        $sc11$11 = ((lines).length > max_file_lines);
+    }
+    if ($sc11$11) {
+        let $t12$12 = (("file is too long (" + number_to_text((lines).length)) + " lines, max ");
+        emit_warn(diags, canonical, file_anchor, (($t12$12 + number_to_text(max_file_lines)) + ")"));
+    }
+    let max_file_decls = get_limit(limits, "max_file_decls");
+    if ((max_file_decls > 0)) {
+        let body = map_get(ast_mod, "body");
+        let decls = 0;
+        let i = 0;
+        while ((i < (body).length)) {
+            let stmt = list_get(body, i);
+            let $sc18$18 = false;
+            if ((stmt !== 0)) {
+                $sc18$18 = (value_kind(stmt) === "map");
+            }
+            if ($sc18$18) {
+                let k = map_get(stmt, "node_kind");
+                let $sc20$20 = true;
+                if ((k === "Function")) {
+                } else {
+                    $sc20$20 = (k === "Binding");
+                }
+                if ($sc20$20) {
+                    decls = (decls + 1);
+                }
+            }
+            i = (i + 1);
+        }
+        if ((decls > max_file_decls)) {
+            let $t21$21 = (("file has too many top-level declarations (" + number_to_text(decls)) + ", max ");
+            emit_warn(diags, canonical, file_anchor, (($t21$21 + number_to_text(max_file_decls)) + ")"));
+        }
+    }
+    let max_line_chars = get_limit(limits, "max_line_chars");
+    if ((max_line_chars > 0)) {
+        lint_line_chars(diags, canonical, display_name, lines, max_line_chars);
+    }
+    let max_line_syms = get_limit(limits, "max_line_symbols");
+    let $sc24$24 = false;
+    if ((max_line_syms > 0)) {
+        $sc24$24 = $mini_bool(map_has(ast_mod, "tokens"));
+    }
+    if ($sc24$24) {
+        lint_line_symbols(diags, canonical, map_get(ast_mod, "tokens"), max_line_syms);
+    }
+    return 0;
+}
 function compiler_type_check__new_state(module_exports = 0, entry_module = 0, warn = 0, max_fn_lines = 0, max_fn_symbols = 0, warn_undocumented = 0, warn_all_modules = 0) {
     let state = map_new();
     map_set(state, "module_exports", module_exports);
@@ -2995,6 +3423,7 @@ function compiler_type_check__new_state(module_exports = 0, entry_module = 0, wa
     map_set(state, "max_fn_symbols", max_fn_symbols);
     map_set(state, "warn_undocumented", warn_undocumented);
     map_set(state, "warn_all_modules", warn_all_modules);
+    map_set(state, "lint_limits", map_new());
     map_set(state, "depth", 0);
     map_set(state, "in_function", false);
     map_set(state, "current_function", 0);
@@ -3455,56 +3884,10 @@ function check_function_lint(state = 0, stmt = 0) {
     if ($sc2$2) {
         return 0;
     }
-    let name = map_get(stmt, "name");
-    if ((name === "")) {
-        return 0;
-    }
-    let anchor = stmt;
-    let $sc6$6 = false;
-    if ($mini_bool(map_has(stmt, "name_token"))) {
-        $sc6$6 = (value_kind(map_get(stmt, "name_token")) === "map");
-    }
-    if ($sc6$6) {
-        anchor = map_get(stmt, "name_token");
-    }
-    if ($mini_bool(map_get(state, "warn_undocumented"))) {
-        let doc = map_get(stmt, "doc");
-        let $sc8$8 = true;
-        if ((!(value_kind(doc) === "list"))) {
-        } else {
-            $sc8$8 = ((doc).length === 0);
-        }
-        if ($sc8$8) {
-            check_warn(state, anchor, (("function '" + name) + "' is missing a /// doc comment"));
-        }
-    }
-    let max_lines = map_get(state, "max_fn_lines");
-    let $sc10$10 = false;
-    if ((max_lines > 0)) {
-        $sc10$10 = $mini_bool(map_has(stmt, "line_count"));
-    }
-    if ($sc10$10) {
-        let lines = map_get(stmt, "line_count");
-        if ((lines > max_lines)) {
-            let $t12$12 = (("function '" + name) + "' is too long (");
-            let $t13$13 = (($t12$12 + number_to_text(lines)) + " lines, max ");
-            check_warn(state, anchor, (($t13$13 + number_to_text(max_lines)) + ")"));
-        }
-    }
-    let max_symbols = map_get(state, "max_fn_symbols");
-    let $sc15$15 = false;
-    if ((max_symbols > 0)) {
-        $sc15$15 = $mini_bool(map_has(stmt, "symbol_count"));
-    }
-    if ($sc15$15) {
-        let sym_count = map_get(stmt, "symbol_count");
-        if ((sym_count > max_symbols)) {
-            let $t17$17 = (("function '" + name) + "' is too complex (");
-            let $t18$18 = (($t17$17 + number_to_text(sym_count)) + " symbols, max ");
-            check_warn(state, anchor, (($t18$18 + number_to_text(max_symbols)) + ")"));
-        }
-    }
-    return 0;
+    let $t4$4 = map_get(state, "diagnostics");
+    let $t5$5 = map_get(state, "lint_limits");
+    let $t6$6 = map_get(state, "warn_undocumented");
+    return lint_function($t4$4, $t5$5, $t6$6, map_get(state, "current_module"), stmt);
 }
 function check_function_stmt(state = 0, stmt = 0) {
     let name = map_get(stmt, "name");
@@ -3725,10 +4108,23 @@ function check_module(state = 0, canonical = 0, record = 0, module_exports = 0) 
     let aliases = collect_module_aliases(state, map_get(ast_mod, "imports"));
     map_set(state, "current_module", canonical);
     map_set(state, "module_aliases", aliases);
-    let $inl_8$8 = init_module_globals(module_exports, canonical, aliases);
-    map_set(state, "variables", $inl_8$8);
-    let $inl_9$9 = map_new();
-    map_set(state, "declared", $inl_9$9);
+    let $inl_11$11 = init_module_globals(module_exports, canonical, aliases);
+    map_set(state, "variables", $inl_11$11);
+    let $inl_12$12 = map_new();
+    map_set(state, "declared", $inl_12$12);
+    let $sc6$6 = false;
+    if ($mini_bool(map_get(state, "warn"))) {
+        let $sc7$7 = true;
+        if ($mini_bool(map_get(state, "warn_all_modules"))) {
+        } else {
+            $sc7$7 = (canonical === map_get(state, "entry_module"));
+        }
+        $sc6$6 = $sc7$7;
+    }
+    if ($sc6$6) {
+        let $t8$8 = map_get(state, "diagnostics");
+        lint_module($t8$8, map_get(state, "lint_limits"), canonical, record);
+    }
     let body = map_get(ast_mod, "body");
     let s = 0;
     while ((s < (body).length)) {
@@ -3743,6 +4139,7 @@ function check_program(program = 0, options = 0) {
     let max_fn_symbols = 0;
     let warn_undocumented = false;
     let warn_all_modules = false;
+    let lint_limits = map_new();
     if ((value_kind(options) === "map")) {
         if ($mini_bool(map_has(options, "warn"))) {
             warn = map_get(options, "warn");
@@ -3759,10 +4156,20 @@ function check_program(program = 0, options = 0) {
         if ($mini_bool(map_has(options, "warn_all_modules"))) {
             warn_all_modules = map_get(options, "warn_all_modules");
         }
+        let nkeys = numeric_lint_keys();
+        let ki = 0;
+        while ((ki < (nkeys).length)) {
+            let k = list_get(nkeys, ki);
+            if ($mini_bool(map_has(options, k))) {
+                map_set(lint_limits, k, map_get(options, k));
+            }
+            ki = (ki + 1);
+        }
     }
     let decl_index = map_get(program, "decl_index");
     let module_exports = map_get(decl_index, "module_exports");
     let state = compiler_type_check__new_state(module_exports, map_get(program, "entry"), warn, max_fn_lines, max_fn_symbols, warn_undocumented, warn_all_modules);
+    map_set(state, "lint_limits", lint_limits);
     let modules_map = map_get(program, "modules");
     let order = map_get(program, "order");
     let m = 0;
@@ -8191,19 +8598,19 @@ function main(args = 0) {
     io_write_error("usage: ./bin/bootstrap [--clean]\n");
     return 1;
 }
-function $file_init_28() {
+function $file_init_30() {
     HOST_SPECIAL_NAMES = host_special_names();
     $init_0 = true;
     return 0;
 }
-function $file_init_33() {
+function $file_init_35() {
     js_host_functions = map_new();
     $init_1 = true;
     js_host_modules = map_new();
     $init_2 = true;
     return 0;
 }
-function $file_init_34() {
+function $file_init_36() {
     emit_js_host_function_add("number_add", core_list__of("function number_add(a = 0, b = 0) {", "  if (typeof a !== \"number\" || typeof b !== \"number\") {", "    return 0;", "  }", "  return a + b;", "}", ""), false, "");
     emit_js_host_function_add("number_sub", core_list__of("function number_sub(a = 0, b = 0) {", "  if (typeof a !== \"number\" || typeof b !== \"number\") {", "    return 0;", "  }", "  return a - b;", "}", ""), false, "");
     emit_js_host_function_add("number_min", core_list__of("function number_min(a = 0, b = 0) {", "  if (typeof a !== \"number\" || typeof b !== \"number\") {", "    return 0;", "  }", "  return Math.min(a, b);", "}", ""), false, "");
@@ -8217,15 +8624,15 @@ function $file_init_34() {
     emit_js_host_function_add("number_to_text", core_list__of("function number_to_text(value = 0) {", "  if (typeof value !== \"number\" || !Number.isSafeInteger(value)) {", "    return \"\";", "  }", "  return String(value);", "}", ""), false, "");
     return 0;
 }
-function $file_init_35() {
+function $file_init_37() {
     emit_js_host_function_add("hash_sha256", core_list__of("function hash_sha256(value = 0) {", "  const crypto = process.getBuiltinModule(\"node:crypto\");", "  const bytes = Array.isArray(value) ?", "      Buffer.from(", "          value.map(item => typeof item === \"number\" && Number.isInteger(item) ? item & 255 : 0)) :", "      Buffer.from(typeof value === \"string\" ? value : String(value), \"utf8\");", "  return crypto.createHash(\"sha256\").update(bytes).digest(\"hex\");", "}", ""), true, "");
     return 0;
 }
-function $file_init_36() {
+function $file_init_38() {
     emit_js_host_function_add("time_millis", core_list__of("function time_millis() {", "  return Date.now();", "}", ""), true, "");
     return 0;
 }
-function $file_init_37() {
+function $file_init_39() {
     emit_js_host_function_add("list_new", core_list__of("function list_new() {", "  return [];", "}", ""), true, "");
     emit_js_host_function_add("list_get", core_list__of("function list_get(items = 0, index = 0) {", "  if (!Array.isArray(items) || !Number.isInteger(index)) {", "    return 0;", "  }", "  if (index < 0) {", "    index = items.length + index;", "  }", "  return index >= 0 && index < items.length && index in items ? items[index] : 0;", "}", ""), true, "");
     emit_js_host_function_add("list_length", core_list__of("function list_length(items = 0) {", "  return Array.isArray(items) ? items.length : 0;", "}", ""), true, "({0}).length");
@@ -8235,7 +8642,7 @@ function $file_init_37() {
     emit_js_host_function_add("list_join", core_list__of("function list_join(separator = 0, ...sources) {", "  if (typeof separator !== \"string\") {", "    return \"\";", "  }", "  let output = \"\";", "  let hasItem = false;", "  for (const items of sources) {", "    if (!Array.isArray(items)) {", "      continue;", "    }", "    for (const value of items) {", "      if (hasItem) {", "        output += separator;", "      }", "      if (typeof value === \"string\") {", "        output += value;", "      }", "      hasItem = true;", "    }", "  }", "  return output;", "}", ""), false, "");
     return 0;
 }
-function $file_init_38() {
+function $file_init_40() {
     emit_js_host_function_add("map_new", core_list__of("function map_new() {", "  return Object.create(null);", "}", ""), true, "");
     emit_js_host_function_add("map_get", core_list__of("function map_get(items = 0, key = 0) {", "  if (items === null || typeof items !== \"object\" || Array.isArray(items)) {", "    return 0;", "  }", "  return Object.prototype.hasOwnProperty.call(items, key) ? items[key] : 0;", "}", ""), true, "");
     emit_js_host_function_add("map_set", core_list__of("function map_set(items = 0, key = 0, value = 0) {", "  if (items !== null && typeof items === \"object\" && !Array.isArray(items) &&", "      typeof key === \"string\") {", "    items[key] = value;", "  }", "  return 0;", "}", ""), true, "");
@@ -8245,7 +8652,7 @@ function $file_init_38() {
     emit_js_host_function_add("map_copy", core_list__of("function map_copy(items = 0) {", "  if (items === null || typeof items !== \"object\" || Array.isArray(items)) {", "    return Object.create(null);", "  }", "  return Object.assign(Object.create(null), items);", "}", ""), false, "");
     return 0;
 }
-function $file_init_39() {
+function $file_init_41() {
     emit_js_host_function_add("text_find", core_list__of("function text_find(source = 0, needle = 0) {", "  if (typeof source !== \"string\" || typeof needle !== \"string\") {", "    return -1;", "  }", "  const found = source.indexOf(needle);", "  if (found <= 0) {", "    return found;", "  }", "  return $mini_text(source) === true ? found : Array.from(source.slice(0, found)).length;", "}", ""), false, "");
     emit_js_host_function_add("text_find_from", core_list__of("function text_find_from(source = 0, needle = 0, start = 0) {", "  if (typeof source !== \"string\" || typeof needle !== \"string\" || typeof start !== \"number\" || !Number.isInteger(start)) {", "    return -1;", "  }", "  if (start < 0) {", "    start = 0;", "  }", "  const info = $mini_text(source);", "  if (info === true) {", "    return start > source.length ? -1 : source.indexOf(needle, start);", "  }", "  if (start > info.length) {", "    return -1;", "  }", "  const rest = info.slice(start).join(\"\");", "  const found = rest.indexOf(needle);", "  if (found < 0) {", "    return -1;", "  }", "  return start + Array.from(rest.slice(0, found)).length;", "}", ""), false, "");
     emit_js_host_function_add("text_from_bytes", core_list__of("function text_from_bytes(bytes = 0) {", "  if (!Array.isArray(bytes)) {", "    return \"\";", "  }", "  return Buffer", "      .from(bytes.map(", "          value => typeof value === \"number\" && Number.isInteger(value) ? value & 255 : 0))", "      .toString(\"utf8\");", "}", ""), false, "");
@@ -8258,20 +8665,20 @@ function $file_init_39() {
     emit_js_host_function_add("text_to_bytes", core_list__of("function text_to_bytes(source = 0) {", "  return typeof source === \"string\" ? Array.from(Buffer.from(source, \"utf8\")) : [];", "}", ""), false, "");
     return 0;
 }
-function $file_init_40() {
+function $file_init_42() {
     emit_js_host_function_add("json_value", core_list__of("function json_value(text = 0) {", "  const result = Object.create(null);", "  result.ok = false;", "  result.value = 0;", "  if (typeof text !== \"string\") {", "    return result;", "  }", "  let parsed;", "  try {", "    parsed = JSON.parse(text);", "  } catch {", "    return result;", "  }", "  const clean = (item) => {", "    if (item === null) {", "      return 0;", "    }", "    if (typeof item === \"number\") {", "      if (!Number.isSafeInteger(item)) {", "        throw 0;", "      }", "      return item;", "    }", "    if (Array.isArray(item)) {", "      return item.map(clean);", "    }", "    if (typeof item === \"object\") {", "      const out = Object.create(null);", "      for (const key of Object.keys(item)) {", "        out[key] = clean(item[key]);", "      }", "      return out;", "    }", "    return item;", "  };", "  try {", "    result.value = clean(parsed);", "  } catch {", "    return result;", "  }", "  result.ok = true;", "  return result;", "}", ""), false, "");
     emit_js_host_function_add("json_text", core_list__of("function json_text(value = 0) {", "  const seen = new Set();", "  function compareText(left, right) {", "    let a = 0, b = 0;", "    while (a < left.length && b < right.length) {", "      const x = left.codePointAt(a), y = right.codePointAt(b);", "      if (x !== y) return x < y ? -1 : 1;", "      a += x > 65535 ? 2 : 1; b += y > 65535 ? 2 : 1;", "    }", "    return a < left.length ? 1 : b < right.length ? -1 : 0;", "  }", "  function encode(item) {", "    if (typeof item === \"string\") {", "      return JSON.stringify(item);", "    }", "    if (typeof item === \"number\") {", "      const text = number_to_text(item);", "      return text === \"\" ? \"null\" : text;", "    }", "    if (typeof item === \"boolean\") {", "      return item ? \"true\" : \"false\";", "    }", "    if (item === null || item === undefined) {", "      return \"null\";", "    }", "    if (typeof item !== \"object\") {", "      return \"null\";", "    }", "    if (seen.has(item)) {", "      throw 0;", "    }", "    seen.add(item);", "    let output;", "    if (Array.isArray(item)) {", "      const parts = [];", "      for (let index = 0; index < item.length; index++) {", "        parts.push(index in item ? encode(item[index]) : \"null\");", "      }", "      output = \"[\" + parts.join(\",\") + \"]\";", "    } else {", "      const parts = [];", "      for (const key of Object.keys(item).sort(compareText)) {", "        parts.push(JSON.stringify(key) + \":\" + encode(item[key]));", "      }", "      output = \"{\" + parts.join(\",\") + \"}\";", "    }", "    seen.delete(item);", "    return output;", "  }", "  try {", "    return encode(value);", "  } catch {", "    return \"\";", "  }", "}", ""), false, "");
     return 0;
 }
-function $file_init_41() {
+function $file_init_43() {
     emit_js_host_function_add("value_kind", core_list__of("function value_kind(value = 0) {", "  if (typeof value === \"string\") {", "    return \"text\";", "  }", "  if (typeof value === \"number\") {", "    return \"number\";", "  }", "  if (typeof value === \"boolean\") {", "    return \"boolean\";", "  }", "  if (Array.isArray(value)) {", "    return \"list\";", "  }", "  if (value !== null && typeof value === \"object\") {", "    return \"map\";", "  }", "  return \"other\";", "}", ""), true, "");
     return 0;
 }
-function $file_init_42() {
+function $file_init_44() {
     emit_js_host_function_add("value_to_text", core_list__of("function value_to_text(value = 0) {", "  if (typeof value === \"string\") {", "    return value;", "  }", "  if (typeof value === \"number\") {", "    return number_to_text(value);", "  }", "  if (typeof value === \"boolean\") {", "    return value ? \"true\" : \"false\";", "  }", "  if (value !== null && typeof value === \"object\") {", "    return json_text(value);", "  }", "  return \"0\";", "}", ""), false, "");
     return 0;
 }
-function $file_init_43() {
+function $file_init_45() {
     emit_js_host_function_add("io_read_all", core_list__of("function io_read_all() {", "  return process.getBuiltinModule(\"node:fs\").readFileSync(0, \"utf8\");", "}", ""), true, "");
     emit_js_host_function_add("io_read_bytes", core_list__of("function io_read_bytes(count = 0) {", "  if (typeof count !== \"number\" || !Number.isInteger(count) || count <= 0) {", "    return [];", "  }", "  const fs = process.getBuiltinModule(\"node:fs\");", "  const buffer = Buffer.alloc(count);", "  const read = fs.readSync(0, buffer, 0, count, null);", "  return Array.from(buffer.subarray(0, read));", "}", ""), true, "");
     emit_js_host_function_add("io_read_line", core_list__of("function io_read_line() {", "  const fs = process.getBuiltinModule(\"node:fs\");", "  const buffer = Buffer.alloc(1);", "  const bytes = [];", "  while (true) {", "    const count = fs.readSync(0, buffer, 0, 1, null);", "    if (count === 0 || buffer[0] === 10) {", "      break;", "    }", "    bytes.push(buffer[0]);", "  }", "  if (bytes.length > 0 && bytes[bytes.length - 1] === 13) {", "    bytes.pop();", "  }", "  return Buffer.from(bytes).toString(\"utf8\");", "}", ""), true, "");
@@ -8279,14 +8686,14 @@ function $file_init_43() {
     emit_js_host_function_add("io_write_error", core_list__of("function io_write_error(...values) {", "  function compareText(left, right) {", "    let a = 0, b = 0;", "    while (a < left.length && b < right.length) {", "      const x = left.codePointAt(a), y = right.codePointAt(b);", "      if (x !== y) {", "        return x < y ? -1 : 1;", "      }", "      a += x > 65535 ? 2 : 1;", "      b += y > 65535 ? 2 : 1;", "    }", "    return a < left.length ? 1 : b < right.length ? -1 : 0;", "  }", "  function encode(value, depth, seen) {", "    if (depth > 128) throw 0;", "    if (typeof value === \"string\") return JSON.stringify(value);", "    if (typeof value === \"number\") return Number.isSafeInteger(value) ? String(value) : \"null\";", "    if (typeof value === \"boolean\") return value ? \"true\" : \"false\";", "    if (value === null || value === undefined) return \"null\";", "    if (typeof value !== \"object\" || seen.has(value)) throw 0;", "    seen.add(value);", "    let output;", "    if (Array.isArray(value)) {", "      const parts = [];", "      for (let i = 0; i < value.length; i++) {", "        parts.push(i in value ? encode(value[i], depth + 1, seen) : \"null\");", "      }", "      output = \"[\" + parts.join(\",\") + \"]\";", "    } else {", "      const parts = [];", "      const keys = Object.keys(value).sort(compareText);", "      for (const key of keys) {", "        parts.push(JSON.stringify(key) + \":\" + encode(value[key], depth + 1, seen));", "      }", "      output = \"{\" + parts.join(\",\") + \"}\";", "    }", "    seen.delete(value);", "    return output;", "  }", "  function display(value) {", "    if (typeof value === \"string\") {", "      return value;", "    }", "    if (typeof value === \"number\") {", "      return Number.isSafeInteger(value) ? String(value) : \"\";", "    }", "    if (typeof value === \"boolean\") {", "      return value ? \"true\" : \"false\";", "    }", "    if (Array.isArray(value) || (value !== null && typeof value === \"object\")) {", "      try {", "        return encode(value, 0, new Set());", "      } catch {", "        return \"\";", "      }", "    }", "    return \"0\";", "  }", "  let text = \"\";", "  for (const value of values) {", "    text += display(value);", "  }", "  process.getBuiltinModule(\"node:fs\").writeSync(2, Buffer.from(text, \"utf8\"));", "  return 0;", "}", ""), true, "");
     return 0;
 }
-function $file_init_44() {
+function $file_init_46() {
     emit_js_host_function_add("file_read", core_list__of("function file_read(path = 0) {", "  return process.getBuiltinModule(\"node:fs\").readFileSync(path, \"utf8\");", "}", ""), true, "");
     emit_js_host_function_add("file_read_bytes", core_list__of("function file_read_bytes(path = 0) {", "  return Array.from(process.getBuiltinModule(\"node:fs\").readFileSync(path));", "}", ""), true, "");
     emit_js_host_function_add("file_write", core_list__of("function file_write(path = 0, text = 0) {", "  process.getBuiltinModule(\"node:fs\").writeFileSync(path, text, \"utf8\");", "  return 0;", "}", ""), true, "");
     emit_js_host_function_add("file_write_bytes", core_list__of("function file_write_bytes(path = 0, bytes = 0) {", "  const values = Array.isArray(bytes) ?", "      bytes.map(value => typeof value === \"number\" && Number.isInteger(value) ? value & 255 : 0) :", "      [];", "  process.getBuiltinModule(\"node:fs\").writeFileSync(path, Buffer.from(values));", "  return 0;", "}", ""), true, "");
     return 0;
 }
-function $file_init_45() {
+function $file_init_47() {
     emit_js_host_function_add("directory_create", core_list__of("function directory_create(path = 0) {", "  process.getBuiltinModule(\"node:fs\").mkdirSync(path, {recursive: true});", "  return 0;", "}", ""), true, "");
     emit_js_host_function_add("directory_list", core_list__of("function directory_list(path = 0) {", "  const fs = process.getBuiltinModule(\"node:fs\");", "  try {", "    return fs.readdirSync(path).sort((a, b) => { const x = Array.from(a, c => c.codePointAt(0)), y = Array.from(b, c => c.codePointAt(0)); for (let i = 0; i < Math.min(x.length, y.length); i++) { if (x[i] !== y[i]) return x[i] - y[i]; } return x.length - y.length; });", "  } catch {", "    return [];", "  }", "}", ""), true, "");
     emit_js_host_function_add("path_copy", core_list__of("function path_copy(from = 0, to = 0) {", "  process.getBuiltinModule(\"node:fs\").cpSync(", "      from, to, {recursive: true, force: true, dereference: true});", "  return 0;", "}", ""), true, "");
@@ -8297,7 +8704,7 @@ function $file_init_45() {
     emit_js_host_function_add("path_temp_directory", core_list__of("function path_temp_directory() {", "  const fs = process.getBuiltinModule(\"node:fs\");", "  const os = process.getBuiltinModule(\"node:os\");", "  return fs.mkdtempSync(os.tmpdir() + \"/mini-\");", "}", ""), true, "");
     return 0;
 }
-function $file_init_46() {
+function $file_init_48() {
     emit_js_host_function_add("process_env", core_list__of("function process_env(name = 0) {", "  return process.env[name] ?? \"\";", "}", ""), true, "");
     emit_js_host_function_add("process_exec_path", core_list__of("function process_exec_path() {", "  return process.execPath;", "}", ""), true, "");
     emit_js_host_function_add("process_exit", core_list__of("function process_exit(status = 0) {", "  process.exit(status);", "  return 0;", "}", ""), true, "");
@@ -8306,22 +8713,20 @@ function $file_init_46() {
     emit_js_host_function_add("process_spawn", core_list__of("function process_spawn(options = 0) {", "  const output = {__proto__: null, status: 1, signal: \"\", stdout: [], stderr: [], error: \"\"};", "  const child = process.getBuiltinModule(\"node:child_process\");", "  const settings = options !== null && typeof options === \"object\" ? options : {};", "  const command = typeof settings.command === \"string\" ? settings.command : \"\";", "  const args = Array.isArray(settings.arguments) ? settings.arguments.map(String) : [];", "  const mode = settings.mode === \"inherit\" ? \"inherit\" : \"capture\";", "  const directory = typeof settings.directory === \"string\" && settings.directory !== \"\" ?", "      settings.directory :", "      undefined;", "  const timeout =", "      typeof settings.timeout === \"number\" && settings.timeout > 0 ? settings.timeout : undefined;", "  const input = Array.isArray(settings.input) ?", "      Buffer.from(settings.input.map(", "          value => typeof value === \"number\" && Number.isInteger(value) ? value & 255 : 0)) :", "      undefined;", "  const result = child.spawnSync(command, args, {", "    cwd: directory,", "    stdio: mode === \"inherit\" ? \"inherit\" : \"pipe\",", "    input: mode === \"inherit\" ? undefined : input,", "    timeout,", "    maxBuffer: 64 * 1024 * 1024,", "  });", "  if (result.error) {", "    output.error = String(result.error.message);", "  }", "  if (result.status !== null) {", "    output.status = result.status;", "  }", "  if (typeof result.signal === \"string\") {", "    output.signal = result.signal;", "  }", "  if (mode !== \"inherit\") {", "    output.stdout = result.stdout ? Array.from(result.stdout) : [];", "    output.stderr = result.stderr ? Array.from(result.stderr) : [];", "  }", "  return output;", "}", ""), true, "");
     return 0;
 }
-function $file_init_47() {
+function $file_init_49() {
     emit_js_host_function_add("host_ext_call", core_list__of("function host_ext_call(name = 0, args = 0) {", "  const fn = typeof globalThis.__mini_ext_call === \"function\" ? globalThis.__mini_ext_call : null;", "  if (!fn) {", "    return { ok: false, error: \"unknown host function: \" + String(name) };", "  }", "  try {", "    const value = fn(name, Array.isArray(args) ? args : []);", "    return { ok: true, value: value === undefined ? 0 : value };", "  } catch (err) {", "    return { ok: false, error: err && err.message ? String(err.message) : String(err) };", "  }", "}", ""), true, "");
     return 0;
 }
-function $file_init_48() {
+function $file_init_50() {
     emit_js_bind_all_modules();
     return 0;
 }
-function $file_init_53() {
+function $file_init_55() {
     main(process.argv.slice(2));
     return 0;
 }
 function $mini_main() {
-    $file_init_28();
-    $file_init_33();
-    $file_init_34();
+    $file_init_30();
     $file_init_35();
     $file_init_36();
     $file_init_37();
@@ -8336,6 +8741,8 @@ function $mini_main() {
     $file_init_46();
     $file_init_47();
     $file_init_48();
-    $file_init_53();
+    $file_init_49();
+    $file_init_50();
+    $file_init_55();
 }
 $mini_main();
