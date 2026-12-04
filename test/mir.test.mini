@@ -9,6 +9,9 @@ import "compiler/modules";
 import "compiler/check";
 import "compiler/mir";
 import "compiler/lower";
+import "compiler/opt";
+import "compiler/bytecode";
+import "compiler/vm";
 
 fn fail_test(msg) {
     io_write_error("FAIL: " + msg + "\n");
@@ -107,6 +110,57 @@ fn main() {
     formatted := mir_format(ir);
     assert_true(text_find(formatted, "fn check_loop(n)") >= 0, "mir_format renders function");
     assert_true(text_find(formatted, "break_unless") >= 0, "mir_format renders while prelude");
+
+    // 4. Stage S2: MiniIR semantic optimizer (constant folding, DCE, dead-branch, temp folding).
+    opt_sources := map_new();
+    map_set(
+        opt_sources,
+        "opt_case.mini",
+        "fn calc(x) {\n    a := 10 + 20 - 5;\n    s := \"hi\" + \" \" + \"mini\";\n    if false {\n        return 999;\n    }\n    if true {\n        while false {\n            a = a + 1;\n        }\n        return a + x;\n    }\n    dead := 1234;\n    return dead;\n}\nres := calc(17);\n"
+    );
+    opt_loaded := modules_load("opt_case.mini", opt_sources, opts);
+    assert_true(map_get(opt_loaded, "ok"), "opt_case load ok");
+    opt_checked := check_program(map_get(opt_loaded, "program"), map_new());
+    opt_pre := lower_program(map_get(opt_checked, "checked"), map_new());
+    opt_post := mir_optimize(opt_pre);
+    assert_true(map_get(mir_validate(opt_post), "ok"), "mir_optimize output validates");
+    opt_fmt := mir_format(opt_post);
+    assert_true(text_find(opt_fmt, "25") >= 0, "10 + 20 - 5 folded to 25");
+    assert_true(text_find(opt_fmt, "\"hi mini\"") >= 0, "constant text folded");
+    assert_true(text_find(opt_fmt, "999") < 0, "dead if-false branch pruned");
+    assert_true(text_find(opt_fmt, "1234") < 0, "post-return dead code pruned");
+    assert_true(text_find(opt_fmt, "while") < 0, "dead while-false loop pruned");
+
+    // 5. Differential execution parity (pre-opt vs post-opt) including side-effecting call order f(a(), b()).
+    eval_sources := map_new();
+    map_set(
+        eval_sources,
+        "eval_order.mini",
+        "log := \"\";\nfn step(tag, val) {\n    log = log + tag;\n    return val;\n}\nfn combine(x, y) {\n    return x + y;\n}\nr := combine(step(\"A\", 10), step(\"B\", 32));\n"
+    );
+    eval_loaded := modules_load("eval_order.mini", eval_sources, opts);
+    assert_true(map_get(eval_loaded, "ok"), "eval_order load ok");
+    eval_checked := check_program(map_get(eval_loaded, "program"), map_new());
+    eval_pre := lower_program(map_get(eval_checked, "checked"), map_new());
+    eval_post := mir_optimize(eval_pre);
+    vm_pre := minivm_init(minicode_compile(eval_pre), list_new(), map_new());
+    minivm_run_budgeted(vm_pre, -1, 0);
+    vm_post := minivm_init(minicode_compile(eval_post), list_new(), map_new());
+    minivm_run_budgeted(vm_post, -1, 0);
+    assert_true(list_get(map_get(vm_pre, "globals"), 0) == "AB", "pre-opt eval order AB");
+    assert_true(list_get(map_get(vm_post, "globals"), 0) == "AB", "post-opt eval order preserved AB");
+    assert_true(list_get(map_get(vm_post, "globals"), 1) == 42, "post-opt result preserved 42");
+
+    // 6. Faulting non-boolean condition (if 1) must NOT be folded away.
+    fault_sources := map_new();
+    map_set(fault_sources, "fault.mini", "if 1 { x := 2; }\n");
+    fault_loaded := modules_load("fault.mini", fault_sources, opts);
+    fault_checked := check_program(map_get(fault_loaded, "program"), map_new());
+    fault_opt := mir_optimize(lower_program(map_get(fault_checked, "checked"), map_new()));
+    trap_opts := map_new();
+    map_set(trap_opts, "trap_errors", true);
+    fault_res := minivm_run_with_options(minicode_compile(fault_opt), list_new(), trap_opts);
+    assert_true(map_get(fault_res, "ok") == false && map_get(fault_res, "reason") == "error", "if 1 fault preserved");
     return 0;
 }
 
