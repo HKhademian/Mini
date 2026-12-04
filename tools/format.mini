@@ -1,13 +1,17 @@
 #!/usr/bin/env node
+file := import "core/file";
 io := import "core/io";
 list := import "core/list";
-text := import "core/text";
-file := import "core/file";
 fpath := import "core/path";
+process := import "core/process";
+text := import "core/text";
 diag := import "mini/compiler/diagnostic";
 format := import "mini/format";
+project_config := import "mini/project/config";
+config_type := import "mini/project/type/config";
 fmt_type := import "mini/type/format";
-process := import "core/process";
+
+USAGE := "usage: mini-format [--write | --check] [OPTIONS] PATH...";
 
 /// Report a command error and stop.
 fn fail(message) {
@@ -16,44 +20,44 @@ fn fail(message) {
     return 0;
 }
 
-/// Validate arguments, format the selected source, and apply the selected mode.
-fn main(args) {
-    mode := "stdout";
-    has_path := false;
-    path := "";
-    position := 0;
-    while position < list.length(args) {
-        arg := list.get(args, position);
-        if arg == "--write" || arg == "--check" {
-            if mode != "stdout" {
-                fail("usage: mini-format [--write | --check] SOURCE.mini");
-            }
-            if arg == "--write" {
-                mode = "write";
-            } else {
-                mode = "check";
-            }
-        } else {
-            if has_path {
-                fail("usage: mini-format [--write | --check] SOURCE.mini");
-            }
-            has_path = true;
-            path = arg;
+/// Return whether a directory entry name or relative path should be skipped during recursive formatting.
+fn is_excluded(name, full_path, excludes) {
+    if text.starts_with(name, ".") {
+        return true;
+    }
+    norm_full := text.replace(full_path, "\\", "/");
+    i := 0;
+    while i < list.length(excludes) {
+        ex := text.replace(list.get(excludes, i), "\\", "/");
+        if name == ex || norm_full == ex || text.ends_with(norm_full, "/" + ex) {
+            return true;
         }
-        position = position + 1;
+        i = i + 1;
     }
-    if !has_path {
-        fail("usage: mini-format [--write | --check] SOURCE.mini");
+    return false;
+}
+
+/// Recursively collect `.mini` files under `dir` in deterministic sorted order.
+fn collect_dir_files(dir, excludes, out) {
+    entries := list.sorted_text(fpath.directory_list(dir));
+    i := 0;
+    while i < list.length(entries) {
+        name := list.get(entries, i);
+        full := fpath.join(dir, name);
+        if fpath.is_directory(full) {
+            if !is_excluded(name, full, excludes) {
+                collect_dir_files(full, excludes, out);
+            }
+        } else if text.ends_with(name, ".mini") {
+            list.push_back(out, full);
+        }
+        i = i + 1;
     }
-    if mode == "write" && path == "-" {
-        fail("--write does not accept stdin");
-    }
-    if path != "-" && !fpath.is_exists(path) {
-        fail("cannot read " + path);
-    }
-    if path != "-" && !text.ends_with(path, ".mini") {
-        fail("mini source must use .mini");
-    }
+    return 0;
+}
+
+/// Format one file in `--check`, `--write`, or stdout mode. Returns 0 if clean/written, 1 if check failed.
+fn format_one(path, mode, opts) {
     name := path;
     source := "";
     if path == "-" {
@@ -62,7 +66,7 @@ fn main(args) {
     } else {
         source = file.read(path);
     }
-    formatted_res := format.format_source(source, name);
+    formatted_res := format.format_source_opts(source, name, opts);
     if !fmt_type.is_ok(formatted_res) {
         io.write_error(diag.diag_format_all(fmt_type.get_diagnostics(formatted_res)));
         process.exit(1);
@@ -70,7 +74,8 @@ fn main(args) {
     formatted := fmt_type.get_text(formatted_res);
     if mode == "check" {
         if formatted != source {
-            fail(name + ": not formatted");
+            io.write_error(name + ": not formatted\n");
+            return 1;
         }
         return 0;
     }
@@ -81,6 +86,105 @@ fn main(args) {
         return 0;
     }
     io.write(formatted);
+    return 0;
+}
+
+/// Validate arguments, load optional mini.json format config, and format target files or directories.
+fn main(args) {
+    mode := "stdout";
+    project_dir := "";
+    cli_fmt := config_type.new_format_config();
+    targets := list.new();
+    position := 0;
+    while position < list.length(args) {
+        arg := list.get(args, position);
+        if arg == "--write" || arg == "--check" {
+            if mode != "stdout" {
+                fail(USAGE);
+            }
+            if arg == "--write" {
+                mode = "write";
+            } else {
+                mode = "check";
+            }
+            position = position + 1;
+        } else if arg == "--project" || text.starts_with(arg, "--project=") {
+            if arg == "--project" {
+                if position + 1 >= list.length(args) {
+                    fail("--project requires a directory");
+                }
+                project_dir = list.get(args, position + 1);
+                position = position + 2;
+            } else {
+                project_dir = text.slice(arg, text.length("--project="), text.length(arg));
+                position = position + 1;
+            }
+        } else {
+            hit := project_config.project_parse_format_flag(args, position, cli_fmt);
+            if config_type.is_matched(hit) {
+                if config_type.get_error(hit) != "" {
+                    fail(config_type.get_error(hit));
+                }
+                position = position + config_type.get_advance(hit);
+            } else if arg != "-" && text.starts_with(arg, "-") {
+                fail("unknown option: " + arg + "\n" + USAGE);
+            } else {
+                list.push_back(targets, arg);
+                position = position + 1;
+            }
+        }
+    }
+    if list.length(targets) == 0 {
+        fail(USAGE);
+    }
+    first_target := list.get(targets, 0);
+    probe := first_target;
+    if probe == "-" {
+        probe = "";
+    }
+    disc_dir := project_config.project_discover_dir(project_dir, probe);
+    manifest := project_config.project_load_manifest(disc_dir);
+    if !config_type.is_ok(manifest) {
+        fail(config_type.get_error(manifest));
+    }
+    opts := project_config.project_apply_format_opts(config_type.get_format(manifest), cli_fmt);
+    excludes := config_type.get_exclude(opts);
+    files := list.new();
+    has_dir := false;
+    ti := 0;
+    while ti < list.length(targets) {
+        target := list.get(targets, ti);
+        if target == "-" {
+            if mode == "write" {
+                fail("--write does not accept stdin");
+            }
+            list.push_back(files, "-");
+        } else if !fpath.is_exists(target) {
+            fail("cannot read " + target);
+        } else if fpath.is_directory(target) {
+            has_dir = true;
+            collect_dir_files(target, excludes, files);
+        } else if !text.ends_with(target, ".mini") {
+            fail("mini source must use .mini");
+        } else {
+            list.push_back(files, target);
+        }
+        ti = ti + 1;
+    }
+    if mode == "stdout" && (has_dir || list.length(files) != 1) {
+        fail(
+            "stdout mode requires a single file or '-'; use --write or --check for directories or multiple files"
+        );
+    }
+    unformatted := 0;
+    fi := 0;
+    while fi < list.length(files) {
+        unformatted = unformatted + format_one(list.get(files, fi), mode, opts);
+        fi = fi + 1;
+    }
+    if unformatted > 0 {
+        process.exit(1);
+    }
     return 0;
 }
 

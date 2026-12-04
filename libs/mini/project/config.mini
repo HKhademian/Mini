@@ -9,8 +9,8 @@ path := import "core/path";
 process := import "core/process";
 text := import "core/text";
 value := import "core/value";
-project := import "./repo";
 result := import "util/result";
+project := import "./repo";
 config_type := import "./type/config";
 
 /// Resolve the Mini standard library root directory in priority order:
@@ -78,18 +78,27 @@ fn project_discover_dir(project_dir, source_path) {
     if project_dir != "" {
         return path.normalize(project_dir);
     }
+    if source_path != "" {
+        cur := path.normalize(source_path);
+        if !path.is_directory(cur) {
+            cur = path.parent(cur);
+        }
+        depth := 0;
+        while cur != "" && depth < 16 {
+            if path.is_file(path.join(cur, "mini.json")) {
+                return cur;
+            }
+            next := path.parent(cur);
+            if next == cur {
+                depth = 16;
+            } else {
+                cur = next;
+                depth = depth + 1;
+            }
+        }
+    }
     if path.is_file("mini.json") {
         return ".";
-    }
-    if source_path != "" {
-        parent := path.parent(path.normalize(source_path));
-        if parent != "" && path.is_file(path.join(parent, "mini.json")) {
-            return parent;
-        }
-        grand := path.parent(parent);
-        if grand != "" && path.is_file(path.join(grand, "mini.json")) {
-            return grand;
-        }
     }
     return "";
 }
@@ -119,6 +128,51 @@ fn parse_manifest_lint(raw_lint) {
         config_type.set_sorted_imports(lint, map.get(raw_lint, config_type.KEY_SORTED_IMPORTS));
     }
     return lint;
+}
+
+/// Return whether an import placement mode string is valid.
+fn is_valid_imports_mode(mode) {
+    return mode == config_type.IMPORTS_PRESERVE || mode == config_type.IMPORTS_TOP
+        || mode == config_type.IMPORTS_BOTTOM;
+}
+
+/// Extract the optional `format` section from raw parsed `mini.json` data.
+fn parse_manifest_format(raw_fmt) {
+    fmt := config_type.new_format_config();
+    if map.has(raw_fmt, config_type.KEY_IMPORTS)
+        && value.is_text(map.get(raw_fmt, config_type.KEY_IMPORTS))
+        && is_valid_imports_mode(map.get(raw_fmt, config_type.KEY_IMPORTS)) {
+        config_type.set_imports(fmt, map.get(raw_fmt, config_type.KEY_IMPORTS));
+    }
+    if map.has(raw_fmt, config_type.KEY_SORT_IMPORTS)
+        && value.is_boolean(map.get(raw_fmt, config_type.KEY_SORT_IMPORTS)) {
+        config_type.set_sort_imports(fmt, map.get(raw_fmt, config_type.KEY_SORT_IMPORTS));
+    }
+    if map.has(raw_fmt, config_type.KEY_LINE_WIDTH)
+        && value.is_number(map.get(raw_fmt, config_type.KEY_LINE_WIDTH))
+        && map.get(raw_fmt, config_type.KEY_LINE_WIDTH) > 0 {
+        config_type.set_line_width(fmt, map.get(raw_fmt, config_type.KEY_LINE_WIDTH));
+    }
+    if map.has(raw_fmt, config_type.KEY_INDENT_WIDTH)
+        && value.is_number(map.get(raw_fmt, config_type.KEY_INDENT_WIDTH))
+        && map.get(raw_fmt, config_type.KEY_INDENT_WIDTH) > 0 {
+        config_type.set_indent_width(fmt, map.get(raw_fmt, config_type.KEY_INDENT_WIDTH));
+    }
+    if map.has(raw_fmt, config_type.KEY_EXCLUDE)
+        && value.is_list(map.get(raw_fmt, config_type.KEY_EXCLUDE)) {
+        raw_ex := map.get(raw_fmt, config_type.KEY_EXCLUDE);
+        ex := list.new();
+        i := 0;
+        while i < list.length(raw_ex) {
+            item := list.get(raw_ex, i);
+            if value.is_text(item) && item != "" {
+                list.push_back(ex, item);
+            }
+            i = i + 1;
+        }
+        config_type.set_exclude(fmt, ex);
+    }
+    return fmt;
 }
 
 /// Load an optional `mini.json` manifest from `project_dir`.
@@ -152,7 +206,10 @@ fn project_load_manifest(project_dir) {
         config_type.set_name(out, map.get(data, config_type.KEY_NAME));
     }
     if map.has(data, config_type.KEY_ENTRY) && value.is_text(map.get(data, config_type.KEY_ENTRY)) {
-        config_type.set_entry(out, project_resolve_rel(project_dir, map.get(data, config_type.KEY_ENTRY)));
+        config_type.set_entry(
+            out,
+            project_resolve_rel(project_dir, map.get(data, config_type.KEY_ENTRY))
+        );
     }
     if map.has(data, config_type.KEY_TARGET) && value.is_text(map.get(data, config_type.KEY_TARGET)) {
         config_type.set_target(out, map.get(data, config_type.KEY_TARGET));
@@ -187,6 +244,9 @@ fn project_load_manifest(project_dir) {
     }
     if map.has(data, config_type.KEY_LINT) && value.is_map(map.get(data, config_type.KEY_LINT)) {
         config_type.set_lint(out, parse_manifest_lint(map.get(data, config_type.KEY_LINT)));
+    }
+    if map.has(data, config_type.KEY_FORMAT) && value.is_map(map.get(data, config_type.KEY_FORMAT)) {
+        config_type.set_format(out, parse_manifest_format(map.get(data, config_type.KEY_FORMAT)));
     }
     return out;
 }
@@ -324,6 +384,191 @@ fn project_parse_lint_flag(args, index, lint_cfg) {
             return out;
         }
         ki = ki + 1;
+    }
+    return out;
+}
+
+/// Return default formatter configuration values.
+fn project_default_format_config() {
+    fmt := config_type.new_format_config();
+    config_type.set_imports(fmt, config_type.IMPORTS_PRESERVE);
+    config_type.set_sort_imports(fmt, true);
+    config_type.set_line_width(fmt, 100);
+    config_type.set_indent_width(fmt, 4);
+    config_type.set_exclude(fmt, list.of(".git", "node_modules", "dist", ".cache", "build", "out"));
+    return fmt;
+}
+
+/// Append unique strings from `extra` into `target`.
+fn append_unique_strings(target, extra) {
+    i := 0;
+    while i < list.length(extra) {
+        item := list.get(extra, i);
+        found := false;
+        j := 0;
+        while j < list.length(target) && !found {
+            if list.get(target, j) == item {
+                found = true;
+            }
+            j = j + 1;
+        }
+        if !found {
+            list.push_back(target, item);
+        }
+        i = i + 1;
+    }
+    return target;
+}
+
+/// Merge formatter config with precedence: cli_fmt > manifest_fmt > defaults.
+fn project_apply_format_opts(manifest_fmt, cli_fmt) {
+    out := project_default_format_config();
+    if value.is_map(manifest_fmt) {
+        if config_type.has_imports(manifest_fmt) {
+            config_type.set_imports(out, config_type.get_imports(manifest_fmt));
+        }
+        if config_type.has_sort_imports(manifest_fmt) {
+            config_type.set_sort_imports(out, config_type.is_sort_imports(manifest_fmt));
+        }
+        if config_type.has_line_width(manifest_fmt) {
+            config_type.set_line_width(out, config_type.get_line_width(manifest_fmt));
+        }
+        if config_type.has_indent_width(manifest_fmt) {
+            config_type.set_indent_width(out, config_type.get_indent_width(manifest_fmt));
+        }
+        if config_type.has_exclude(manifest_fmt) {
+            append_unique_strings(
+                config_type.get_exclude(out),
+                config_type.get_exclude(manifest_fmt)
+            );
+        }
+    }
+    if value.is_map(cli_fmt) {
+        if config_type.has_imports(cli_fmt) {
+            config_type.set_imports(out, config_type.get_imports(cli_fmt));
+        }
+        if config_type.has_sort_imports(cli_fmt) {
+            config_type.set_sort_imports(out, config_type.is_sort_imports(cli_fmt));
+        }
+        if config_type.has_line_width(cli_fmt) {
+            config_type.set_line_width(out, config_type.get_line_width(cli_fmt));
+        }
+        if config_type.has_indent_width(cli_fmt) {
+            config_type.set_indent_width(out, config_type.get_indent_width(cli_fmt));
+        }
+        if config_type.has_exclude(cli_fmt) {
+            append_unique_strings(config_type.get_exclude(out), config_type.get_exclude(cli_fmt));
+        }
+    }
+    return out;
+}
+
+/// Try to parse one CLI format flag starting at args[index] into fmt_cfg.
+/// Returns {matched, advance, error}.
+fn project_parse_format_flag(args, index, fmt_cfg) {
+    arg := list.get(args, index);
+    out := config_type.new_flag_hit();
+    if arg == config_type.FLAG_SORT_IMPORTS {
+        config_type.set_sort_imports(fmt_cfg, true);
+        config_type.set_matched(out, true);
+        config_type.set_advance(out, 1);
+        return out;
+    }
+    if arg == config_type.FLAG_NO_SORT_IMPORTS {
+        config_type.set_sort_imports(fmt_cfg, false);
+        config_type.set_matched(out, true);
+        config_type.set_advance(out, 1);
+        return out;
+    }
+    if arg == config_type.FLAG_IMPORTS || text.starts_with(arg, config_type.FLAG_IMPORTS_EQ) {
+        config_type.set_matched(out, true);
+        raw := "";
+        adv := 0;
+        if arg == config_type.FLAG_IMPORTS {
+            if index + 1 < list.length(args) {
+                raw = list.get(args, index + 1);
+                adv = 2;
+            }
+        } else {
+            raw = text.slice(arg, text.length(config_type.FLAG_IMPORTS_EQ), text.length(arg));
+            adv = 1;
+        }
+        if adv == 0 || !is_valid_imports_mode(raw) {
+            config_type.set_error(out, "--imports requires one of: preserve, top, bottom");
+            return out;
+        }
+        config_type.set_imports(fmt_cfg, raw);
+        config_type.set_advance(out, adv);
+        return out;
+    }
+    if arg == config_type.FLAG_LINE_WIDTH || text.starts_with(arg, config_type.FLAG_LINE_WIDTH_EQ) {
+        config_type.set_matched(out, true);
+        raw := "";
+        adv := 0;
+        if arg == config_type.FLAG_LINE_WIDTH {
+            if index + 1 < list.length(args) {
+                raw = list.get(args, index + 1);
+                adv = 2;
+            }
+        } else {
+            raw = text.slice(arg, text.length(config_type.FLAG_LINE_WIDTH_EQ), text.length(arg));
+            adv = 1;
+        }
+        if adv == 0 || !number.is_uint(raw) || number.from_text(raw) <= 0 {
+            config_type.set_error(out, "--line-width requires a positive integer");
+            return out;
+        }
+        config_type.set_line_width(fmt_cfg, number.from_text(raw));
+        config_type.set_advance(out, adv);
+        return out;
+    }
+    if arg == config_type.FLAG_INDENT_WIDTH || text.starts_with(arg, config_type.FLAG_INDENT_WIDTH_EQ) {
+        config_type.set_matched(out, true);
+        raw := "";
+        adv := 0;
+        if arg == config_type.FLAG_INDENT_WIDTH {
+            if index + 1 < list.length(args) {
+                raw = list.get(args, index + 1);
+                adv = 2;
+            }
+        } else {
+            raw = text.slice(arg, text.length(config_type.FLAG_INDENT_WIDTH_EQ), text.length(arg));
+            adv = 1;
+        }
+        if adv == 0 || !number.is_uint(raw) || number.from_text(raw) <= 0 {
+            config_type.set_error(out, "--indent-width requires a positive integer");
+            return out;
+        }
+        config_type.set_indent_width(fmt_cfg, number.from_text(raw));
+        config_type.set_advance(out, adv);
+        return out;
+    }
+    if arg == config_type.FLAG_EXCLUDE || text.starts_with(arg, config_type.FLAG_EXCLUDE_EQ) {
+        config_type.set_matched(out, true);
+        raw := "";
+        adv := 0;
+        if arg == config_type.FLAG_EXCLUDE {
+            if index + 1 < list.length(args) {
+                raw = list.get(args, index + 1);
+                adv = 2;
+            }
+        } else {
+            raw = text.slice(arg, text.length(config_type.FLAG_EXCLUDE_EQ), text.length(arg));
+            adv = 1;
+        }
+        if adv == 0 || raw == "" {
+            config_type.set_error(out, "--exclude requires a directory name or path");
+            return out;
+        }
+        ex := list.new();
+        if config_type.has_exclude(fmt_cfg) {
+            ex = config_type.get_exclude(fmt_cfg);
+        } else {
+            config_type.set_exclude(fmt_cfg, ex);
+        }
+        list.push_back(ex, raw);
+        config_type.set_advance(out, adv);
+        return out;
     }
     return out;
 }

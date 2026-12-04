@@ -4,10 +4,11 @@
 /// `--write` replaces a file only after successful formatting; `--check`
 /// reports noncanonical input without writing.
 
-number := import "core/number";
-map := import "core/map";
-str := import "core/text";
 list := import "core/list";
+map := import "core/map";
+number := import "core/number";
+str := import "core/text";
+value := import "core/value";
 diag := import "mini/compiler/diagnostic";
 lexer := import "mini/compiler/lexer";
 lint := import "mini/compiler/lint";
@@ -16,6 +17,7 @@ lexer_type := import "mini/compiler/type/lexer";
 parser_type := import "mini/compiler/type/parser";
 symbols := import "mini/compiler/type/symbols";
 token_type := import "mini/compiler/type/token";
+config_type := import "mini/project/type/config";
 fmt_type := import "./type/format";
 
 MAX_LINE_WIDTH := 100;
@@ -82,7 +84,8 @@ fn format_sort_imports(lines) {
                     list.push_back(run, next);
                     had_trailing_blank = false;
                     j = j + 1;
-                } else if next == "" && j + 1 < n && format_import_line_key(list.get(lines, j + 1)) != "" {
+                } else if next == "" && j + 1 < n && format_import_line_key(list.get(lines, j + 1))
+                    != "" {
                     j = j + 1;
                 } else {
                     if next == "" {
@@ -105,14 +108,162 @@ fn format_sort_imports(lines) {
     return out;
 }
 
+/// Remove leading/trailing empty lines and collapse consecutive empty lines in `lines`.
+fn format_clean_blanks(lines) {
+    out := list.new();
+    n := list.length(lines);
+    end := n;
+    while end > 0 && list.get(lines, end - 1) == "" {
+        end = end - 1;
+    }
+    i := 0;
+    while i < end && list.get(lines, i) == "" {
+        i = i + 1;
+    }
+    while i < end {
+        line := list.get(lines, i);
+        if line == "" {
+            if list.length(out) > 0 && list.get(out, list.length(out) - 1) != "" {
+                list.push_back(out, "");
+            }
+        } else {
+            list.push_back(out, line);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+/// Find the end index (exclusive) of a leading file-header comment block.
+/// Comments touching the first code line with no blank separator stay attached to that declaration.
+fn format_file_header_end(lines) {
+    n := list.length(lines);
+    i := 0;
+    while i < n && str.starts_with(list.get(lines, i), "//") {
+        i = i + 1;
+    }
+    if i == 0 {
+        return 0;
+    }
+    if i == n || list.get(lines, i) == "" {
+        return i;
+    }
+    return 0;
+}
+
+/// Find the start index of a trailing footer comment block at the end of `lines`.
+fn format_file_footer_start(lines) {
+    n := list.length(lines);
+    i := n;
+    while i > 0 && str.starts_with(list.get(lines, i - 1), "//") {
+        i = i - 1;
+    }
+    return i;
+}
+
+/// Organize top-level import lines according to `imports_mode` (`preserve`, `top`, `bottom`) and `sort_imports`.
+fn format_organize_imports(lines, imports_mode, sort_imports) {
+    if imports_mode == config_type.IMPORTS_PRESERVE {
+        if sort_imports {
+            return format_sort_imports(lines);
+        }
+        return lines;
+    }
+    imp_lines := list.new();
+    rest_raw := list.new();
+    i := 0;
+    while i < list.length(lines) {
+        line := list.get(lines, i);
+        if format_import_line_key(line) != "" {
+            list.push_back(imp_lines, line);
+        } else {
+            list.push_back(rest_raw, line);
+        }
+        i = i + 1;
+    }
+    if list.length(imp_lines) == 0 {
+        return lines;
+    }
+    ordered_imps := list.new();
+    if sort_imports {
+        emit_sorted_import_run(imp_lines, ordered_imps);
+    } else {
+        ordered_imps = imp_lines;
+    }
+    rest := format_clean_blanks(rest_raw);
+    out := list.new();
+    if imports_mode == config_type.IMPORTS_BOTTOM {
+        footer_start := format_file_footer_start(rest);
+        body_end := footer_start;
+        while body_end > 0 && list.get(rest, body_end - 1) == "" {
+            body_end = body_end - 1;
+        }
+        i = 0;
+        while i < body_end {
+            list.push_back(out, list.get(rest, i));
+            i = i + 1;
+        }
+        if list.length(out) > 0 {
+            list.push_back(out, "");
+        }
+        i = 0;
+        while i < list.length(ordered_imps) {
+            list.push_back(out, list.get(ordered_imps, i));
+            i = i + 1;
+        }
+        if footer_start < list.length(rest) {
+            list.push_back(out, "");
+            i = footer_start;
+            while i < list.length(rest) {
+                list.push_back(out, list.get(rest, i));
+                i = i + 1;
+            }
+        }
+        return out;
+    }
+    header_end := format_file_header_end(rest);
+    i = 0;
+    while i < header_end {
+        list.push_back(out, list.get(rest, i));
+        i = i + 1;
+    }
+    if header_end > 0 {
+        list.push_back(out, "");
+    }
+    i = 0;
+    while i < list.length(ordered_imps) {
+        list.push_back(out, list.get(ordered_imps, i));
+        i = i + 1;
+    }
+    body_start := header_end;
+    while body_start < list.length(rest) && list.get(rest, body_start) == "" {
+        body_start = body_start + 1;
+    }
+    if body_start < list.length(rest) {
+        list.push_back(out, "");
+        i = body_start;
+        while i < list.length(rest) {
+            list.push_back(out, list.get(rest, i));
+            i = i + 1;
+        }
+    }
+    return out;
+}
+
 /// Join completed output lines with LF and append one final newline.
-fn format_body(lines) {
-    sorted_lines := format_sort_imports(lines);
-    if list.length(sorted_lines) == 0 {
+fn format_body_opts(lines, imports_mode, sort_imports) {
+    organized := format_organize_imports(lines, imports_mode, sort_imports);
+    if list.length(organized) == 0 {
         return "";
     }
-    list.set(sorted_lines, list.length(sorted_lines), "");
-    return list.join("\n", sorted_lines);
+    out := list.copy(organized);
+    list.set(out, list.length(out), "");
+    return list.join("\n", out);
+}
+
+/// Join completed output lines with LF using default import ordering.
+fn format_body(lines) {
+    return format_body_opts(lines, config_type.IMPORTS_PRESERVE, true);
 }
 
 /// Return whether token is a word-like token for spacing.
@@ -162,7 +313,7 @@ fn format_newline(state) {
 /// Start a line with the current indentation when it is empty.
 fn format_start_line(state) {
     if fmt_type.get_current(state) == "" {
-        indentation := str.repeat(INDENT_UNIT, fmt_type.get_indentation(state));
+        indentation := str.repeat(fmt_type.get_indent_unit(state), fmt_type.get_indentation(state));
         extra := fmt_type.get_continuation_extra(state);
         if extra > 0 {
             indentation = indentation + str.repeat(" ", extra);
@@ -330,7 +481,7 @@ fn format_needs_space(state, token, unary) {
 }
 
 /// Mark calls whose flattened argument list exceeds the formatter's line width.
-fn format_vertical_calls(tokens) {
+fn format_vertical_calls(tokens, max_width) {
     calls := map.new();
     index := 0;
     while index < list.length(tokens) {
@@ -367,7 +518,7 @@ fn format_vertical_calls(tokens) {
                     }
                     cursor = cursor + 1;
                 }
-                if finished && (flat_length > MAX_LINE_WIDTH || source_break) {
+                if finished && (flat_length > max_width || source_break) {
                     map.set(calls, number.to_text(index), true);
                 }
             }
@@ -377,14 +528,27 @@ fn format_vertical_calls(tokens) {
     return calls;
 }
 
-/// Return a fresh formatter state for a token list.
-fn format_state(tokens) {
+/// Return a fresh formatter state for a token list with explicit line/indent widths.
+fn format_state_opts(tokens, line_width, indent_width) {
     shebang := "";
     first := list.get(tokens, 0);
     if token_type.is_kind(first, token_type.KIND_SHEBANG) {
         shebang = token_type.get_text(first);
     }
-    return fmt_type.new_state(tokens, format_vertical_calls(tokens), shebang);
+    indent_unit := str.repeat(" ", indent_width);
+    return fmt_type.new_state_opts(
+        tokens,
+        format_vertical_calls(tokens, line_width),
+        shebang,
+        line_width,
+        indent_width,
+        indent_unit
+    );
+}
+
+/// Return a fresh formatter state for a token list.
+fn format_state(tokens) {
+    return format_state_opts(tokens, MAX_LINE_WIDTH, INDENT_WIDTH);
 }
 
 /// Remember the last emitted token.
@@ -420,9 +584,11 @@ fn format_token(state, token) {
         && token_type.get_line(token) > token_type.get_line(fmt_type.get_previous_code(state))
         && (format_is_binary(text) || format_is_binary(previous));
     if fmt_type.line_has_tokens(state)
-        && (source_break || (projected_length > MAX_LINE_WIDTH && (previous == symbols.SYM_COMMA || format_is_binary(text)))) {
+        && (source_break
+        || (projected_length > fmt_type.get_line_width(state)
+        && (previous == symbols.SYM_COMMA || format_is_binary(text)))) {
         format_newline(state);
-        fmt_type.set_continuation_extra(state, INDENT_WIDTH);
+        fmt_type.set_continuation_extra(state, fmt_type.get_indent_width(state));
         format_start_line(state);
         needs_space = false;
     }
@@ -449,14 +615,15 @@ fn format_token(state, token) {
     return 0;
 }
 
-/// Emit a code token while preserving long calls as vertical argument lists.
-fn format_continuation_spaces(levels) {
-    return number.mul(levels, INDENT_WIDTH);
+/// Return continuation indentation width for nested vertical calls.
+fn format_continuation_spaces(levels, indent_width) {
+    return number.mul(levels, indent_width);
 }
 
 fn format_vertical_token(state, token, index) {
     text := token_type.get_text(token);
     depth := fmt_type.get_paren_depth(state);
+    indent_width := fmt_type.get_indent_width(state);
     key := number.to_text(depth);
     vertical := fmt_type.get_vertical_parens(state);
     if text == symbols.SYM_LPAREN {
@@ -469,19 +636,20 @@ fn format_vertical_token(state, token, index) {
         fmt_type.set_paren_depth(state, depth + 1);
         if is_vertical {
             format_newline(state);
-            fmt_type.set_continuation_extra(state, format_continuation_spaces(depth + 1));
+            fmt_type.set_continuation_extra(state, format_continuation_spaces(depth + 1,
+                indent_width));
         }
         return 0;
     }
     if text == symbols.SYM_COMMA && depth > 0 && map.get(vertical, number.to_text(depth - 1)) == true {
         format_token(state, token);
         format_newline(state);
-        fmt_type.set_continuation_extra(state, format_continuation_spaces(depth));
+        fmt_type.set_continuation_extra(state, format_continuation_spaces(depth, indent_width));
         return 0;
     }
     if text == symbols.SYM_RPAREN && depth > 0 && map.get(vertical, number.to_text(depth - 1)) == true {
         format_newline(state);
-        fmt_type.set_continuation_extra(state, format_continuation_spaces(depth - 1));
+        fmt_type.set_continuation_extra(state, format_continuation_spaces(depth - 1, indent_width));
         format_token(state, token);
         map.set(vertical, number.to_text(depth - 1), false);
         fmt_type.set_paren_depth(state, depth - 1);
@@ -498,9 +666,27 @@ fn format_vertical_token(state, token, index) {
     return 0;
 }
 
-/// Render a comment-preserving token list as canonical mini source.
-fn format_tokens(tokens) {
-    state := format_state(tokens);
+/// Render a comment-preserving token list with explicit formatting options.
+fn format_tokens_opts(tokens, opts) {
+    line_width := MAX_LINE_WIDTH;
+    indent_width := INDENT_WIDTH;
+    imports_mode := config_type.IMPORTS_PRESERVE;
+    sort_imports := true;
+    if value.is_map(opts) {
+        if config_type.has_line_width(opts) && config_type.get_line_width(opts) > 0 {
+            line_width = config_type.get_line_width(opts);
+        }
+        if config_type.has_indent_width(opts) && config_type.get_indent_width(opts) > 0 {
+            indent_width = config_type.get_indent_width(opts);
+        }
+        if config_type.has_imports(opts) {
+            imports_mode = config_type.get_imports(opts);
+        }
+        if config_type.has_sort_imports(opts) {
+            sort_imports = config_type.is_sort_imports(opts);
+        }
+    }
+    state := format_state_opts(tokens, line_width, indent_width);
     index := 0;
     while index < list.length(tokens) {
         token := list.get(tokens, index);
@@ -550,7 +736,7 @@ fn format_tokens(tokens) {
     if fmt_type.get_current(state) != "" {
         format_newline(state);
     }
-    body := format_body(fmt_type.get_lines(state));
+    body := format_body_opts(fmt_type.get_lines(state), imports_mode, sort_imports);
     shebang := fmt_type.get_shebang(state);
     if shebang == "" {
         return body;
@@ -558,9 +744,14 @@ fn format_tokens(tokens) {
     return shebang + "\n" + body;
 }
 
-/// Format one source text in-process using single-file syntactic validation.
+/// Render a comment-preserving token list as canonical mini source.
+fn format_tokens(tokens) {
+    return format_tokens_opts(tokens, 0);
+}
+
+/// Format one source text in-process using single-file syntactic validation and options.
 /// Returns {ok, text, diagnostics} without reading imports or calling process_exit.
-fn format_source(source, name) {
+fn format_source_opts(source, name, opts) {
     lexed := lexer.lex_tokenize_opts(source, name, true, false);
     all_diags := list.copy(lexer_type.get_diagnostics(lexed));
     tokens := lexer_type.get_tokens(lexed);
@@ -576,5 +767,10 @@ fn format_source(source, name) {
     if diag.diag_has_errors(all_diags) {
         return fmt_type.new_result(false, "", all_diags);
     }
-    return fmt_type.new_result(true, format_tokens(tokens), all_diags);
+    return fmt_type.new_result(true, format_tokens_opts(tokens, opts), all_diags);
+}
+
+/// Format one source text in-process using default formatting options.
+fn format_source(source, name) {
+    return format_source_opts(source, name, 0);
 }

@@ -161,6 +161,25 @@ fn main() {
         "zero thresholds disable lint warnings"
     );
 
+    // 7. Bottom-of-file imports (Jai-style) and footer /// module documentation.
+    footer_src := "fn greet() {\n    return m.add(1, 2);\n}\n\nm := import \"./math\";\n\n/// Footer module doc.\n/// Explains module at bottom.\n";
+    footer_lex := lexer.lex_tokenize_result(footer_src, "footer.mini", true);
+    assert.ok(map.get(footer_lex, "ok"), "footer source lexes cleanly");
+    footer_parsed := parser.parser_parse_file(map.get(footer_lex, "tokens"), "footer.mini");
+    assert.ok(map.get(footer_parsed, "ok"), "footer source parses cleanly");
+    footer_doc := map.get(map.get(footer_parsed, "module"), "doc");
+    assert.eq(list.length(footer_doc), 2, "footer /// comments captured as module doc");
+    assert.eq(list.get(footer_doc, 0), "Footer module doc.", "footer doc first line");
+    assert.eq(list.get(footer_doc, 1), "Explains module at bottom.", "footer doc second line");
+
+    footer_sources := map.new();
+    map.set(footer_sources, "v/math.mini", "fn add(a, b) { return a + b; }\n");
+    map.set(footer_sources, "v/main.mini", footer_src);
+    footer_loaded := modules.modules_load("v/main.mini", footer_sources, opts);
+    assert.ok(map.get(footer_loaded, "ok"), "bottom-of-file import resolves cleanly");
+    footer_checked := check.check_program(map.get(footer_loaded, "program"), 0);
+    assert.ok(map.get(footer_checked, "ok"), "bottom-of-file import passes semantic check");
+
     return 0;
 }
 

@@ -37,7 +37,7 @@ Every file directly under `tools/` is a single-purpose user-facing entry point
 | [`tools/mini-run-ir.mini`](../tools/mini-run-ir.mini) | `mini run --ir`, `mini-run-ir` | [`libs/mini/compiler/mir.mini`](../libs/mini/compiler/mir.mini) + [`vm.mini`](../libs/mini/vm/vm.mini) | **Tier 2** freestanding `MiniRT`-only runner executing `.mir.json` from stdin. |
 | [`tools/mini-run-vm.mini`](../tools/mini-run-vm.mini) | `mini run --vm`, `mini-run-vm` | [`libs/mini/vm/bytecode.mini`](../libs/mini/vm/bytecode.mini) + [`vm.mini`](../libs/mini/vm/vm.mini) | **Tier 3** freestanding `MiniRT`-only bytecode VM executing `.mico` from stdin (also bundled into the browser Playground stepper). |
 | [`tools/check-source.mini`](../tools/check-source.mini) | `mini check SRC`, `mini-check SRC` | `libs/mini/compiler/*` | Fast end-user single-file / stdin / `mini.json` checker (zero repo/git/TypeScript dependencies). |
-| [`tools/format.mini`](../tools/format.mini) | `mini fmt`, `mini-format` | [`libs/mini/format.mini`](../libs/mini/format.mini) | Canonical 120-column formatter (`--write`, `--check`, stdin `-`). |
+| [`tools/format.mini`](../tools/format.mini) | `mini fmt`, `mini-format` | [`libs/mini/format.mini`](../libs/mini/format.mini) | Configurable formatter (`--write`, `--check`, directories, `mini.json`, stdin `-`). |
 | [`tools/new.mini`](../tools/new.mini) | `mini new NAME` | [`libs/mini/project/config.mini`](../libs/mini/project/config.mini) | Scaffolds standalone `mini.json` projects (`src/main.mini`, `test/main.test.mini`). |
 | [`tools/repl.mini`](../tools/repl.mini) | `mini repl [--gas N]` | `libs/mini/compiler/*` | Interactive `MiniVM` REPL with persistent bindings/functions, `:ir`, `:code`, `:gas`, `:reset`. |
 | [`tools/doc.mini`](../tools/doc.mini) | `mini doc`, `mini-document` | [`libs/mini/doc.mini`](../libs/mini/doc.mini) | Deterministic plain-text & `--json` reference generator from `///` comments. |
@@ -128,36 +128,60 @@ mini tool ([tools/format.mini](../tools/format.mini)) composed with compiler
 the compiler source through `import`; the language server runs as a generated
 mini tool.
 
-Its job is consistent indentation, spacing, and line breaks for accepted mini
+Its job is consistent indentation, spacing, import layout, and line breaks for accepted mini
 syntax. Preserve program meaning, literal values, evaluation order, and `//`
-and `///` comment text. Reformatting already formatted source produces identical
-bytes. The formatter wraps at 120 columns, prints long calls vertically with
-one argument per line, and preserves calls intentionally split across source
-lines while normalizing their indentation. Long operator chains break at
+and `///` comment text (including both header and footer module documentation). Reformatting already formatted source produces identical
+bytes. By default the formatter wraps at 100 columns with 4-space indentation, prints long calls vertically with
+one argument per line, preserves calls intentionally split across source
+lines while normalizing their indentation, and sorts contiguous top-level import blocks (`libs/*`, then absolute, then relative, alphabetically). Long operator chains break at
 operator boundaries when needed.
 
 ```text
 mini fmt SOURCE.mini
 mini fmt -
 mini fmt --write SOURCE.mini
-mini fmt --check SOURCE.mini
-mini-format SOURCE.mini
+mini fmt --check libs tools
+mini fmt --write --imports bottom .
+mini-format [OPTIONS] PATH...
 ```
 
-The default writes the formatted source to standard output; `-` reads standard
-input. `--write` requires one file and replaces it only after successful
-formatting; an unchanged file is left untouched. `--check` writes no source and
-reports noncanonical input on standard error as `SOURCE: not formatted` (or
-`<stdin>: not formatted`), exiting 1. `--write` and `--check` are mutually
-exclusive, and `--write -` is invalid. Successful formatting and writes exit 0.
+The default writes one formatted source to standard output; `-` reads standard
+input. `--write` and `--check` accept individual `.mini` files, multiple paths,
+or directories walked recursively in sorted order. `--write` replaces a file
+only after successful formatting; an unchanged file is left untouched. `--check`
+writes no source and reports noncanonical input on standard error as
+`SOURCE: not formatted` (or `<stdin>: not formatted`), exiting 1. `--write` and
+`--check` are mutually exclusive, and `--write -` is invalid. Successful
+formatting and writes exit 0.
 
 Invalid source is rejected before any output is written or any file is replaced.
 It prints the compiler's first diagnostic on standard error and exits 1. The
-formatter initially accepts only compiler-valid input; it does not perform error
+formatter accepts only compiler-valid input; it does not perform error
 recovery. Source paths use `.mini`; standard input has no extension requirement.
-The tool does no file discovery and reads no configuration.
 
-Style is fixed for this milestone:
+Both `mini fmt` and LSP document formatting read the optional `"format"` section
+from the nearest `mini.json` (or `--project DIR`), with CLI flags overriding
+manifest settings:
+
+```json
+{
+  "format": {
+    "imports": "preserve",
+    "sort_imports": true,
+    "line_width": 100,
+    "indent_width": 4,
+    "exclude": ["generated"]
+  }
+}
+```
+
+- `--imports preserve|top|bottom` (`"imports"`): keep import blocks where written (`preserve`, default), gather them at the top after any leading file doc block (`top`), or gather them at the bottom before any trailing footer doc block (`bottom`, Jai-style).
+- `--sort-imports` / `--no-sort-imports` (`"sort_imports"`): enable or disable canonical import sorting (default `true`).
+- `--line-width N` (`"line_width"`): maximum line width (default `100`).
+- `--indent-width N` (`"indent_width"`): indentation width in spaces (default `4`).
+- `--exclude DIR` (`"exclude"`): additional directory names or paths to skip during recursive directory formatting (hidden directories, `.git`, `node_modules`, `dist`, `.cache`, `build`, and `out` are skipped by default).
+
+Default style rules:
 
 - Four-space indentation, LF line endings, no trailing whitespace, and exactly one
   final LF for nonempty output. Empty or whitespace-only input becomes empty output.

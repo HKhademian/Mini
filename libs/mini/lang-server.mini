@@ -674,9 +674,16 @@ fn lsp_publish(uri, version, diagnostics) {
     return 0;
 }
 
-/// Return formatter output for valid text in-process, or 0.
-fn lsp_format_text(text) {
-    formatted := format.format_source(text, "<lsp>");
+/// Return formatter output for valid text in-process, honoring mini.json format options, or 0.
+fn lsp_format_text(uri, text) {
+    entry := lsp_uri_to_path(uri);
+    disc := project_config.project_discover_dir(LSP_WORKSPACE_ROOT, entry);
+    if disc == "" {
+        disc = project_config.project_discover_dir("", entry);
+    }
+    mf := project_config.project_load_manifest(disc);
+    fmt_opts := project_config.project_apply_format_opts(config_type.get_format(mf), 0);
+    formatted := format.format_source_opts(text, "<lsp>", fmt_opts);
     if fmt_type.is_ok(formatted) {
         return fmt_type.get_text(formatted);
     }
@@ -729,7 +736,7 @@ fn lsp_formatting(documents, params) {
     if list.length(lsp_type.get_diagnostics(outcome)) > 0 {
         return "null";
     }
-    formatted := lsp_format_text(text);
+    formatted := lsp_format_text(uri, text);
     if !val.is_text(formatted) || formatted == text {
         return "null";
     }

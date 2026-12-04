@@ -200,6 +200,69 @@ fn main(args) {
     imports_expected := "io := import \"core/io\";\nstr := import \"core/text\";\nabs := import \"/abs/mod\";\npar := import \"../parent\";\nrel := import \"./local\";\n\nx := 1;\n";
     format_expect("import-sort", format_source(root, work, "imports.mini", imports_in), imports_expected);
     format_expect("import-sort-idempotent", format_source(root, work, "imports2.mini", imports_expected), imports_expected);
+
+    // Configurable --imports bottom (Jai-style), --imports top, --no-sort-imports, --indent-width, and mini.json directory mode.
+    jai_path := fpath.join(work, "jai.mini");
+    jai_src := "/// File doc.\n\nstr := import \"core/text\";\nio := import \"core/io\";\n\n/// Run demo.\nfn demo() {\n    io.write(str.trim(\" hi \"));\n    return 0;\n}\n";
+    fs.write(jai_path, jai_src);
+    jai_bottom_expected := "/// File doc.\n\n/// Run demo.\nfn demo() {\n    io.write(str.trim(\" hi \"));\n    return 0;\n}\n\nio := import \"core/io\";\nstr := import \"core/text\";\n";
+    jai_bottom := process.capture(fpath.join(root, "bin/mini-format"), list.of("--imports", "bottom", jai_path), root, list.new());
+    if map.get(jai_bottom, "status") != 0 {
+        format_fail("imports-bottom", text.from_bytes(map.get(jai_bottom, "stderr")));
+    }
+    format_expect("imports-bottom", text.from_bytes(map.get(jai_bottom, "stdout")), jai_bottom_expected);
+    jai_bottom_path := fpath.join(work, "jai-bottom.mini");
+    fs.write(jai_bottom_path, jai_bottom_expected);
+    jai_bottom_idem := process.capture(fpath.join(root, "bin/mini-format"), list.of("--imports=bottom", jai_bottom_path), root, list.new());
+    format_expect("imports-bottom-idempotent", text.from_bytes(map.get(jai_bottom_idem, "stdout")), jai_bottom_expected);
+    footer_path := fpath.join(work, "footer-doc.mini");
+    footer_src := "str := import \"core/text\";\nio := import \"core/io\";\n\nfn demo() {\n    io.write(str.trim(\" hi \"));\n    return 0;\n}\n\n/// Footer module doc.\n/// Second line.\n";
+    fs.write(footer_path, footer_src);
+    footer_expected := "fn demo() {\n    io.write(str.trim(\" hi \"));\n    return 0;\n}\n\nio := import \"core/io\";\nstr := import \"core/text\";\n\n/// Footer module doc.\n/// Second line.\n";
+    footer_res := process.capture(fpath.join(root, "bin/mini-format"), list.of("--imports", "bottom", footer_path), root, list.new());
+    format_expect("imports-bottom-footer-doc", text.from_bytes(map.get(footer_res, "stdout")), footer_expected);
+    fs.write(footer_path, footer_expected);
+    footer_idem := process.capture(fpath.join(root, "bin/mini-format"), list.of("--imports", "bottom", footer_path), root, list.new());
+    format_expect("imports-bottom-footer-doc-idempotent", text.from_bytes(map.get(footer_idem, "stdout")), footer_expected);
+    jai_top_expected := "/// File doc.\n\nio := import \"core/io\";\nstr := import \"core/text\";\n\n/// Run demo.\nfn demo() {\n    io.write(str.trim(\" hi \"));\n    return 0;\n}\n";
+    jai_top := process.capture(fpath.join(root, "bin/mini-format"), list.of("--imports", "top", jai_bottom_path), root, list.new());
+    format_expect("imports-top", text.from_bytes(map.get(jai_top, "stdout")), jai_top_expected);
+    no_sort_res := process.capture(fpath.join(root, "bin/mini-format"), list.of("--no-sort-imports", jai_path), root, list.new());
+    format_expect("no-sort-imports", text.from_bytes(map.get(no_sort_res, "stdout")), jai_src);
+    indent2_res := process.capture(fpath.join(root, "bin/mini-format"), list.of("--indent-width", "2", jai_path), root, list.new());
+    indent2_expected := "/// File doc.\n\nio := import \"core/io\";\nstr := import \"core/text\";\n\n/// Run demo.\nfn demo() {\n  io.write(str.trim(\" hi \"));\n  return 0;\n}\n";
+    format_expect("indent-width-2", text.from_bytes(map.get(indent2_res, "stdout")), indent2_expected);
+
+    // Project directory formatting with mini.json format config and exclude list.
+    proj_dir := fpath.join(work, "proj-fmt");
+    sub_dir := fpath.join(proj_dir, "src");
+    skip_dir := fpath.join(proj_dir, "ignored");
+    fpath.directory_create(sub_dir);
+    fpath.directory_create(skip_dir);
+    fs.write(
+        fpath.join(proj_dir, "mini.json"),
+        "{\"name\":\"fmt-demo\",\"format\":{\"imports\":\"bottom\",\"indent_width\":2,\"exclude\":[\"ignored\"]}}\n"
+    );
+    fs.write(fpath.join(sub_dir, "app.mini"), "str := import \"core/text\";\nio := import \"core/io\";\nfn main(){io.write(str.trim(\"a\"));}\n");
+    fs.write(fpath.join(skip_dir, "raw.mini"), "x:=1;\n");
+    proj_check1 := process.capture(fpath.join(root, "bin/mini-format"), list.of("--check", proj_dir), root, list.new());
+    if map.get(proj_check1, "status") != 1 {
+        format_fail("project-check-before", "expected status 1 for unformatted project");
+    }
+    proj_write := process.capture(fpath.join(root, "bin/mini-format"), list.of("--write", proj_dir), root, list.new());
+    if map.get(proj_write, "status") != 0 {
+        format_fail("project-write", text.from_bytes(map.get(proj_write, "stderr")));
+    }
+    format_expect(
+        "project-formatted-file",
+        fs.read(fpath.join(sub_dir, "app.mini")),
+        "fn main() {\n  io.write(str.trim(\"a\"));\n}\n\nio := import \"core/io\";\nstr := import \"core/text\";\n"
+    );
+    format_expect("project-excluded-untouched", fs.read(fpath.join(skip_dir, "raw.mini")), "x:=1;\n");
+    proj_check2 := process.capture(fpath.join(root, "bin/mini-format"), list.of("--check", proj_dir), root, list.new());
+    if map.get(proj_check2, "status") != 0 {
+        format_fail("project-check-after", text.from_bytes(map.get(proj_check2, "stderr")));
+    }
     check_args := list.of("--check", "cases/tooling/format-unformatted.mini");
     check := process.capture(fpath.join(root, "bin/mini-format"), check_args, root, list.new());
     if map.get(check, "status") != 1 || text.from_bytes(map.get(check, "stdout")) != "" || text.from_bytes(
