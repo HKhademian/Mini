@@ -1,0 +1,761 @@
+/// Typed record accessors, field keys, and node-kind enum for MiniAST nodes.
+
+map := import "core/map";
+
+// AST schema & node-kind enum
+SCHEMA_VERSION := "0.3.0-alpha.1";
+
+KIND_PROGRAM := "Program";
+KIND_MODULE := "Module";
+KIND_IMPORT := "Import";
+KIND_BLOCK := "Block";
+KIND_FUNCTION := "Function";
+KIND_RETURN := "Return";
+KIND_IF := "If";
+KIND_WHILE := "While";
+KIND_BINDING := "Binding";
+KIND_ASSIGNMENT := "Assignment";
+KIND_CALL_STATEMENT := "CallStatement";
+KIND_LITERAL := "Literal";
+KIND_NAME := "Name";
+KIND_MEMBER := "Member";
+KIND_CALL := "Call";
+KIND_FN_ARGS := "FnArgs";
+KIND_UNARY := "Unary";
+KIND_BINARY := "Binary";
+KIND_GROUP := "Group";
+
+LITERAL_ERROR := "error";
+
+// Span & common AST field keys
+KEY_NODE_KIND := "node_kind";
+KEY_SOURCE := "source";
+KEY_FILE := "file";
+KEY_START := "start";
+KEY_END := "end";
+KEY_LINE := "line";
+KEY_COLUMN := "column";
+KEY_CONTEXT := "context";
+
+// Node-specific field keys
+KEY_SCHEMA_VERSION := "ast_schema_version";
+KEY_HAS_SHEBANG := "has_shebang";
+KEY_SHEBANG_TOKEN := "shebang_token";
+KEY_DOC := "doc";
+KEY_IMPORTS := "imports";
+KEY_BODY := "body";
+KEY_TOKENS := "tokens";
+KEY_STATEMENTS := "statements";
+KEY_ENDS_WITH_RETURN := "ends_with_return";
+KEY_END_LINE := "end_line";
+KEY_NAME := "name";
+KEY_NAME_TOKEN := "name_token";
+KEY_ROLE := "role";
+KEY_PARAMETERS := "parameters";
+KEY_INTRINSIC_KIND := "intrinsic_kind";
+KEY_LINE_COUNT := "line_count";
+KEY_SYMBOL_COUNT := "symbol_count";
+KEY_ALIAS := "alias";
+KEY_ALIAS_TOKEN := "alias_token";
+KEY_IMPORT_TOKEN := "import_token";
+KEY_PATH := "path";
+KEY_RAW_PATH := "raw_path";
+KEY_PATH_TOKEN := "path_token";
+KEY_RESOLVED_PATH := "resolved_path";
+KEY_CONDITION := "condition";
+KEY_CONDITION_TOKEN := "condition_token";
+KEY_CONSEQUENT := "consequent";
+KEY_ALTERNATE := "alternate";
+KEY_EXPRESSION := "expression";
+KEY_INITIALIZER := "initializer";
+KEY_TOP_LEVEL := "top_level";
+KEY_MISSING_EQUALS := "missing_equals";
+KEY_EQUALS_TOKEN := "equals_token";
+KEY_VALUE := "value";
+KEY_LITERAL_KIND := "literal_kind";
+KEY_RAW := "raw";
+KEY_OPERATOR := "operator";
+KEY_OPERATOR_TOKEN := "operator_token";
+KEY_LEFT := "left";
+KEY_RIGHT := "right";
+KEY_OPERAND := "operand";
+KEY_MODULE_ALIAS := "module_alias";
+KEY_MODULE_TOKEN := "module_token";
+KEY_MEMBER := "member";
+KEY_MEMBER_TOKEN := "member_token";
+KEY_CALLEE := "callee";
+KEY_CALLEE_TOKEN := "callee_token";
+KEY_ARGUMENTS := "arguments";
+
+// Semantic annotation field keys (populated by checker)
+KEY_VALUE_KIND := "value_kind";
+KEY_RESOLVED_QKEY := "resolved_qkey";
+KEY_TARGET_MODULE := "target_module";
+KEY_CAPTURES_ARGUMENTS := "captures_arguments";
+KEY_RESULT_KIND := "result_kind";
+KEY_HAS_FINAL_RETURN := "has_final_return";
+
+/// Create one syntax node anchored to a token or another AST node's start span.
+fn new(kind, anchor) {
+    node := map.new();
+    map.set(node, KEY_NODE_KIND, kind);
+    map.set(node, KEY_SOURCE, map.get(anchor, KEY_SOURCE));
+    map.set(node, KEY_START, map.get(anchor, KEY_START));
+    map.set(node, KEY_END, map.get(anchor, KEY_END));
+    map.set(node, KEY_LINE, map.get(anchor, KEY_LINE));
+    map.set(node, KEY_COLUMN, map.get(anchor, KEY_COLUMN));
+    if map.has(anchor, KEY_CONTEXT) {
+        map.set(node, KEY_CONTEXT, map.get(anchor, KEY_CONTEXT));
+    }
+    if map.has(anchor, KEY_FILE) {
+        map.set(node, KEY_FILE, map.get(anchor, KEY_FILE));
+    } else {
+        map.set(node, KEY_FILE, map.get(anchor, KEY_SOURCE));
+    }
+    return node;
+}
+
+/// Extend a node's half-open span through its closing token or trailing node.
+fn finish(node, last) {
+    map.set(node, KEY_END, map.get(last, KEY_END));
+    return node;
+}
+
+/// Return the AST node_kind enum value.
+fn get_kind(node) {
+    return map.get(node, KEY_NODE_KIND);
+}
+
+/// Return the canonical file path on an AST node.
+fn get_file(node) {
+    return map.get(node, KEY_FILE);
+}
+
+/// Set the canonical file path on an AST node.
+fn set_file(node, file_path) {
+    map.set(node, KEY_FILE, file_path);
+    return 0;
+}
+
+/// Return the source display name on an AST node.
+fn get_source(node) {
+    return map.get(node, KEY_SOURCE);
+}
+
+/// Set the source display name on an AST node.
+fn set_source(node, source_name) {
+    map.set(node, KEY_SOURCE, source_name);
+    return 0;
+}
+
+/// Return the 1-based starting line of an AST node.
+fn get_line(node) {
+    return map.get(node, KEY_LINE);
+}
+
+/// Return the 1-based starting column of an AST node.
+fn get_column(node) {
+    return map.get(node, KEY_COLUMN);
+}
+
+/// Return the inclusive start offset of an AST node.
+fn get_start(node) {
+    return map.get(node, KEY_START);
+}
+
+/// Return the exclusive end offset of an AST node.
+fn get_end(node) {
+    return map.get(node, KEY_END);
+}
+
+/// Return the identifier name on a declaration, binding, assignment, or name node.
+fn get_name(node) {
+    return map.get(node, KEY_NAME);
+}
+
+/// Set the identifier name on a node.
+fn set_name(node, name) {
+    map.set(node, KEY_NAME, name);
+    return 0;
+}
+
+/// Return the name token on a declaration, binding, or assignment node.
+fn get_name_token(node) {
+    return map.get(node, KEY_NAME_TOKEN);
+}
+
+/// Set the name token on a node.
+fn set_name_token(node, tok) {
+    map.set(node, KEY_NAME_TOKEN, tok);
+    return 0;
+}
+
+/// Return whether a node has an explicit name_token field.
+fn has_name_token(node) {
+    return map.has(node, KEY_NAME_TOKEN);
+}
+
+/// Set the identifier role on a name/parameter node.
+fn set_role(node, role) {
+    map.set(node, KEY_ROLE, role);
+    return 0;
+}
+
+/// Return the doc comment lines attached to a node.
+fn get_doc(node) {
+    return map.get(node, KEY_DOC);
+}
+
+/// Set the doc comment lines attached to a node.
+fn set_doc(node, doc) {
+    map.set(node, KEY_DOC, doc);
+    return 0;
+}
+
+/// Return the body block or module statement list on a node.
+fn get_body(node) {
+    return map.get(node, KEY_BODY);
+}
+
+/// Set the body block or module statement list on a node.
+fn set_body(node, body) {
+    map.set(node, KEY_BODY, body);
+    return 0;
+}
+
+/// Return the parameter list on a function node.
+fn get_parameters(node) {
+    return map.get(node, KEY_PARAMETERS);
+}
+
+/// Set the parameter list on a function node.
+fn set_parameters(node, params) {
+    map.set(node, KEY_PARAMETERS, params);
+    return 0;
+}
+
+/// Return the intrinsic kind enum on a function node.
+fn get_intrinsic_kind(node) {
+    return map.get(node, KEY_INTRINSIC_KIND);
+}
+
+/// Set the intrinsic kind enum on a function node.
+fn set_intrinsic_kind(node, kind) {
+    map.set(node, KEY_INTRINSIC_KIND, kind);
+    return 0;
+}
+
+/// Return the source line count on a function node.
+fn get_line_count(node) {
+    return map.get(node, KEY_LINE_COUNT);
+}
+
+/// Set the source line count on a function node.
+fn set_line_count(node, count) {
+    map.set(node, KEY_LINE_COUNT, count);
+    return 0;
+}
+
+/// Return whether a function node carries line_count metadata.
+fn has_line_count(node) {
+    return map.has(node, KEY_LINE_COUNT);
+}
+
+/// Return the lexical symbol count on a function node.
+fn get_symbol_count(node) {
+    return map.get(node, KEY_SYMBOL_COUNT);
+}
+
+/// Set the lexical symbol count on a function node.
+fn set_symbol_count(node, count) {
+    map.set(node, KEY_SYMBOL_COUNT, count);
+    return 0;
+}
+
+/// Return whether a function node carries symbol_count metadata.
+fn has_symbol_count(node) {
+    return map.has(node, KEY_SYMBOL_COUNT);
+}
+
+/// Return the statement list on a block node.
+fn get_statements(block) {
+    return map.get(block, KEY_STATEMENTS);
+}
+
+/// Set the statement list on a block node.
+fn set_statements(block, stmts) {
+    map.set(block, KEY_STATEMENTS, stmts);
+    return 0;
+}
+
+/// Return whether a block ends with a return statement.
+fn get_ends_with_return(block) {
+    return map.get(block, KEY_ENDS_WITH_RETURN);
+}
+
+/// Set whether a block ends with a return statement.
+fn set_ends_with_return(block, flag) {
+    map.set(block, KEY_ENDS_WITH_RETURN, flag);
+    return 0;
+}
+
+/// Return the closing-brace line number on a block node.
+fn get_end_line(block) {
+    return map.get(block, KEY_END_LINE);
+}
+
+/// Set the closing-brace line number on a block node.
+fn set_end_line(block, line) {
+    map.set(block, KEY_END_LINE, line);
+    return 0;
+}
+
+/// Return the import alias text on an import node.
+fn get_alias(node) {
+    return map.get(node, KEY_ALIAS);
+}
+
+/// Set the import alias text on an import node.
+fn set_alias(node, alias) {
+    map.set(node, KEY_ALIAS, alias);
+    return 0;
+}
+
+/// Return the import alias token on an import node.
+fn get_alias_token(node) {
+    return map.get(node, KEY_ALIAS_TOKEN);
+}
+
+/// Set the import alias token on an import node.
+fn set_alias_token(node, tok) {
+    map.set(node, KEY_ALIAS_TOKEN, tok);
+    return 0;
+}
+
+/// Set the `import` keyword token on an import node.
+fn set_import_token(node, tok) {
+    map.set(node, KEY_IMPORT_TOKEN, tok);
+    return 0;
+}
+
+/// Return the import specifier string on an import node.
+fn get_path(node) {
+    return map.get(node, KEY_PATH);
+}
+
+/// Set the import specifier string on an import node.
+fn set_path(node, spec) {
+    map.set(node, KEY_PATH, spec);
+    return 0;
+}
+
+/// Set the raw quoted import path on an import node.
+fn set_raw_path(node, raw) {
+    map.set(node, KEY_RAW_PATH, raw);
+    return 0;
+}
+
+/// Return the path string token on an import node.
+fn get_path_token(node) {
+    return map.get(node, KEY_PATH_TOKEN);
+}
+
+/// Set the path string token on an import node.
+fn set_path_token(node, tok) {
+    map.set(node, KEY_PATH_TOKEN, tok);
+    return 0;
+}
+
+/// Return the resolved canonical module path on an import node.
+fn get_resolved_path(node) {
+    return map.get(node, KEY_RESOLVED_PATH);
+}
+
+/// Set the resolved canonical module path on an import node.
+fn set_resolved_path(node, resolved) {
+    map.set(node, KEY_RESOLVED_PATH, resolved);
+    return 0;
+}
+
+/// Return whether an import node has a resolved_path field.
+fn has_resolved_path(node) {
+    return map.has(node, KEY_RESOLVED_PATH);
+}
+
+/// Return the imports list on a module node.
+fn get_imports(mod_node) {
+    return map.get(mod_node, KEY_IMPORTS);
+}
+
+/// Set the imports list on a module node.
+fn set_imports(mod_node, imports) {
+    map.set(mod_node, KEY_IMPORTS, imports);
+    return 0;
+}
+
+/// Return whether a module node started with a shebang.
+fn get_has_shebang(mod_node) {
+    return map.get(mod_node, KEY_HAS_SHEBANG);
+}
+
+/// Set module header metadata (schema version, source, shebang, tokens).
+fn set_module_meta(mod_node, source_name, has_shebang, shebang_token, raw_tokens) {
+    map.set(mod_node, KEY_SCHEMA_VERSION, SCHEMA_VERSION);
+    map.set(mod_node, KEY_SOURCE, source_name);
+    map.set(mod_node, KEY_HAS_SHEBANG, has_shebang);
+    if has_shebang {
+        map.set(mod_node, KEY_SHEBANG_TOKEN, shebang_token);
+    }
+    map.set(mod_node, KEY_TOKENS, raw_tokens);
+    return 0;
+}
+
+/// Return the condition expression on an if or while node.
+fn get_condition(node) {
+    return map.get(node, KEY_CONDITION);
+}
+
+/// Set the condition expression on an if or while node.
+fn set_condition(node, cond) {
+    map.set(node, KEY_CONDITION, cond);
+    return 0;
+}
+
+/// Return the condition anchor token on an if or while node.
+fn get_condition_token(node) {
+    return map.get(node, KEY_CONDITION_TOKEN);
+}
+
+/// Set the condition anchor token on an if or while node.
+fn set_condition_token(node, tok) {
+    map.set(node, KEY_CONDITION_TOKEN, tok);
+    return 0;
+}
+
+/// Return whether an if/while node has a condition_token field.
+fn has_condition_token(node) {
+    return map.has(node, KEY_CONDITION_TOKEN);
+}
+
+/// Return the consequent block on an if node.
+fn get_consequent(node) {
+    return map.get(node, KEY_CONSEQUENT);
+}
+
+/// Set the consequent block on an if node.
+fn set_consequent(node, block) {
+    map.set(node, KEY_CONSEQUENT, block);
+    return 0;
+}
+
+/// Return the alternate block/if on an if node.
+fn get_alternate(node) {
+    return map.get(node, KEY_ALTERNATE);
+}
+
+/// Set the alternate block/if on an if node.
+fn set_alternate(node, alt) {
+    map.set(node, KEY_ALTERNATE, alt);
+    return 0;
+}
+
+/// Return whether an if node has an alternate branch.
+fn has_alternate(node) {
+    return map.has(node, KEY_ALTERNATE);
+}
+
+/// Return the inner expression on a group or call statement node.
+fn get_expression(node) {
+    return map.get(node, KEY_EXPRESSION);
+}
+
+/// Set the inner expression on a group or call statement node.
+fn set_expression(node, expr) {
+    map.set(node, KEY_EXPRESSION, expr);
+    return 0;
+}
+
+/// Return the initializer expression on a binding node.
+fn get_initializer(node) {
+    return map.get(node, KEY_INITIALIZER);
+}
+
+/// Set the initializer expression on a binding node.
+fn set_initializer(node, expr) {
+    map.set(node, KEY_INITIALIZER, expr);
+    return 0;
+}
+
+/// Return whether a binding node is top-level.
+fn is_top_level(node) {
+    return map.get(node, KEY_TOP_LEVEL);
+}
+
+/// Set whether a binding node is top-level.
+fn set_top_level(node, flag) {
+    map.set(node, KEY_TOP_LEVEL, flag);
+    return 0;
+}
+
+/// Return whether an assignment node is missing `=`.
+fn is_missing_equals(node) {
+    return map.get(node, KEY_MISSING_EQUALS);
+}
+
+/// Set whether an assignment node is missing `=`.
+fn set_missing_equals(node, flag) {
+    map.set(node, KEY_MISSING_EQUALS, flag);
+    return 0;
+}
+
+/// Return the unexpected token where `=` was expected on an assignment node.
+fn get_equals_token(node) {
+    return map.get(node, KEY_EQUALS_TOKEN);
+}
+
+/// Set the unexpected token where `=` was expected on an assignment node.
+fn set_equals_token(node, tok) {
+    map.set(node, KEY_EQUALS_TOKEN, tok);
+    return 0;
+}
+
+/// Return the value expression or literal payload on a return, assignment, or literal node.
+fn get_value(node) {
+    return map.get(node, KEY_VALUE);
+}
+
+/// Set the value expression or literal payload on a return, assignment, or literal node.
+fn set_value(node, val) {
+    map.set(node, KEY_VALUE, val);
+    return 0;
+}
+
+/// Return the literal_kind enum on a literal node.
+fn get_literal_kind(node) {
+    return map.get(node, KEY_LITERAL_KIND);
+}
+
+/// Set the literal_kind enum on a literal node.
+fn set_literal_kind(node, kind) {
+    map.set(node, KEY_LITERAL_KIND, kind);
+    return 0;
+}
+
+/// Return the raw source spelling on a literal node.
+fn get_raw(node) {
+    return map.get(node, KEY_RAW);
+}
+
+/// Set the raw source spelling on a literal node.
+fn set_raw(node, raw) {
+    map.set(node, KEY_RAW, raw);
+    return 0;
+}
+
+/// Return the operator string on a unary or binary expression node.
+fn get_operator(node) {
+    return map.get(node, KEY_OPERATOR);
+}
+
+/// Set the operator string on a unary or binary expression node.
+fn set_operator(node, op) {
+    map.set(node, KEY_OPERATOR, op);
+    return 0;
+}
+
+/// Return the operator token on a binary expression node.
+fn get_operator_token(node) {
+    return map.get(node, KEY_OPERATOR_TOKEN);
+}
+
+/// Set the operator token on a binary expression node.
+fn set_operator_token(node, tok) {
+    map.set(node, KEY_OPERATOR_TOKEN, tok);
+    return 0;
+}
+
+/// Return the left operand on a binary expression node.
+fn get_left(node) {
+    return map.get(node, KEY_LEFT);
+}
+
+/// Set the left operand on a binary expression node.
+fn set_left(node, left) {
+    map.set(node, KEY_LEFT, left);
+    return 0;
+}
+
+/// Return the right operand on a binary expression node.
+fn get_right(node) {
+    return map.get(node, KEY_RIGHT);
+}
+
+/// Set the right operand on a binary expression node.
+fn set_right(node, right) {
+    map.set(node, KEY_RIGHT, right);
+    return 0;
+}
+
+/// Return the operand expression on a unary node.
+fn get_operand(node) {
+    return map.get(node, KEY_OPERAND);
+}
+
+/// Set the operand expression on a unary node.
+fn set_operand(node, operand) {
+    map.set(node, KEY_OPERAND, operand);
+    return 0;
+}
+
+/// Return the module alias on a qualified call, member, or assignment node.
+fn get_module_alias(node) {
+    return map.get(node, KEY_MODULE_ALIAS);
+}
+
+/// Set the module alias on a qualified call, member, or assignment node.
+fn set_module_alias(node, alias) {
+    map.set(node, KEY_MODULE_ALIAS, alias);
+    return 0;
+}
+
+/// Return whether a node has a module_alias field.
+fn has_module_alias(node) {
+    return map.has(node, KEY_MODULE_ALIAS);
+}
+
+/// Return the module alias token on a qualified call, member, or assignment node.
+fn get_module_token(node) {
+    return map.get(node, KEY_MODULE_TOKEN);
+}
+
+/// Set the module alias token on a qualified call, member, or assignment node.
+fn set_module_token(node, tok) {
+    map.set(node, KEY_MODULE_TOKEN, tok);
+    return 0;
+}
+
+/// Return the member name on a member access node.
+fn get_member(node) {
+    return map.get(node, KEY_MEMBER);
+}
+
+/// Set the member name on a member access node.
+fn set_member(node, member) {
+    map.set(node, KEY_MEMBER, member);
+    return 0;
+}
+
+/// Return the member token on a member access node.
+fn get_member_token(node) {
+    return map.get(node, KEY_MEMBER_TOKEN);
+}
+
+/// Set the member token on a member access node.
+fn set_member_token(node, tok) {
+    map.set(node, KEY_MEMBER_TOKEN, tok);
+    return 0;
+}
+
+/// Return the callee function name on a call node.
+fn get_callee(node) {
+    return map.get(node, KEY_CALLEE);
+}
+
+/// Set the callee function name on a call node.
+fn set_callee(node, callee) {
+    map.set(node, KEY_CALLEE, callee);
+    return 0;
+}
+
+/// Return the callee token on a call node.
+fn get_callee_token(node) {
+    return map.get(node, KEY_CALLEE_TOKEN);
+}
+
+/// Set the callee token on a call node.
+fn set_callee_token(node, tok) {
+    map.set(node, KEY_CALLEE_TOKEN, tok);
+    return 0;
+}
+
+/// Return the argument list on a call node.
+fn get_arguments(node) {
+    return map.get(node, KEY_ARGUMENTS);
+}
+
+/// Set the argument list on a call node.
+fn set_arguments(node, args) {
+    map.set(node, KEY_ARGUMENTS, args);
+    return 0;
+}
+
+/// Return the inferred static value_kind on an expression node.
+fn get_value_kind(node) {
+    return map.get(node, KEY_VALUE_KIND);
+}
+
+/// Set the inferred static value_kind on an expression node.
+fn set_value_kind(node, kind) {
+    map.set(node, KEY_VALUE_KIND, kind);
+    return 0;
+}
+
+/// Return the resolved qualified key (`canonical::name`) on a call or member node.
+fn get_resolved_qkey(node) {
+    return map.get(node, KEY_RESOLVED_QKEY);
+}
+
+/// Set the resolved qualified key on a call or member node.
+fn set_resolved_qkey(node, qkey) {
+    map.set(node, KEY_RESOLVED_QKEY, qkey);
+    return 0;
+}
+
+/// Return whether a node has a resolved_qkey annotation.
+fn has_resolved_qkey(node) {
+    return map.has(node, KEY_RESOLVED_QKEY);
+}
+
+/// Return the target canonical module path annotated on a member/call node.
+fn get_target_module(node) {
+    return map.get(node, KEY_TARGET_MODULE);
+}
+
+/// Set the target canonical module path annotated on a member/call node.
+fn set_target_module(node, mod_path) {
+    map.set(node, KEY_TARGET_MODULE, mod_path);
+    return 0;
+}
+
+/// Return whether a function node captures variadic arguments via fn_args().
+fn get_captures_arguments(fn_node) {
+    return map.get(fn_node, KEY_CAPTURES_ARGUMENTS);
+}
+
+/// Set whether a function node captures variadic arguments via fn_args().
+fn set_captures_arguments(fn_node, flag) {
+    map.set(fn_node, KEY_CAPTURES_ARGUMENTS, flag);
+    return 0;
+}
+
+/// Return the inferred return value_kind on a function node.
+fn get_result_kind(fn_node) {
+    return map.get(fn_node, KEY_RESULT_KIND);
+}
+
+/// Set the inferred return value_kind on a function node.
+fn set_result_kind(fn_node, kind) {
+    map.set(fn_node, KEY_RESULT_KIND, kind);
+    return 0;
+}
+
+/// Return whether a function node ends with a return statement.
+fn get_has_final_return(fn_node) {
+    return map.get(fn_node, KEY_HAS_FINAL_RETURN);
+}
+
+/// Set whether a function node ends with a return statement.
+fn set_has_final_return(fn_node, flag) {
+    map.set(fn_node, KEY_HAS_FINAL_RETURN, flag);
+    return 0;
+}
