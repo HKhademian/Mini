@@ -1,15 +1,47 @@
 # Samples
 
-Samples are grouped by topic. Each source has a case with expected output;
-the [playground catalog](../site/README.md) also runs the graphical samples.
-For a first pass, try [hello](basics/hello.mini), [bindings](basics/bindings.mini),
-[expressions](basics/expressions.mini), [conditionals](basics/if-else.mini),
-[loops](basics/while.mini), and [functions](basics/function.mini).
+Runnable mini programs grouped by learning track and topic. Every sample has a
+verified case under `cases/`, runs locally with `./bin/mini run`, and opens
+interactively in the browser Playground (including all graphical and audio
+samples).
 
 ```text
 ./bin/mini run samples/lists/list-join.mini
+./bin/mini run --gas 50000 samples/programs/fibonacci.mini
 ./bin/mini verify cases/language/046-004-list-join-sample.case.json
 ```
+
+## Guided learning tracks
+
+### Track 1 — First 5 minutes
+Start here alongside the [Beginner's guide](../docs/beginners-guide.md):
+1. [hello.mini](basics/hello.mini) — write a line of output
+2. [bindings.mini](basics/bindings.mini) — declare and print text and numbers
+3. [expressions.mini](basics/expressions.mini) — strict arithmetic, comparisons, booleans, and text joining
+4. [if-else.mini](basics/if-else.mini) and [while.mini](basics/while.mini) — branching and loops
+5. [function.mini](basics/function.mini) — functions, parameters, and return values
+6. [comments.mini](basics/comments.mini) — `//` comments and `///` doc comments (`mini doc`)
+
+### Track 2 — Everyday text, lists, maps & JSON
+1. [text-split.mini](text/text-split.mini) and [normalize-whitespace.mini](text/normalize-whitespace.mini) — scanning and splitting Unicode text
+2. [list-join.mini](lists/list-join.mini) and [list-mutation.mini](lists/list-mutation.mini) — dynamic lists, negative indexing, and joining
+3. [map-word-count.mini](maps/map-word-count.mini) and [map-copy-isolation.mini](maps/map-copy-isolation.mini) — maps, `map_has`, and shallow copying
+4. [json-read.mini](json/json-read.mini) and [json-to-text.mini](json/json-to-text.mini) — deterministic JSON parsing and formatting
+5. [host-files.mini](files/host-files.mini) and [process-run.mini](process/process-run.mini) — hosted file I/O and subprocesses
+
+### Track 3 — Algorithms & small programs
+- [fibonacci.mini](programs/fibonacci.mini), [primes.mini](programs/primes.mini), [binary-search.mini](programs/binary-search.mini), [bubble-sort.mini](programs/bubble-sort.mini)
+- [csv-sum.mini](programs/csv-sum.mini), [caesar.mini](programs/caesar.mini), [tokenizer.mini](programs/tokenizer.mini), and [eml.mini](programs/eml.mini)
+
+### Track 4 — Interactive Canvas & Audio (Playground)
+Try the graphical and audio samples in the online Playground ([catalog](../site/README.md)):
+- Pixel art & animation: [pixel-heart.mini](graphics/art/pixel-heart.mini), [pixel-dvd.mini](graphics/animation/pixel-dvd.mini), [pixel-rain.mini](graphics/animation/pixel-rain.mini)
+- Interactive input & audio: [pixel-maze.mini](graphics/interactive/pixel-maze.mini), [pixel-chord-pad.mini](graphics/audio/pixel-chord-pad.mini)
+- Full arcade boards: [snake-board.mini](games/snake-board.mini), [pong-board.mini](games/pong-board.mini), [tetris-board.mini](games/tetris-board.mini), [pacman-board.mini](games/pacman-board.mini)
+
+---
+
+## Complete topic index
 
 ## Basics
 

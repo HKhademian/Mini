@@ -128,49 +128,49 @@ const samples: readonly Sample[] = [
 
 const whyCards: readonly (readonly [string, string])[] = [
     [
-        "Readable generated code",
-        "Compile to JavaScript you can inspect, run on Node, and adapt for your language.",
+        "Three backends, one compiler",
+        "Emit readable JavaScript, freestanding C11 (MiniRT), or compact MICO v2 bytecode for MiniVM — all verified for differential parity.",
     ],
     [
         "Self-hosting you can verify",
-        "Compiler updates must rebuild to the same output across successive generations and run a compiled example.",
+        "Every change must preserve both JavaScript and native -O3 C11 4-way SHA-256 bootstrap fixed points.",
     ],
     [
-        "A focused language core",
-        "Functions, control flow, text, lists, maps, and JSON provide a practical base for growing a language.",
+        "Embeddable & zero-dependency",
+        "Embed arbitrarily many isolated MiniVM instances in C11 with custom callbacks and gas limits, or build a zero-Node native CLI bundle.",
     ],
 ];
 
 const docs: readonly (readonly [string, string, string])[] = [
     [
         "Getting started",
-        "Build the tools and run your first program.",
+        "Install, scaffold a project with mini new, run, compile to C11, or build a zero-Node native CLI.",
         "mini://docs/getting-started",
     ],
     [
-        "Why {{name}}",
-        "Goals, audience, and design choices.",
-        "mini://docs/why-mini",
+        "Beginner's guide",
+        "Learn {{name}} step by step with runnable examples covering bindings, functions, lists, maps, and modules.",
+        "mini://docs/beginners-guide",
     ],
     [
-        "Language draft",
-        "Accepted syntax and function contracts, with open rules marked.",
-        "mini://docs/language",
+        "How-to cookbook",
+        "Practical recipes for mini.json projects, native C11 builds, multi-instance libminivm embedding, and LSP.",
+        "mini://docs/how-to",
     ],
     [
-        "Compiler reference",
-        "The self-hosted compiler, its commands, and the analysis interface.",
-        "mini://docs/compiler",
+        "Quick reference",
+        "One-page syntax, operators, collection defaults, CLI commands, and mini:// URI cheatsheet.",
+        "mini://docs/quick-reference",
     ],
     [
-        "Runtime",
-        "Supported Node range and the generated JavaScript contract.",
-        "mini://docs/runtime",
+        "Tooling & architecture",
+        "Complete guide to the mini router, mini-run / mini-run-ir / mini-run-vm, mini doc, mini help, and LSP.",
+        "mini://docs/tooling",
     ],
     [
-        "Releases",
-        "The official release cycle, artifacts, and verification.",
-        "mini://docs/releases",
+        "Portable VM & C11 embedding",
+        "Freestanding MiniRT, 3-tier bytecode execution, and multi-instance zero-global libminivm.",
+        "mini://docs/portable-vm-and-embedding",
     ],
 ];
 
@@ -241,9 +241,9 @@ function renderSampleCard(sample: RenderedSample): string {
 function renderHero(sample: RenderedSample): string {
     return `<section class="hero">
         <div class="hero-copy">
-          <p class="eyebrow">Alpha &middot; Node 22.18+ &middot; Apache-2.0</p>
+          <p class="eyebrow">Alpha &middot; JS, C11 &amp; MiniVM &middot; Apache-2.0</p>
           <h1>Build your language on a compiler that grows with it.</h1>
-          <p class="lede">${renderName("The compiler is written in {{name}} and emits readable JavaScript for Node. Extend the syntax and built-ins as your language takes shape.")}</p>
+          <p class="lede">${renderName("The compiler is written in {{name}} and targets readable JavaScript, freestanding C11, and a portable bytecode VM. Run standalone projects, embed MiniVM in C, or extend the language yourself.")}</p>
           <p class="actions">
             <a class="button" href="${escapeHtml(resolveMiniUri(resourceIndex, "mini://play", "index.html"))}">Try the playground</a>
             <a class="button ghost" href="${escapeHtml(resolveMiniUri(resourceIndex, "mini://docs/getting-started", "index.html"))}">Get started</a>
@@ -1832,21 +1832,112 @@ function renderDocPage(doc: IndexedDoc, sectionLabel = "Docs", sectionRoute = "d
 </html>`;
 }
 
-/// Render the documentation index page at dist/site/docs/index.html with static search.
+/// Curated documentation tracks and concise card summaries for /docs/index.html.
+const docDescriptions: Readonly<Record<string, string>> = {
+    "getting-started": "Install mini, scaffold a project with mini new, run, compile to C11, or build a zero-Node native CLI.",
+    "beginners-guide": "Hands-on tutorial covering values, bindings, control flow, functions, collections, modules, and a mini project.",
+    "why-mini": "Project goals, target audience, and foundational design tradeoffs.",
+    "how-to": "Copy-pasteable recipes for mini.json projects, --gas budgets, C11 binaries, libminivm embedding, debugging, and LSP.",
+    "evolving-language": "Step-by-step workflow for adding language features while preserving self-hosting.",
+    "website-and-linkage": "Canonical mini:// URIs, offline link verification, Mini Markdown renderer, #share= URLs, and Playground.",
+    "quick-reference": "One-page cheatsheet for mini syntax, strict operators, collection defaults, CLI flags, and mini:// URIs.",
+    "language": "Normative language specification covering syntax, semantics, and accepted contracts.",
+    "functions": "Standard library organization (libs/core, libs/util, libs/extra), #intrinsic rules, and mini doc.",
+    "parameter-passing": "Accepted call-by-sharing contract enforced identically across JavaScript, C11, and MiniVM.",
+    "tooling": "Complete CLI architecture (mini router, mini-run family, formatter, doc, help, native CLI, LSP) and tools/ inventory.",
+    "compiler": "Self-hosted compiler pipeline, commands, flags, shared AST/MiniIR mid-end, and backends.",
+    "ast": "Versioned MiniAST schema (0.2.0-alpha.1), node kinds, spans, and #intrinsic metadata.",
+    "parser": "Pure syntactic per-file recursive-descent parser and /// doc-comment attachment rules.",
+    "mir-and-bytecode": "Structured MiniIR, optimizer, MICO v2 binary format, debug line tables, and 5 peephole superinstructions.",
+    "c-target-and-embedding": "C11 backend scope, memory ownership, demand-filtered MiniRT, and freestanding layers.",
+    "portable-vm-and-embedding": "3-tier portable runners (mini-run, mini-run-ir, mini-run-vm) and multi-instance zero-global libminivm.",
+    "runtime": "Host runtime requirements for Node.js, native C11 toolchains, and freestanding targets.",
+    "benchmarks": "Measured C11 vs. V8, MiniVM superinstruction, native CLI startup, LSP, and bootstrap timings.",
+    "bootstrap": "Dual JavaScript and native -O3 C11 4-way SHA-256 fixed-point verification.",
+    "cases": "JSON test case schema, language/tooling fixtures, and verification conventions.",
+    "releases": "Official release cycle, tarball/VSIX packaging, manifest format, and SHA256SUMS verification.",
+    "versioning": "Independent grouped product version streams and tag conventions.",
+    "self-containment": "Function/emitter self-containment rules and target fallback invariants.",
+    "application-performance": "Paired 10-application JavaScript performance suite methodology and results.",
+    "runtime-performance": "Low-level runtime micro-benchmark audit and representation analysis.",
+};
+
+const docTracks: readonly { readonly title: string; readonly subtitle: string; readonly slugs: readonly string[] }[] = [
+    {
+        title: "Start here",
+        subtitle: "Install mini, run your first program, and learn the language step by step.",
+        slugs: ["getting-started", "beginners-guide", "why-mini"],
+    },
+    {
+        title: "How-to & workflows",
+        subtitle: "Task-oriented recipes for projects, C11 builds, embedding, debugging, and extending mini.",
+        slugs: ["how-to", "evolving-language", "website-and-linkage"],
+    },
+    {
+        title: "Language & tooling reference",
+        subtitle: "Quick cheatsheet, normative specification, standard library, and complete CLI/LSP guide.",
+        slugs: ["quick-reference", "language", "functions", "parameter-passing", "tooling"],
+    },
+    {
+        title: "Compiler, VM & embedding",
+        subtitle: "Pipeline architecture, MiniIR, MiniCode v2 bytecode, freestanding C11, and multi-instance libminivm.",
+        slugs: ["compiler", "ast", "parser", "mir-and-bytecode", "c-target-and-embedding", "portable-vm-and-embedding", "runtime"],
+    },
+    {
+        title: "Benchmarks, verification & releases",
+        subtitle: "Performance records, dual JS/C11 bootstrap fixed points, test cases, and release engineering.",
+        slugs: ["benchmarks", "bootstrap", "cases", "releases", "versioning", "self-containment", "application-performance", "runtime-performance"],
+    },
+];
+
+/// Render the documentation index page at dist/site/docs/index.html with curated tracks and static search.
 function renderDocsIndex(): string {
-    const cards = resourceIndex.docOrder.map((slug) => {
+    const renderedSlugs = new Set<string>();
+    const renderCard = (slug: string): string => {
         const doc = resourceIndex.docs.get(slug);
         if (doc === undefined) return "";
+        renderedSlugs.add(slug);
         const href = resolveMiniUri(resourceIndex, `mini://docs/${slug}`, "docs/index.html");
-        return `<a class="doc" href="${escapeHtml(href)}"><h3>${escapeHtml(doc.title)}</h3><p><code>${escapeHtml(doc.source_path)}</code></p></a>`;
-    }).join("\n        ");
+        const summary = docDescriptions[slug] ?? doc.source_path;
+        return `<a class="doc" href="${escapeHtml(href)}"><h3>${escapeHtml(doc.title)}</h3><p>${escapeHtml(summary)}</p></a>`;
+    };
+    const trackSections = docTracks.map((track) => {
+        const cards = track.slugs.map(renderCard).filter((c) => c !== "").join("\n        ");
+        if (cards === "") return "";
+        return `<section class="section">
+      <div class="section-head">
+        <h2>${escapeHtml(track.title)}</h2>
+        <p>${escapeHtml(track.subtitle)}</p>
+      </div>
+      <div class="docs">
+        ${cards}
+      </div>
+    </section>`;
+    }).filter((s) => s !== "");
+
+    const extraCards = resourceIndex.docOrder
+        .filter((slug) => !renderedSlugs.has(slug))
+        .map(renderCard)
+        .filter((c) => c !== "");
+    if (extraCards.length > 0) {
+        trackSections.push(`<section class="section">
+      <div class="section-head">
+        <h2>Additional guides</h2>
+        <p>More documentation pages from <code>docs/*.md</code>.</p>
+      </div>
+      <div class="docs">
+        ${extraCards.join("\n        ")}
+      </div>
+    </section>`);
+    }
+
     return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>mini &mdash; docs</title>
-  <meta name="description" content="Mini language, compiler, runtime, and tooling documentation.">
+  <meta name="description" content="Mini language, compiler, runtime, embedding, and tooling documentation.">
   <link rel="icon" href="../favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="../style.css?rev=${sourceCommit}">
 </head>
@@ -1865,16 +1956,14 @@ function renderDocsIndex(): string {
     <section class="section">
       <div class="section-head">
         <h1>Documentation</h1>
-        <p>Canonical docs built directly from <code>docs/*.md</code> with verified <code>mini://</code> links and playable snippets.</p>
+        <p>Guides, tutorials, how-to recipes, and compiler references built directly from <code>docs/*.md</code> with verified <code>mini://</code> links and playable snippets.</p>
       </div>
       <div class="site-search">
         <input id="site-search-input" type="search" placeholder="Search docs, modules, symbols, and samples…" aria-label="Search documentation" data-search-url="../search.json?rev=${sourceCommit}" data-root-prefix="../">
         <div id="site-search-results" class="search-results" hidden></div>
       </div>
-      <div class="docs">
-        ${cards}
-      </div>
     </section>
+    ${trackSections.join("\n    ")}
   </main>
   <footer class="site-footer">
     <p>${renderName("{{name}} is alpha software.")} <a href="${repo}/blob/main/LICENSE">Apache-2.0</a> licensed.</p>

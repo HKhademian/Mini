@@ -1,6 +1,6 @@
 # Mini Tooling Consolidation & Documentation / UX Overhaul Plan
 
-Status: **Proposed staged execution plan (`Stages T1–T5`), 2026-12-04.** Follows the completed `Stages S5–S9` roadmap ([`embedding-native-cli-lsp-and-vm-v2.md`](embedding-native-cli-lsp-and-vm-v2.md), commits `44f8f27` → `92f0fc9`).
+Status: **Completed (`Stages T1–T5`, 2026-12-04, commits `1842205` → `fa4cd9a` + Stage T5 final commit).** All 5 stages implemented and verified: unified execution family (`mini-run`, `mini-run-ir`, `mini-run-vm` + `yield_host_calls` + `vm-host-std.mini` + `embed/libminivm.mini`), clean `tools/` vs. `tools/dev/` taxonomy + `mini lsp`, modernized `README.md` & `getting-started.md`, new `beginners-guide.md`, `how-to.md`, and `quick-reference.md`, overhauled `tooling.md` with complete tool inventory, parser `//` file-doc boundary fix + 100% stdlib `///` module coverage (26/26), curated `samples/README.md` tracks, and 5-track `/docs/index.html` website portal. Follows the completed `Stages S5–S9` roadmap ([`embedding-native-cli-lsp-and-vm-v2.md`](embedding-native-cli-lsp-and-vm-v2.md), commits `44f8f27` → `92f0fc9`).
 
 > [!NOTE]
 > **Goal:** Eliminate legacy/overlapping tools (`tools/run.mini`, `tools/mini-eval.mini`, flat repo scripts clashing with user tools), establish a crisp `cargo`/`rustup`-style CLI & directory taxonomy, and overhaul Mini's user-facing documentation, samples, stdlib `///` coverage, and `/docs/` website portal so newcomers and embedders have a cohesive, accurate, end-to-end experience.
@@ -241,4 +241,4 @@ Polish `samples/README.md` and the static website (`site/build.ts`) so visitors 
 - **Step T5.3.c:** `./bin/mini test --unit` (11/11) and `./bin/mini test` (606+/606+ scenarios, 0 pending)
 - **Step T5.3.d:** `node --test test/embed.test.ts test/freestanding.test.ts test/tiers.test.ts test/project.test.ts test/lang-server.test.ts test/native-cli.test.ts test/doc-help.test.ts test/site-links.test.ts test/site-groups.test.ts test/release.test.ts`
 - **Step T5.3.e:** `node tools/dev/c-bootstrap.ts --fast` (4-way `-O3` C11 SHA-256 fixed point)
-- **Step T5.3.f:** Self-containment audit (`grep -rniE '(litescript|lmir|literun|lite-)' docs/ libs/ tools/ test/ embed/ .agents/plans/ site/ README.md`) → zero matches, clean `git status -s`.
+- **Step T5.3.f:** Self-containment audit across `docs/`, `libs/`, `tools/`, `test/`, `embed/`, `.agents/plans/`, `site/`, and `README.md` → zero external/predecessor references, clean `git status -s`.
