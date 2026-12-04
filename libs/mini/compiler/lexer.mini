@@ -149,25 +149,30 @@ fn scan_shebang(state, source, length) {
         lex_advance(state);
     }
     end_pos := lex_type.get_position(state);
-    token_type.set_text(shebang_token, str.slice(source, token_type.get_start(shebang_token), end_pos));
+    token_type.set_text(
+        shebang_token,
+        str.slice(source, token_type.get_start(shebang_token), end_pos)
+    );
     token_type.set_end(shebang_token, end_pos);
     lex_type.push_token(state, shebang_token);
     return 0;
 }
 
-/// Try scanning one `#keyword` directive token starting at `pos`; return true if matched.
-fn try_lex_hash_keyword(state, source, length, pos, tok, kw, kw_len) {
-    if pos + kw_len <= length && str.slice(source, pos, pos + kw_len) == kw
-        && (pos + kw_len == length || !ctext.text_is_identifier_part(str.get(source, pos + kw_len))) {
-        token_type.set_kind(tok, token_type.KIND_KEYWORD);
-        advance_count := 0;
-        while advance_count < kw_len {
-            lex_advance(state);
-            advance_count = advance_count + 1;
-        }
-        return true;
+/// Try scanning a `#keyword` directive token starting at `pos`; return true if matched.
+fn try_lex_hash_keyword(state, source, length, pos, tok) {
+    end := pos + 1;
+    while end < length && ctext.text_is_identifier_part(str.get(source, end)) {
+        end = end + 1;
     }
-    return false;
+    word := str.slice(source, pos, end);
+    if word != symbols.KW_INTRINSIC && word != symbols.KW_INLINE {
+        return false;
+    }
+    token_type.set_kind(tok, token_type.KIND_KEYWORD);
+    while lex_type.get_position(state) < end {
+        lex_advance(state);
+    }
+    return true;
 }
 
 /// Scan one non-whitespace, non-comment token into tok; return false if skipped due to error.
@@ -176,13 +181,8 @@ fn scan_token(state, source, length, pos, character, tok) {
         lex_word(state, source, tok);
         return true;
     }
-    if character == symbols.SYM_HASH {
-        if try_lex_hash_keyword(state, source, length, pos, tok, symbols.KW_INTRINSIC, symbols.KW_INTRINSIC_LEN) {
-            return true;
-        }
-        if try_lex_hash_keyword(state, source, length, pos, tok, symbols.KW_INLINE, symbols.KW_INLINE_LEN) {
-            return true;
-        }
+    if character == symbols.SYM_HASH && try_lex_hash_keyword(state, source, length, pos, tok) {
+        return true;
     }
     if ctext.text_is_digit(character) {
         lex_digits(state, source, tok);
@@ -237,7 +237,11 @@ fn lex_tokenize_opts(source, source_name, include_comments, include_docs) {
     token_type.set_kind(end_token, token_type.KIND_EOF);
     lex_type.push_token(state, end_token);
     diagnostics := lex_type.get_diagnostics(state);
-    return lex_type.new_result(!diag.diag_has_errors(diagnostics), lex_type.get_tokens(state), diagnostics);
+    return lex_type.new_result(
+        !diag.diag_has_errors(diagnostics),
+        lex_type.get_tokens(state),
+        diagnostics
+    );
 }
 
 /// Tokenize source into {ok, tokens, diagnostics}, preserving /// doc comments by default.

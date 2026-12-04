@@ -79,7 +79,6 @@ fn host_special_names() {
 
 HOST_SPECIAL_NAMES := host_special_names();
 CORE_MODULE_PREFIX := "core/";
-CORE_MODULE_PREFIX_LEN := 5;
 
 /// Map a (logical_module, member_name) intrinsic to its canonical flat host symbol.
 fn lower_host_target_name(logical_module, name) {
@@ -88,7 +87,7 @@ fn lower_host_target_name(logical_module, name) {
         return map.get(HOST_SPECIAL_NAMES, key);
     }
     if text.starts_with(logical_module, CORE_MODULE_PREFIX) {
-        mod_name := text.slice(logical_module, CORE_MODULE_PREFIX_LEN, text.length(logical_module));
+        mod_name := text.slice(logical_module, text.length(CORE_MODULE_PREFIX), text.length(logical_module));
         prefix := text.replace(mod_name, "/", "_") + "_";
         if !text.starts_with(name, prefix) && !text.starts_with(name, "directory_") {
             return prefix + name;
@@ -180,7 +179,11 @@ fn lower_mark_expr(reach, node) {
     if kind == ast_type.KIND_NAME {
         cur_mod := mir_type.get_current_module(reach);
         if cur_mod != "" {
-            map.set(mir_type.get_used_globals(reach), cur_mod + "::" + ast_type.get_name(node), true);
+            map.set(
+                mir_type.get_used_globals(reach),
+                cur_mod + "::" + ast_type.get_name(node),
+                true
+            );
         }
         return 0;
     }
@@ -250,7 +253,11 @@ fn lower_mark_stmt(reach, stmt) {
     if kind == ast_type.KIND_ASSIGNMENT {
         cur_mod := mir_type.get_current_module(reach);
         if cur_mod != "" {
-            map.set(mir_type.get_used_globals(reach), cur_mod + "::" + ast_type.get_name(stmt), true);
+            map.set(
+                mir_type.get_used_globals(reach),
+                cur_mod + "::" + ast_type.get_name(stmt),
+                true
+            );
         }
         lower_mark_expr(reach, ast_type.get_value(stmt));
         return 0;
@@ -287,7 +294,11 @@ fn lower_mark_function_key(reach, qkey) {
     }
     fn_info := map.get(by_key, qkey);
     name := module_type.get_decl_name(fn_info);
-    is_host := lower_is_host_function(fn_info, mir_type.is_reference(reach), mir_type.get_host_overrides(reach));
+    is_host := lower_is_host_function(
+        fn_info,
+        mir_type.is_reference(reach),
+        mir_type.get_host_overrides(reach)
+    );
     if is_host {
         host_set := mir_type.get_host_set(reach);
         logical_mod := module_type.get_decl_logical_module(fn_info);
@@ -382,7 +393,8 @@ fn lower_short_circuit(ctx, fn_ctx, op, left_node, right_node, out_stmts) {
     if op == symbols.OP_AND {
         list.push_back(
             out_stmts,
-            mir_type.new_decl_local(res_slot, res_name, mir_type.new_const(symbols.VAL_BOOLEAN, false))
+            mir_type.new_decl_local(res_slot, res_name, mir_type.new_const(symbols.VAL_BOOLEAN,
+            false))
         );
         list.push_back(out_stmts, mir_type.new_if(lhs_expr, lhs_hint, rhs_stmts, list.new()));
     } else {
@@ -406,7 +418,11 @@ fn lower_call_expr(ctx, fn_ctx, node, out_stmts) {
             fn_info = map.get(by_key, rk);
         }
     }
-    is_host := lower_is_host_function(fn_info, mir_type.is_reference(ctx), mir_type.get_host_overrides(ctx));
+    is_host := lower_is_host_function(
+        fn_info,
+        mir_type.is_reference(ctx),
+        mir_type.get_host_overrides(ctx)
+    );
     target_callee := callee;
     if is_host {
         target_callee = lower_host_target_name(
@@ -452,7 +468,12 @@ fn lower_call_expr(ctx, fn_ctx, node, out_stmts) {
         list.push_back(final_args, a_expr);
         i = i + 1;
     }
-    return mir_type.new_call(target_callee, module_type.get_decl_logical_module(fn_info), final_args, is_host);
+    return mir_type.new_call(
+        target_callee,
+        module_type.get_decl_logical_module(fn_info),
+        final_args,
+        is_host
+    );
 }
 
 /// Lower one AST expression into Selective Structured ANF, appending prelude stmts to out_stmts.
@@ -492,7 +513,14 @@ fn lower_expr(ctx, fn_ctx, node, out_stmts) {
     if kind == ast_type.KIND_BINARY {
         op := ast_type.get_operator(node);
         if symbols.is_logical_op(op) {
-            return lower_short_circuit(ctx, fn_ctx, op, ast_type.get_left(node), ast_type.get_right(node), out_stmts);
+            return lower_short_circuit(
+                ctx,
+                fn_ctx,
+                op,
+                ast_type.get_left(node),
+                ast_type.get_right(node),
+                out_stmts
+            );
         }
         chain := list.new();
         cur := node;
@@ -554,7 +582,10 @@ fn lower_stmt(ctx, fn_ctx, stmt, out_stmts, at_top_level) {
         }
         slot := lower_alloc_local(fn_ctx, name);
         map.set(mir_type.get_locals(fn_ctx), name, slot);
-        list.push_back(out_stmts, lower_with_line(mir_type.new_decl_local(slot, name, init_expr), stmt));
+        list.push_back(
+            out_stmts,
+            lower_with_line(mir_type.new_decl_local(slot, name, init_expr), stmt)
+        );
         return 0;
     }
     if kind == ast_type.KIND_ASSIGNMENT {
@@ -830,7 +861,14 @@ fn build_module_mangle_keys(order, modules_map, entry_module) {
 }
 
 /// Assign collision-free MIR function names, preserving bare names when unambiguous or exported.
-fn assign_mir_fn_names(all_decls, entry_module, export_set, play_hook_set, play_mod_hooks, mangle_keys) {
+fn assign_mir_fn_names(
+    all_decls,
+    entry_module,
+    export_set,
+    play_hook_set,
+    play_mod_hooks,
+    mangle_keys
+) {
     fn_name_counts := map.new();
     d_i := 0;
     while d_i < list.length(all_decls) {
@@ -857,7 +895,8 @@ fn assign_mir_fn_names(all_decls, entry_module, export_set, play_hook_set, play_
             lkey := logical + "::" + fname;
             if map.has(play_mod_hooks, lkey) {
                 map.set(fn_mir_names, qkey, map.get(play_mod_hooks, lkey));
-            } else if map.get(fn_name_counts, fname) == 1 || canon == entry_module || map.has(export_set, fname)
+            } else if map.get(fn_name_counts, fname) == 1 || canon == entry_module || map.has(export_set,
+                fname)
                 || map.has(play_hook_set, fname) {
                 map.set(fn_mir_names, qkey, fname);
             } else {
@@ -874,7 +913,14 @@ fn assign_mir_fn_names(all_decls, entry_module, export_set, play_hook_set, play_
 }
 
 /// Collect reachable depth-0 global descriptors in deterministic module postorder.
-fn collect_reachable_globals(order, modules_map, entry_module, keep_all, used_globals, mangle_keys) {
+fn collect_reachable_globals(
+    order,
+    modules_map,
+    entry_module,
+    keep_all,
+    used_globals,
+    mangle_keys
+) {
     kept := list.new();
     seen_qkeys := map.new();
     gname_counts := map.new();
@@ -925,7 +971,14 @@ fn collect_reachable_globals(order, modules_map, entry_module, keep_all, used_gl
         }
         list.push_back(
             globals,
-            mir_type.new_global_desc(gid, emit_name, gname, mir_type.get_file_order(entry), canonical, false)
+            mir_type.new_global_desc(
+                gid,
+                emit_name,
+                gname,
+                mir_type.get_file_order(entry),
+                canonical,
+                false
+            )
         );
         map.set(global_ids_by_key, qkey, gid);
         k = k + 1;
@@ -956,7 +1009,10 @@ fn lower_module_init(ctx, canonical, rec, module_index) {
         return 0;
     }
     init_name := "$file_init_" + number.to_text(module_index);
-    list.push_back(init_stmts, mir_type.new_return(mir_type.new_const(symbols.VAL_NUMBER, "0")));
+    list.push_back(
+        init_stmts,
+        mir_type.new_return(mir_type.new_const(symbols.VAL_NUMBER, "0"))
+    );
     return mir_type.new_function(
         init_name,
         canonical,
@@ -1039,7 +1095,14 @@ fn lower_program(checked, options) {
         play_mod_hooks
     );
     mangle_keys := build_module_mangle_keys(order, modules_map, entry_module);
-    fn_mir_names := assign_mir_fn_names(all_decls, entry_module, export_set, play_hook_set, play_mod_hooks, mangle_keys);
+    fn_mir_names := assign_mir_fn_names(
+        all_decls,
+        entry_module,
+        export_set,
+        play_hook_set,
+        play_mod_hooks,
+        mangle_keys
+    );
     ginfo := collect_reachable_globals(
         order,
         modules_map,

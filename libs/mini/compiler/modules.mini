@@ -20,9 +20,7 @@ symbols := import "./type/symbols";
 token_type := import "./type/token";
 
 MINI_EXT := ".mini";
-MINI_EXT_LEN := 5;
 LIBS_PREFIX := "libs/";
-LIBS_PREFIX_LEN := 5;
 LIBS_MARKER := "/libs/";
 
 /// Normalize a canonical path against a libs root to produce a logical import path.
@@ -39,11 +37,11 @@ fn modules_logical_path(canonical_path, libs_root) {
         if idx >= 0 {
             clean = text.slice(clean, idx + text.length(LIBS_MARKER), text.length(clean));
         } else if text.starts_with(clean, LIBS_PREFIX) {
-            clean = text.slice(clean, LIBS_PREFIX_LEN, text.length(clean));
+            clean = text.slice(clean, text.length(LIBS_PREFIX), text.length(clean));
         }
     }
     if text.ends_with(clean, MINI_EXT) {
-        clean = text.slice(clean, 0, text.length(clean) - MINI_EXT_LEN);
+        clean = text.slice(clean, 0, text.length(clean) - text.length(MINI_EXT));
     }
     return clean;
 }
@@ -79,7 +77,15 @@ fn modules_candidate_exists(candidate, sources, read_disk) {
 }
 
 /// Resolve an import across relative paths, named package roots, extra library dirs, and stdlib.
-fn modules_resolve_import_multi(base, spec, libs_root, extra_libs, pkg_roots, sources, read_disk) {
+fn modules_resolve_import_multi(
+    base,
+    spec,
+    libs_root,
+    extra_libs,
+    pkg_roots,
+    sources,
+    read_disk
+) {
     if text.starts_with(spec, "/") || text.starts_with(spec, "./") || text.starts_with(spec, "../") {
         return modules_resolve_import(base, spec, libs_root);
     }
@@ -294,7 +300,11 @@ fn modules_visit(loader, canonical_path, display_name, is_entry, import_node) {
     }
     map.set(visited, canonical_path, true);
 
-    read := modules_read_source(canonical_path, mod_type.get_sources(loader), mod_type.get_read_disk(loader));
+    read := modules_read_source(
+        canonical_path,
+        mod_type.get_sources(loader),
+        mod_type.get_read_disk(loader)
+    );
     if !mod_type.is_ok(read) {
         if import_node != 0 {
             diag.diag_push_error(
@@ -479,7 +489,8 @@ fn modules_load(entry_path, sources, options) {
         has_shebang = mod_type.get_has_shebang(map.get(modules_map, canonical_entry));
     }
 
-    program := mod_type.new_program(canonical_entry, display_name, has_shebang, order, modules_map, decl_index);
+    program := mod_type.new_program(canonical_entry, display_name, has_shebang, order, modules_map,
+        decl_index);
     diagnostics := mod_type.get_diagnostics(loader);
     return mod_type.new_load_result(!diag.diag_has_errors(diagnostics), program, diagnostics, loader);
 }
@@ -517,7 +528,7 @@ fn modules_export_library_docs(root) {
                 if text.ends_with(name, MINI_EXT) {
                     full_path := path.join(dir, name);
                     source_rel := LIBS_PREFIX + group + "/" + name;
-                    logical := group + "/" + text.slice(name, 0, text.length(name) - MINI_EXT_LEN);
+                    logical := group + "/" + text.slice(name, 0, text.length(name) - text.length(MINI_EXT));
                     lexed := lexer.lex_tokenize_result(file.read(full_path), source_rel, true);
                     parsed := parser.parser_parse_file(lex_type.get_tokens(lexed), source_rel);
                     ast_mod := parser_type.get_module(parsed);
@@ -526,8 +537,11 @@ fn modules_export_library_docs(root) {
                     raw_imports := ast_type.get_imports(ast_mod);
                     imp_i := 0;
                     while imp_i < list.length(raw_imports) {
-                        resolved := modules_resolve_import(full_path, ast_type.get_path(list.get(raw_imports, imp_i)),
-                            libs_root);
+                        resolved := modules_resolve_import(
+                            full_path,
+                            ast_type.get_path(list.get(raw_imports, imp_i)),
+                            libs_root
+                        );
                         list.push_back(imports_out, modules_logical_path(resolved, libs_root));
                         imp_i = imp_i + 1;
                     }

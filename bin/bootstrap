@@ -1347,43 +1347,41 @@ function scan_shebang(state = 0, source = 0, length = 0) {
     push_back(map_get(state, "tokens"), shebang_token);
     return 0;
 }
-function try_lex_hash_keyword(state = 0, source = 0, length = 0, pos = 0, tok = 0, kw = 0, kw_len = 0) {
-    let $sc7$7 = false;
-    if (((pos + kw_len) <= length)) {
-        $sc7$7 = (text_slice(source, pos, (pos + kw_len)) === kw);
-    }
-    let $sc8$8 = false;
-    if ($sc7$7) {
-        let $sc9$9 = true;
-        if (((pos + kw_len) === length)) {
-        } else {
-            $sc9$9 = (!text_is_identifier_part(text_get(source, (pos + kw_len))));
+function try_lex_hash_keyword(state = 0, source = 0, length = 0, pos = 0, tok = 0) {
+    let end = (pos + 1);
+    for (;;) {
+        let $sc6$6 = false;
+        if ((end < length)) {
+            $sc6$6 = text_is_identifier_part(text_get(source, end));
         }
-        $sc8$8 = $sc9$9;
+        if (!($sc6$6)) break;
+        end = (end + 1);
+    }
+    let word = text_slice(source, pos, end);
+    let $sc8$8 = false;
+    if ((word !== "#intrinsic")) {
+        $sc8$8 = (word !== "#inline");
     }
     if ($sc8$8) {
-        map_set(tok, "kind", "keyword");
-        let advance_count = 0;
-        while ((advance_count < kw_len)) {
-            lex_advance(state);
-            advance_count = (advance_count + 1);
-        }
-        return true;
+        return false;
     }
-    return false;
+    map_set(tok, "kind", "keyword");
+    while ((map_get(state, "position") < end)) {
+        lex_advance(state);
+    }
+    return true;
 }
 function scan_token(state = 0, source = 0, length = 0, pos = 0, character = 0, tok = 0) {
     if ((text_find("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_", character) >= 0)) {
         lex_word(state, source, tok);
         return true;
     }
+    let $sc6$6 = false;
     if ((character === "#")) {
-        if (try_lex_hash_keyword(state, source, length, pos, tok, "#intrinsic", 10)) {
-            return true;
-        }
-        if (try_lex_hash_keyword(state, source, length, pos, tok, "#inline", 7)) {
-            return true;
-        }
+        $sc6$6 = try_lex_hash_keyword(state, source, length, pos, tok);
+    }
+    if ($sc6$6) {
+        return true;
     }
     if ((text_find("0123456789", character) >= 0)) {
         lex_digits(state, source, tok);
@@ -1393,11 +1391,11 @@ function scan_token(state = 0, source = 0, length = 0, pos = 0, character = 0, t
         lex_text(state, source, tok);
         return true;
     }
-    let $sc8$8 = false;
+    let $sc7$7 = false;
     if (((pos + 2) <= length)) {
-        $sc8$8 = text_is_two_character_symbol(text_slice(source, pos, (pos + 2)));
+        $sc7$7 = text_is_two_character_symbol(text_slice(source, pos, (pos + 2)));
     }
-    if ($sc8$8) {
+    if ($sc7$7) {
         lex_advance(state);
         lex_advance(state);
         return true;
@@ -1406,9 +1404,9 @@ function scan_token(state = 0, source = 0, length = 0, pos = 0, character = 0, t
         lex_advance(state);
         return true;
     }
-    let $t9$9 = map_get(state, "diagnostics");
-    let $inl_11$11 = ("unexpected character " + json_text(character));
-    push_back($t9$9, mini_compiler_type_diagnostic__new("error", "lex", tok, $inl_11$11));
+    let $t8$8 = map_get(state, "diagnostics");
+    let $inl_10$10 = ("unexpected character " + json_text(character));
+    push_back($t8$8, mini_compiler_type_diagnostic__new("error", "lex", tok, $inl_10$10));
     lex_advance(state);
     return false;
 }
@@ -2539,13 +2537,14 @@ function modules_logical_path(canonical_path = 0, libs_root = 0) {
             clean = text_slice(clean, $t8$8, text_length(clean));
         } else {
             if (starts_with(clean, "libs/")) {
-                clean = text_slice(clean, 5, text_length(clean));
+                let $t9$9 = text_length("libs/");
+                clean = text_slice(clean, $t9$9, text_length(clean));
             }
         }
     }
     if (ends_with(clean, ".mini")) {
         let $t10$10 = text_length(clean);
-        clean = text_slice(clean, 0, ($t10$10 - 5));
+        clean = text_slice(clean, 0, ($t10$10 - text_length(".mini")));
     }
     return clean;
 }
@@ -4533,7 +4532,8 @@ function lower_host_target_name(logical_module = 0, name = 0) {
         return map_get($mini_global($init_0, HOST_SPECIAL_NAMES, "HOST_SPECIAL_NAMES"), key);
     }
     if (starts_with(logical_module, "core/")) {
-        let mod_name = text_slice(logical_module, 5, text_length(logical_module));
+        let $t3$3 = text_length("core/");
+        let mod_name = text_slice(logical_module, $t3$3, text_length(logical_module));
         let prefix = (replace(mod_name, "/", "_") + "_");
         let $sc6$6 = false;
         if ((!starts_with(name, prefix))) {
