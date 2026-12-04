@@ -97,7 +97,7 @@ fn project_discover_dir(project_dir, source_path) {
             }
         }
     }
-    if path.is_file("mini.json") {
+    if (source_path == "" || !path.is_absolute(source_path)) && path.is_file("mini.json") {
         return ".";
     }
     return "";
@@ -139,6 +139,12 @@ fn is_valid_imports_mode(mode) {
         || mode == config_type.IMPORTS_BOTTOM;
 }
 
+/// Return whether a file-doc placement mode string is valid.
+fn is_valid_file_doc_mode(mode) {
+    return mode == config_type.FILE_DOC_PRESERVE || mode == config_type.FILE_DOC_HEADER
+        || mode == config_type.FILE_DOC_FOOTER;
+}
+
 /// Extract the optional `format` section from raw parsed `mini.json` data.
 fn parse_manifest_format(raw_fmt) {
     fmt := config_type.new_format_config();
@@ -146,6 +152,11 @@ fn parse_manifest_format(raw_fmt) {
         && value.is_text(map.get(raw_fmt, config_type.KEY_IMPORTS))
         && is_valid_imports_mode(map.get(raw_fmt, config_type.KEY_IMPORTS)) {
         config_type.set_imports(fmt, map.get(raw_fmt, config_type.KEY_IMPORTS));
+    }
+    if map.has(raw_fmt, config_type.KEY_FILE_DOC)
+        && value.is_text(map.get(raw_fmt, config_type.KEY_FILE_DOC))
+        && is_valid_file_doc_mode(map.get(raw_fmt, config_type.KEY_FILE_DOC)) {
+        config_type.set_file_doc(fmt, map.get(raw_fmt, config_type.KEY_FILE_DOC));
     }
     if map.has(raw_fmt, config_type.KEY_SORT_IMPORTS)
         && value.is_boolean(map.get(raw_fmt, config_type.KEY_SORT_IMPORTS)) {
@@ -400,6 +411,7 @@ fn project_parse_lint_flag(args, index, lint_cfg) {
 fn project_default_format_config() {
     fmt := config_type.new_format_config();
     config_type.set_imports(fmt, config_type.IMPORTS_PRESERVE);
+    config_type.set_file_doc(fmt, config_type.FILE_DOC_PRESERVE);
     config_type.set_sort_imports(fmt, true);
     config_type.set_line_width(fmt, 100);
     config_type.set_indent_width(fmt, 4);
@@ -435,6 +447,9 @@ fn project_apply_format_opts(manifest_fmt, cli_fmt) {
         if config_type.has_imports(manifest_fmt) {
             config_type.set_imports(out, config_type.get_imports(manifest_fmt));
         }
+        if config_type.has_file_doc(manifest_fmt) {
+            config_type.set_file_doc(out, config_type.get_file_doc(manifest_fmt));
+        }
         if config_type.has_sort_imports(manifest_fmt) {
             config_type.set_sort_imports(out, config_type.is_sort_imports(manifest_fmt));
         }
@@ -454,6 +469,9 @@ fn project_apply_format_opts(manifest_fmt, cli_fmt) {
     if value.is_map(cli_fmt) {
         if config_type.has_imports(cli_fmt) {
             config_type.set_imports(out, config_type.get_imports(cli_fmt));
+        }
+        if config_type.has_file_doc(cli_fmt) {
+            config_type.set_file_doc(out, config_type.get_file_doc(cli_fmt));
         }
         if config_type.has_sort_imports(cli_fmt) {
             config_type.set_sort_imports(out, config_type.is_sort_imports(cli_fmt));
@@ -506,6 +524,27 @@ fn project_parse_format_flag(args, index, fmt_cfg) {
             return out;
         }
         config_type.set_imports(fmt_cfg, raw);
+        config_type.set_advance(out, adv);
+        return out;
+    }
+    if arg == config_type.FLAG_FILE_DOC || text.starts_with(arg, config_type.FLAG_FILE_DOC_EQ) {
+        config_type.set_matched(out, true);
+        raw := "";
+        adv := 0;
+        if arg == config_type.FLAG_FILE_DOC {
+            if index + 1 < list.length(args) {
+                raw = list.get(args, index + 1);
+                adv = 2;
+            }
+        } else {
+            raw = text.slice(arg, text.length(config_type.FLAG_FILE_DOC_EQ), text.length(arg));
+            adv = 1;
+        }
+        if adv == 0 || !is_valid_file_doc_mode(raw) {
+            config_type.set_error(out, "--file-doc requires one of: preserve, header, footer");
+            return out;
+        }
+        config_type.set_file_doc(fmt_cfg, raw);
         config_type.set_advance(out, adv);
         return out;
     }

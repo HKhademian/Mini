@@ -167,6 +167,7 @@ manifest settings:
 {
   "format": {
     "imports": "preserve",
+    "file_doc": "preserve",
     "sort_imports": true,
     "line_width": 100,
     "indent_width": 4,
@@ -176,6 +177,7 @@ manifest settings:
 ```
 
 - `--imports preserve|top|bottom` (`"imports"`): keep import blocks where written (`preserve`, default), gather them at the top after any leading file doc block (`top`), or gather them at the bottom before any trailing footer doc block (`bottom`, Jai-style).
+- `--file-doc preserve|header|footer` (`"file_doc"`): keep file-level `///` documentation where written (`preserve`, default), place it at the top (`header`), or place it at the very end after bottom imports (`footer`).
 - `--sort-imports` / `--no-sort-imports` (`"sort_imports"`): enable or disable canonical import sorting (default `true`).
 - `--line-width N` (`"line_width"`): maximum line width (default `100`).
 - `--indent-width N` (`"indent_width"`): indentation width in spaces (default `4`).

@@ -161,98 +161,174 @@ fn format_file_footer_start(lines) {
     return i;
 }
 
-/// Organize top-level import lines according to `imports_mode` (`preserve`, `top`, `bottom`) and `sort_imports`.
-fn format_organize_imports(lines, imports_mode, sort_imports) {
-    if imports_mode == config_type.IMPORTS_PRESERVE {
+/// Find the end index (exclusive) of a leading `///` file-doc block, or 0 if none.
+/// Recognizes `///` lines followed by a blank line, EOF, or a lone `//` separator line.
+fn format_file_doc_header_end(lines) {
+    n := list.length(lines);
+    i := 0;
+    while i < n && str.starts_with(list.get(lines, i), symbols.DOC_COMMENT_PREFIX) {
+        i = i + 1;
+    }
+    if i == 0 {
+        return 0;
+    }
+    if i == n || list.get(lines, i) == "" {
+        return i;
+    }
+    if list.get(lines, i) == "//" && (i + 1 == n || list.get(lines, i + 1) == "") {
+        return i;
+    }
+    return 0;
+}
+
+/// Find the start index of a trailing `///` file-doc block at the end of `lines`.
+fn format_file_doc_footer_start(lines) {
+    n := list.length(lines);
+    i := n;
+    while i > 0 && str.starts_with(list.get(lines, i - 1), symbols.DOC_COMMENT_PREFIX) {
+        i = i - 1;
+    }
+    return i;
+}
+
+/// Append a slice `lines[start..end]` to `out`.
+fn format_append_range(out, lines, start, end) {
+    i := start;
+    while i < end {
+        list.push_back(out, list.get(lines, i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+/// Append `section` to `out`, inserting a blank separator line if `out` is already non-empty.
+fn format_append_section(out, section) {
+    if list.length(section) == 0 {
+        return 0;
+    }
+    if list.length(out) > 0 {
+        list.push_back(out, "");
+    }
+    format_append_range(out, section, 0, list.length(section));
+    return 0;
+}
+
+/// Organize top-level import lines and file-doc sections according to configured layout modes.
+fn format_organize_sections(lines, imports_mode, sort_imports, file_doc_mode) {
+    if imports_mode == config_type.IMPORTS_PRESERVE
+        && file_doc_mode == config_type.FILE_DOC_PRESERVE {
         if sort_imports {
             return format_sort_imports(lines);
         }
         return lines;
     }
-    imp_lines := list.new();
-    rest_raw := list.new();
-    i := 0;
-    while i < list.length(lines) {
-        line := list.get(lines, i);
-        if format_import_line_key(line) != "" {
-            list.push_back(imp_lines, line);
-        } else {
-            list.push_back(rest_raw, line);
-        }
-        i = i + 1;
-    }
-    if list.length(imp_lines) == 0 {
-        return lines;
-    }
     ordered_imps := list.new();
-    if sort_imports {
-        emit_sorted_import_run(imp_lines, ordered_imps);
+    rest_raw := list.new();
+    if imports_mode == config_type.IMPORTS_PRESERVE {
+        if sort_imports {
+            rest_raw = format_sort_imports(lines);
+        } else {
+            rest_raw = lines;
+        }
     } else {
-        ordered_imps = imp_lines;
+        imp_lines := list.new();
+        i := 0;
+        while i < list.length(lines) {
+            line := list.get(lines, i);
+            if format_import_line_key(line) != "" {
+                list.push_back(imp_lines, line);
+            } else {
+                list.push_back(rest_raw, line);
+            }
+            i = i + 1;
+        }
+        if sort_imports && list.length(imp_lines) > 0 {
+            emit_sorted_import_run(imp_lines, ordered_imps);
+        } else {
+            ordered_imps = imp_lines;
+        }
     }
     rest := format_clean_blanks(rest_raw);
-    out := list.new();
-    if imports_mode == config_type.IMPORTS_BOTTOM {
-        footer_start := format_file_footer_start(rest);
-        body_end := footer_start;
-        while body_end > 0 && list.get(rest, body_end - 1) == "" {
-            body_end = body_end - 1;
-        }
-        i = 0;
-        while i < body_end {
-            list.push_back(out, list.get(rest, i));
-            i = i + 1;
-        }
-        if list.length(out) > 0 {
-            list.push_back(out, "");
-        }
-        i = 0;
-        while i < list.length(ordered_imps) {
-            list.push_back(out, list.get(ordered_imps, i));
-            i = i + 1;
-        }
-        if footer_start < list.length(rest) {
-            list.push_back(out, "");
-            i = footer_start;
-            while i < list.length(rest) {
-                list.push_back(out, list.get(rest, i));
-                i = i + 1;
+    n := list.length(rest);
+    header_doc := list.new();
+    footer_doc := list.new();
+    body_start := 0;
+    body_end := n;
+
+    if file_doc_mode == config_type.FILE_DOC_FOOTER {
+        h_end := format_file_doc_header_end(rest);
+        f_start := format_file_doc_footer_start(rest);
+        if h_end > 0 && h_end < n {
+            format_append_range(footer_doc, rest, 0, h_end);
+            body_start = h_end;
+            if body_start < n && list.get(rest, body_start) == "//" {
+                body_start = body_start + 1;
+            }
+            while body_start < n && list.get(rest, body_start) == "" {
+                body_start = body_start + 1;
             }
         }
-        return out;
-    }
-    header_end := format_file_header_end(rest);
-    i = 0;
-    while i < header_end {
-        list.push_back(out, list.get(rest, i));
-        i = i + 1;
-    }
-    if header_end > 0 {
-        list.push_back(out, "");
-    }
-    i = 0;
-    while i < list.length(ordered_imps) {
-        list.push_back(out, list.get(ordered_imps, i));
-        i = i + 1;
-    }
-    body_start := header_end;
-    while body_start < list.length(rest) && list.get(rest, body_start) == "" {
-        body_start = body_start + 1;
-    }
-    if body_start < list.length(rest) {
-        list.push_back(out, "");
-        i = body_start;
-        while i < list.length(rest) {
-            list.push_back(out, list.get(rest, i));
-            i = i + 1;
+        if f_start < n && f_start >= body_start {
+            format_append_range(footer_doc, rest, f_start, n);
+            body_end = f_start;
+        }
+    } else if file_doc_mode == config_type.FILE_DOC_HEADER {
+        h_end := format_file_doc_header_end(rest);
+        f_start := format_file_doc_footer_start(rest);
+        if h_end > 0 {
+            format_append_range(header_doc, rest, 0, h_end);
+            body_start = h_end;
+            if body_start < n && list.get(rest, body_start) == "//" {
+                list.push_back(header_doc, "//");
+                body_start = body_start + 1;
+            }
+            while body_start < n && list.get(rest, body_start) == "" {
+                body_start = body_start + 1;
+            }
+        } else if f_start < n {
+            format_append_range(header_doc, rest, f_start, n);
+            body_end = f_start;
+        }
+    } else {
+        if imports_mode == config_type.IMPORTS_TOP {
+            h_end := format_file_header_end(rest);
+            if h_end > 0 {
+                format_append_range(header_doc, rest, 0, h_end);
+                body_start = h_end;
+                while body_start < n && list.get(rest, body_start) == "" {
+                    body_start = body_start + 1;
+                }
+            }
+        } else if imports_mode == config_type.IMPORTS_BOTTOM {
+            f_start := format_file_footer_start(rest);
+            if f_start < n {
+                format_append_range(footer_doc, rest, f_start, n);
+                body_end = f_start;
+            }
         }
     }
+    while body_end > body_start && list.get(rest, body_end - 1) == "" {
+        body_end = body_end - 1;
+    }
+    body := list.new();
+    format_append_range(body, rest, body_start, body_end);
+
+    out := list.new();
+    format_append_section(out, header_doc);
+    if imports_mode == config_type.IMPORTS_TOP {
+        format_append_section(out, ordered_imps);
+    }
+    format_append_section(out, body);
+    if imports_mode == config_type.IMPORTS_BOTTOM {
+        format_append_section(out, ordered_imps);
+    }
+    format_append_section(out, footer_doc);
     return out;
 }
 
 /// Join completed output lines with LF and append one final newline.
-fn format_body_opts(lines, imports_mode, sort_imports) {
-    organized := format_organize_imports(lines, imports_mode, sort_imports);
+fn format_body_opts(lines, imports_mode, sort_imports, file_doc_mode) {
+    organized := format_organize_sections(lines, imports_mode, sort_imports, file_doc_mode);
     if list.length(organized) == 0 {
         return "";
     }
@@ -263,7 +339,12 @@ fn format_body_opts(lines, imports_mode, sort_imports) {
 
 /// Join completed output lines with LF using default import ordering.
 fn format_body(lines) {
-    return format_body_opts(lines, config_type.IMPORTS_PRESERVE, true);
+    return format_body_opts(
+        lines,
+        config_type.IMPORTS_PRESERVE,
+        true,
+        config_type.FILE_DOC_PRESERVE
+    );
 }
 
 /// Return whether token is a word-like token for spacing.
@@ -746,6 +827,7 @@ fn format_tokens_opts(tokens, opts) {
     line_width := MAX_LINE_WIDTH;
     indent_width := INDENT_WIDTH;
     imports_mode := config_type.IMPORTS_PRESERVE;
+    file_doc_mode := config_type.FILE_DOC_PRESERVE;
     sort_imports := true;
     if value.is_map(opts) {
         if config_type.has_line_width(opts) && config_type.get_line_width(opts) > 0 {
@@ -756,6 +838,9 @@ fn format_tokens_opts(tokens, opts) {
         }
         if config_type.has_imports(opts) {
             imports_mode = config_type.get_imports(opts);
+        }
+        if config_type.has_file_doc(opts) {
+            file_doc_mode = config_type.get_file_doc(opts);
         }
         if config_type.has_sort_imports(opts) {
             sort_imports = config_type.is_sort_imports(opts);
@@ -811,7 +896,12 @@ fn format_tokens_opts(tokens, opts) {
     if fmt_type.get_current(state) != "" {
         format_newline(state);
     }
-    body := format_body_opts(fmt_type.get_lines(state), imports_mode, sort_imports);
+    body := format_body_opts(
+        fmt_type.get_lines(state),
+        imports_mode,
+        sort_imports,
+        file_doc_mode
+    );
     shebang := fmt_type.get_shebang(state);
     if shebang == "" {
         return body;

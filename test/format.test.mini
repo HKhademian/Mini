@@ -306,6 +306,42 @@ fn main(args) {
         ),
         footer_expected
     );
+    moved_footer_expected := "/// Run demo.\nfn demo() {\n    io.write(str.trim(\" hi \"));\n    return 0;\n}\n\nio := import \"core/io\";\nstr := import \"core/text\";\n\n/// File doc.\n";
+    moved_footer_res := process.capture(
+        fpath.join(root, "bin/mini-format"),
+        list.of("--imports=bottom", "--file-doc=footer", jai_path),
+        root,
+        list.new()
+    );
+    format_expect(
+        "file-doc-footer",
+        text.from_bytes(map.get(moved_footer_res, "stdout")),
+        moved_footer_expected
+    );
+    moved_footer_path := fpath.join(work, "moved-footer.mini");
+    fs.write(moved_footer_path, moved_footer_expected);
+    moved_footer_idem := process.capture(
+        fpath.join(root, "bin/mini-format"),
+        list.of("--imports", "bottom", "--file-doc", "footer", moved_footer_path),
+        root,
+        list.new()
+    );
+    format_expect(
+        "file-doc-footer-idempotent",
+        text.from_bytes(map.get(moved_footer_idem, "stdout")),
+        moved_footer_expected
+    );
+    moved_header_res := process.capture(
+        fpath.join(root, "bin/mini-format"),
+        list.of("--imports=top", "--file-doc=header", moved_footer_path),
+        root,
+        list.new()
+    );
+    format_expect(
+        "file-doc-header-roundtrip",
+        text.from_bytes(map.get(moved_header_res, "stdout")),
+        "/// File doc.\n\nio := import \"core/io\";\nstr := import \"core/text\";\n\n/// Run demo.\nfn demo() {\n    io.write(str.trim(\" hi \"));\n    return 0;\n}\n"
+    );
     jai_top_expected := "/// File doc.\n\nio := import \"core/io\";\nstr := import \"core/text\";\n\n/// Run demo.\nfn demo() {\n    io.write(str.trim(\" hi \"));\n    return 0;\n}\n";
     jai_top := process.capture(
         fpath.join(root, "bin/mini-format"),
