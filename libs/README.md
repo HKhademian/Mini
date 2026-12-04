@@ -8,4 +8,4 @@
   - `mini/compiler/` — lexer, parser, AST, module loader, checker, linter, MiniIR, optimizer, JS & C11 emitters, and `type/` records.
   - `mini/vm/` — portable MiniCode bytecode, MiniVM runtime, hosted stdlib dispatch, and `type/vm`.
   - `mini/project/` — project/manifest config (`mini.json`), repo root discovery, and `type/config`.
-  - `mini/tools/` — behavior libraries and `type/` records for command entries under `tools/`.
+  - `mini/*.mini` & `mini/type/` — behavior libraries and typed records for command entries under `tools/`.

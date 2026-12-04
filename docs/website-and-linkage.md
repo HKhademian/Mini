@@ -6,7 +6,7 @@ Mini's static website ([`site/build.ts`](../site/build.ts)) publishes the docume
 
 ## 1. Canonical `mini://resPath#subPath` Linkage
 
-Internal links across `docs/*.md`, `///` library doc comments, LSP hover tooltips, and the website use one canonical URI scheme parsed and resolved by [`libs/mini/tools/links.mini`](../libs/mini/tools/links.mini) (CLI driver [`tools/dev/site-docs.mini`](../tools/dev/site-docs.mini)) and mirrored by [`site/mini-uri.ts`](../site/mini-uri.ts).
+Internal links across `docs/*.md`, `///` library doc comments, LSP hover tooltips, and the website use one canonical URI scheme parsed and resolved by [`libs/mini/links.mini`](../libs/mini/links.mini) (CLI driver [`tools/dev/site-docs.mini`](../tools/dev/site-docs.mini)) and mirrored by [`site/mini-uri.ts`](../site/mini-uri.ts).
 
 Both `mini://resPath#subPath` (canonical) and `mini:/resPath#subPath` (shorthand) are accepted. Path traversal (`..`, `.`, `%2e`), duplicate `#` fragments, empty fragments, and trailing slashes are rejected.
 
@@ -27,15 +27,15 @@ Both `mini://resPath#subPath` (canonical) and `mini:/resPath#subPath` (shorthand
 | `mini://repo/<path>` | Repository file link | `mini://repo/LICENSE` |
 
 ### Offline Verification and Editor Hover Integration
-- **`./bin/mini check`** ([`libs/mini/tools/check.mini`](../libs/mini/tools/check.mini)) validates every `mini://` link in `docs/*.md` and `///` doc comments across `libs/` offline, failing on unknown pages, missing headings, missing symbols, or invalid syntax.
-- **LSP Hover** ([`libs/mini/tools/lang-server.mini`](../libs/mini/tools/lang-server.mini)) rewrites `mini://` links inside `///` documentation comments directly into clickable workspace `file://...#L<line>` URIs.
+- **`./bin/mini check`** ([`libs/mini/check.mini`](../libs/mini/check.mini)) validates every `mini://` link in `docs/*.md` and `///` doc comments across `libs/` offline, failing on unknown pages, missing headings, missing symbols, or invalid syntax.
+- **LSP Hover** ([`libs/mini/lang-server.mini`](../libs/mini/lang-server.mini)) rewrites `mini://` links inside `///` documentation comments directly into clickable workspace `file://...#L<line>` URIs.
 - **Relative Deployment Roots:** `site/build.ts` emits strictly relative POSIX URLs (`./`, `../`), verified by [`test/site-links.test.ts`](../test/site-links.test.ts) under both `/` and `/Mini/` deployment prefixes.
 
 ---
 
 ## 2. Deterministic Mini Markdown Renderer & `/modules/` Reference
 
-- **Renderer ([`libs/mini/tools/docs.mini`](../libs/mini/tools/docs.mini)):** Pure-Mini controlled Markdown-to-HTML renderer invoked via `node dist/site-docs.js render` with deterministic heading slug generation, syntax-highlighted Mini code blocks, tables, lists, callouts, and resolved `mini://` anchors.
+- **Renderer ([`libs/mini/docs.mini`](../libs/mini/docs.mini)):** Pure-Mini controlled Markdown-to-HTML renderer invoked via `node dist/site-docs.js render` with deterministic heading slug generation, syntax-highlighted Mini code blocks, tables, lists, callouts, and resolved `mini://` anchors.
 - **Module API Reference (`/modules/`):** Generated from `./bin/mini compile --export-docs` (compiler-owned AST + `///` doc-comment metadata):
   - Covers public `core/`, `util/`, and `extra/` modules only (compiler and tool internals stay excluded from browser imports).
   - Displays function signatures, `#intrinsic` badges (hard vs. soft), doc comments, and bidirectional **"Used in Samples & Docs"** crosslinks.

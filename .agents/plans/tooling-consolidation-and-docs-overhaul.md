@@ -55,7 +55,7 @@ bin/mini (Router & Discovery: mini.json, stdlib, --pkg, native vs. Node, version
 
 ## 2. Stage T1 — Unified Execution Family (`mini-run`, `mini-run-ir`, `mini-run-vm`, `embed/libminivm.mini`)
 
-Retire legacy temp-file `tools/run.mini` + `libs/mini/tools/run.mini` and ad-hoc `tools/mini-eval.mini` in favor of one clean, 3-tier execution family (`T1.1 -> T1.2 -> T1.3 -> T1.4`).
+Retire legacy temp-file `tools/run.mini` + `libs/mini/run.mini` and ad-hoc `tools/mini-eval.mini` in favor of one clean, 3-tier execution family (`T1.1 -> T1.2 -> T1.3 -> T1.4`).
 
 ### Step T1.1 — Cooperative Hosted Dispatch Hook in `MiniVM` (Preserving Freestanding Purity)
 - **Step T1.1.a — Add `yield_host_calls` mode to `libs/mini/vm/vm.mini`:**
@@ -78,16 +78,16 @@ Retire legacy temp-file `tools/run.mini` + `libs/mini/tools/run.mini` and ad-hoc
 - **Step T1.2.c — Relocate C11 embedding library entry point:**
   - **Step T1.2.c.i:** Move `tools/libminivm.mini` → `embed/libminivm.mini` right beside [`embed/minivm.h`](../../embed/minivm.h).
 - **Step T1.2.d — Retire legacy wrappers:**
-  - **Step T1.2.d.i:** Remove `tools/run.mini`, `libs/mini/tools/run.mini`, and `tools/mini-eval.mini`.
+  - **Step T1.2.d.i:** Remove `tools/run.mini`, `libs/mini/run.mini`, and `tools/mini-eval.mini`.
 
 ### Step T1.3 — Wire Router, Manifest, Native Build & Site References
-- **Step T1.3.a — Update `libs/mini/tools/mini.mini`:**
+- **Step T1.3.a — Update `libs/mini/mini.mini`:**
   - **Step T1.3.a.i:** Route `mini run --ir ...` → `mini-run-ir`, `mini run --vm ...` → `mini-run-vm`, and `mini run ...` → `mini-run` (uniformly in both JS and native mode).
   - **Step T1.3.a.ii:** Route standalone `bin/mini-run`, `bin/mini-run-ir`, and `bin/mini-run-vm`.
   - **Step T1.3.a.iii:** Update `mini_run_project_tests` to invoke `mini-run` in both JS and native mode.
-- **Step T1.3.b — Update `tools/mini-tools.json`, `libs/mini/tools/build.mini`, and `site/build.ts`:**
+- **Step T1.3.b — Update `tools/mini-tools.json`, `libs/mini/build.mini`, and `site/build.ts`:**
   - **Step T1.3.b.i:** Register `tools/mini-run.mini` → `dist/mini-run.js`, `tools/mini-run-ir.mini` → `dist/mini-run-ir.js`, `tools/mini-run-vm.mini` → `dist/mini-run-vm.js`, and launchers `mini-run`, `mini-run-ir`, `mini-run-vm` in `tools/mini-tools.json`.
-  - **Step T1.3.b.ii:** Update `build_native` in `libs/mini/tools/build.mini` to build `mini-run`, `mini-run-ir`, and `mini-run-vm`.
+  - **Step T1.3.b.ii:** Update `build_native` in `libs/mini/build.mini` to build `mini-run`, `mini-run-ir`, and `mini-run-vm`.
   - **Step T1.3.b.iii:** Update `site/build.ts` to bundle `dist/mini-run-vm.js` into `playground/vm.js`.
 
 ### Step T1.4 — Update Tests & Verify Hosted + Freestanding Parity
@@ -124,8 +124,8 @@ Eliminate flat-directory sprawl and name collisions (`doc.mini` vs. `docs.mini`,
 
 ### Step T2.2 — Update Manifest, Bootstrap, CI, Site & Router Paths
 - **Step T2.2.a:** Update `"source"` paths in `tools/mini-tools.json` (and rename `dist/docs.js` → `dist/site-docs.js`, updating `site/mini-uri.ts` and `site/build.ts` in lockstep).
-- **Step T2.2.b:** Update internal path references in `libs/mini/tools/bootstrap.mini` (`tools/dev/build.mini`), `libs/mini/tools/test.mini` (`tools/dev/test-pool.ts`), `tools/dev/c-bootstrap.ts` (`tools/dev/bootstrap.mini`), and `.github/workflows/ci.yml` (`node tools/dev/c-bootstrap.ts`).
-- **Step T2.2.c:** Update `libs/mini/tools/mini.mini` to add `mini lsp` routing (to `mini-lang-server` in native mode and `dist/lang-server.js` in JS mode) and refresh `mini_help()` + `cases/tooling/cli-help.stdout`.
+- **Step T2.2.b:** Update internal path references in `libs/mini/bootstrap.mini` (`tools/dev/build.mini`), `libs/mini/test.mini` (`tools/dev/test-pool.ts`), `tools/dev/c-bootstrap.ts` (`tools/dev/bootstrap.mini`), and `.github/workflows/ci.yml` (`node tools/dev/c-bootstrap.ts`).
+- **Step T2.2.c:** Update `libs/mini/mini.mini` to add `mini lsp` routing (to `mini-lang-server` in native mode and `dist/lang-server.js` in JS mode) and refresh `mini_help()` + `cases/tooling/cli-help.stdout`.
 
 ### Step T2.3 — Refresh Bootstrap Seed & Verify Fixed Point
 - **Step T2.3.a:** Run `./bin/bootstrap`, update tracked `bin/bootstrap` from `dist/bootstrap.js`, re-run `./bin/bootstrap`, and update `cases/tooling/verify-bootstrap.stdout`.

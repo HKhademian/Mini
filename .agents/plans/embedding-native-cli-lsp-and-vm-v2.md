@@ -145,10 +145,10 @@ Make `MiniVM` significantly faster for embedded scripts while giving developers 
 
 ## 5. Stage S7 — Multi-File LSP IDE Upgrade & Workspace `mini.json` Support
 
-Elevate [`libs/mini/tools/lang-server.mini`](../../libs/mini/tools/lang-server.mini) from single-file token lookup to a full multi-file language server powered directly by `modules_load` + `check_program` + `DeclIndex` + `LSP_MODULE_CACHE` (`S7.1 -> S7.2`).
+Elevate [`libs/mini/lang-server.mini`](../../libs/mini/lang-server.mini) from single-file token lookup to a full multi-file language server powered directly by `modules_load` + `check_program` + `DeclIndex` + `LSP_MODULE_CACHE` (`S7.1 -> S7.2`).
 
 ### Step S7.1 — Cross-File Hover, Go-to-Definition, Document Symbols & References
-- Extend `lsp_analyze` in [`libs/mini/tools/lang-server.mini`](../../libs/mini/tools/lang-server.mini) to retain `checked` (from `check_program`) and `program` (from `modules_load`) inside the per-document cached analysis outcome (`cached_outcome`), at zero extra parse cost.
+- Extend `lsp_analyze` in [`libs/mini/lang-server.mini`](../../libs/mini/lang-server.mini) to retain `checked` (from `check_program`) and `program` (from `modules_load`) inside the per-document cached analysis outcome (`cached_outcome`), at zero extra parse cost.
 - **Cross-file Hover (`textDocument/hover`):**
   - Query `check_hover_at(checked, entry_path, offset)` first so hovering any call to an imported project function (`greet_message`), `--pkg` function, or stdlib function (`list_join`) returns its authoritative signature, `///` doc comments (with `mini://` links rewritten to workspace `file://` URIs), and defining module path — falling back to local token hover when the buffer has syntax errors.
 - **Cross-file Go-to-Definition (`textDocument/definition`):**
@@ -163,7 +163,7 @@ Elevate [`libs/mini/tools/lang-server.mini`](../../libs/mini/tools/lang-server.m
   - Advertise `referencesProvider: true` and scan loaded project modules (excluding stdlib unless cursor is in stdlib) for all identifier occurrences matching the target declaration name/scope.
 
 ### Step S7.2 — Workspace Root Discovery (`rootUri` / `mini.json`) & Multi-File LSP Test Suite
-- Capture `params.rootUri` (and `params.workspaceFolders[0].uri`) during `initialize` in [`libs/mini/tools/lang-server.mini`](../../libs/mini/tools/lang-server.mini), storing `workspace_root` in server state so `project_discover_dir(workspace_root, entry)` resolves `mini.json` (`libs`, `packages`) even for unsaved or deeply nested files (`src/sub/foo.mini`).
+- Capture `params.rootUri` (and `params.workspaceFolders[0].uri`) during `initialize` in [`libs/mini/lang-server.mini`](../../libs/mini/lang-server.mini), storing `workspace_root` in server state so `project_discover_dir(workspace_root, entry)` resolves `mini.json` (`libs`, `packages`) even for unsaved or deeply nested files (`src/sub/foo.mini`).
 - Also pass all currently open unsaved buffers from `documents` into `modules_load`'s `sources` map! That way, editing `src/lib/greet.mini` unsaved in the editor **immediately updates diagnostics, hover, and completions in `src/main.mini`** without hitting Save!
 - Expand [`test/lang-server.test.ts`](../../test/lang-server.test.ts) and [`test/project.test.ts`](../../test/project.test.ts) with tests for:
   - Cross-file `textDocument/definition` (from `src/main.mini` → `src/lib/greet.mini` and into `libs/core/*.mini`) and `import "..."` jump-to-file.
@@ -184,10 +184,10 @@ Leverage Mini's `-O3` C11 self-compilation (`0.24s`) so users can build and run 
 
 ### Step S8.1 — `./bin/mini build --native` & Native-Aware `mini` Dispatcher
 - Extend [`libs/mini/project/config.mini`](../../libs/mini/project/config.mini) (`project_resolve_stdlib`) to also check `<exec_dir>/libs` and `<exec_dir>/../libs` (via `process_exec_path()`) so relocatable native bundles find stdlib cleanly from any install location.
-- Extend [`libs/mini/tools/build.mini`](../../libs/mini/tools/build.mini) and `tools/dev/build.mini` to support `--native [--out DIR]` (default output `dist/native/`), keeping `dist/build.js --check` strictly unchanged:
+- Extend [`libs/mini/build.mini`](../../libs/mini/build.mini) and `tools/dev/build.mini` to support `--native [--out DIR]` (default output `dist/native/`), keeping `dist/build.js --check` strictly unchanged:
   - Compiles core CLI tools (`compiler.mini`, `check-source.mini`, `format.mini`, `repl.mini`, `new.mini`, `minivm.mini`, `mini-eval.mini`, `lang-server.mini`, `mini.mini`) via `--target c` + `cc -std=c11 -O3` into `dist/native/` binaries (skipping unchanged builds when source hashes match, or building cleanly in parallel).
   - Keeps existing JS `dist/*.js` and `./bin/bootstrap` 100% untouched as the portable seed.
-- Make [`libs/mini/tools/mini.mini`](../../libs/mini/tools/mini.mini) & `libs/mini/tools/run.mini` runtime-aware:
+- Make [`libs/mini/mini.mini`](../../libs/mini/mini.mini) & `libs/mini/run.mini` runtime-aware:
   - Detect whether the dispatcher itself is running as a native binary (no `.js` suffix / `process_exec_path()` equals `process_script_path()` or sibling `dist/native/compile` exists next to executable):
     - In **JS mode** (default `./bin/mini`): spawns `node dist/<tool>.js` (unchanged!).
     - In **Native mode** (`dist/native/mini`): spawns sibling native binaries (`<dir>/compile`, `<dir>/check-source`, `<dir>/format`, `<dir>/repl`, `<dir>/new`, `<dir>/mini-eval`, `<dir>/minivm`) directly with zero `node` invocation!
@@ -236,7 +236,7 @@ Eliminate the last 4 pending tests in the repository and deliver the final two p
 - Implement `tools/help.mini` (`./bin/mini help [TOPIC]`):
   - Deterministic offline topic lookup over `docs/*.md` headings/sections, CLI subcommands, and stdlib symbols (delegating symbol lookups to `doc.mini` logic so descriptions never diverge!).
   - Unknown topics suggest closest matching topics and exit with status `1`.
-- Register `tools/doc.mini` and `tools/help.mini` in [`tools/mini-tools.json`](../../tools/mini-tools.json), [`libs/mini/tools/mini.mini`](../../libs/mini/tools/mini.mini), and [`cases/tooling/cli-help.stdout`](../../cases/tooling/cli-help.stdout); add focused CLI cases under `cases/tooling/`.
+- Register `tools/doc.mini` and `tools/help.mini` in [`tools/mini-tools.json`](../../tools/mini-tools.json), [`libs/mini/mini.mini`](../../libs/mini/mini.mini), and [`cases/tooling/cli-help.stdout`](../../cases/tooling/cli-help.stdout); add focused CLI cases under `cases/tooling/`.
 - Refresh living docs ([`docs/tooling.md`](../../docs/tooling.md), [`docs/portable-vm-and-embedding.md`](../../docs/portable-vm-and-embedding.md), [`docs/mir-and-bytecode.md`](../../docs/mir-and-bytecode.md), [`docs/website-and-linkage.md`](../../docs/website-and-linkage.md), [`docs/benchmarks.md`](../../docs/benchmarks.md)) and verify zero external references.
 
 ### Gate S9 (Final Release-Ready Verification)
