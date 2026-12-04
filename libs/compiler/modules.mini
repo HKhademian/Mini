@@ -13,6 +13,12 @@ diag := import "./diagnostic";
 lexer := import "./lexer";
 parser := import "./parser";
 
+MINI_EXT := ".mini";
+MINI_EXT_LEN := 5;
+LIBS_PREFIX := "libs/";
+LIBS_PREFIX_LEN := 5;
+LIBS_MARKER := "/libs/";
+
 /// Normalize a canonical path against a libs root to produce a logical import path.
 fn modules_logical_path(canonical_path, libs_root) {
     clean := path.normalize(canonical_path);
@@ -23,18 +29,15 @@ fn modules_logical_path(canonical_path, libs_root) {
     if prefix != "" && text.starts_with(clean, prefix) {
         clean = text.slice(clean, text.length(prefix), text.length(clean));
     } else {
-        marker := "/libs/";
-        idx := text.find(clean, marker);
+        idx := text.find(clean, LIBS_MARKER);
         if idx >= 0 {
-            clean = text.slice(clean, idx + text.length(marker), text.length(clean));
-        } else {
-            if text.starts_with(clean, "libs/") {
-                clean = text.slice(clean, 5, text.length(clean));
-            }
+            clean = text.slice(clean, idx + text.length(LIBS_MARKER), text.length(clean));
+        } else if text.starts_with(clean, LIBS_PREFIX) {
+            clean = text.slice(clean, LIBS_PREFIX_LEN, text.length(clean));
         }
     }
-    if text.ends_with(clean, ".mini") {
-        clean = text.slice(clean, 0, text.length(clean) - 5);
+    if text.ends_with(clean, MINI_EXT) {
+        clean = text.slice(clean, 0, text.length(clean) - MINI_EXT_LEN);
     }
     return clean;
 }
@@ -223,6 +226,95 @@ fn modules_export_signature(ast_mod) {
     return list.join("|", parts);
 }
 
+/// Attach file path and append diagnostics from one phase into loader diagnostics.
+fn append_module_diags(loader, canonical_path, diags) {
+    out := map.get(loader, "diagnostics");
+    i := 0;
+    while i < list.length(diags) {
+        d := list.get(diags, i);
+        map.set(d, "file", canonical_path);
+        list.push_back(out, d);
+        i = i + 1;
+    }
+    return 0;
+}
+
+/// Lex and parse one module, using and updating the early-cutoff module cache when enabled.
+fn load_or_parse_module(loader, canonical_path, display_name, source_text) {
+    mod_cache := map.get(loader, "module_cache");
+    if value.is_map(mod_cache) {
+        entries := map.get(mod_cache, "entries");
+        if map.has(entries, canonical_path) {
+            cached := map.get(entries, canonical_path);
+            if map.get(cached, "source") == source_text && map.get(cached, "display_name") == display_name {
+                map.set(mod_cache, "hits", map.get(mod_cache, "hits") + 1);
+                map.set(loader, "cache_hits", map.get(loader, "cache_hits") + 1);
+                return cached;
+            }
+        }
+    }
+    lexed := lexer.lex_tokenize_result(source_text, display_name, false);
+    lex_diags := map.get(lexed, "diagnostics");
+    parsed := parser.parser_parse_file(map.get(lexed, "tokens"), display_name);
+    parse_diags := map.get(parsed, "diagnostics");
+    ast_mod := map.get(parsed, "module");
+    map.set(ast_mod, "file", canonical_path);
+
+    entry := map.new();
+    map.set(entry, "source", source_text);
+    map.set(entry, "display_name", display_name);
+    map.set(entry, "ast", ast_mod);
+    map.set(entry, "lex_diags", lex_diags);
+    map.set(entry, "parse_diags", parse_diags);
+
+    if value.is_map(mod_cache) {
+        entries := map.get(mod_cache, "entries");
+        new_sig := modules_export_signature(ast_mod);
+        if map.has(entries, canonical_path) {
+            prev := map.get(entries, canonical_path);
+            if map.get(prev, "export_sig") == new_sig {
+                map.set(mod_cache, "cutoffs", map.get(mod_cache, "cutoffs") + 1);
+                map.set(loader, "cache_cutoffs", map.get(loader, "cache_cutoffs") + 1);
+            }
+        }
+        map.set(mod_cache, "misses", map.get(mod_cache, "misses") + 1);
+        map.set(loader, "cache_misses", map.get(loader, "cache_misses") + 1);
+        map.set(entry, "export_sig", new_sig);
+        map.set(entries, canonical_path, entry);
+    }
+    return entry;
+}
+
+/// Resolve and recursively visit every import declared in ast_mod.
+fn resolve_module_imports(loader, canonical_path, ast_mod) {
+    imports := map.get(ast_mod, "imports");
+    resolved_imports := list.new();
+    libs_root := map.get(loader, "libs_root");
+    extra_libs := map.get(loader, "extra_libs");
+    pkg_roots := map.get(loader, "pkg_roots");
+    sources := map.get(loader, "sources");
+    read_disk := map.get(loader, "read_disk");
+    i := 0;
+    while i < list.length(imports) {
+        imp := list.get(imports, i);
+        spec := map.get(imp, "path");
+        target := modules_resolve_import_multi(
+            canonical_path,
+            spec,
+            libs_root,
+            extra_libs,
+            pkg_roots,
+            sources,
+            read_disk
+        );
+        map.set(imp, "resolved_path", target);
+        list.push_back(resolved_imports, target);
+        modules_visit(loader, target, spec, false, imp);
+        i = i + 1;
+    }
+    return resolved_imports;
+}
+
 /// Recursively load one module and its imports in depth-first postorder.
 fn modules_visit(loader, canonical_path, display_name, is_entry, import_node) {
     visited := map.get(loader, "visited");
@@ -248,68 +340,10 @@ fn modules_visit(loader, canonical_path, display_name, is_entry, import_node) {
     }
 
     source_text := map.get(read, "text");
-    mod_cache := map.get(loader, "module_cache");
-    cache_hit := false;
-    lex_diags := list.new();
-    parse_diags := list.new();
-    ast_mod := 0;
-    if value.is_map(mod_cache) {
-        entries := map.get(mod_cache, "entries");
-        if map.has(entries, canonical_path) {
-            cached := map.get(entries, canonical_path);
-            if map.get(cached, "source") == source_text && map.get(cached, "display_name") == display_name {
-                cache_hit = true;
-                ast_mod = map.get(cached, "ast");
-                lex_diags = map.get(cached, "lex_diags");
-                parse_diags = map.get(cached, "parse_diags");
-                map.set(mod_cache, "hits", map.get(mod_cache, "hits") + 1);
-                map.set(loader, "cache_hits", map.get(loader, "cache_hits") + 1);
-            }
-        }
-    }
-    if !cache_hit {
-        lexed := lexer.lex_tokenize_result(source_text, display_name, false);
-        lex_diags = map.get(lexed, "diagnostics");
-        parsed := parser.parser_parse_file(map.get(lexed, "tokens"), display_name);
-        parse_diags = map.get(parsed, "diagnostics");
-        ast_mod = map.get(parsed, "module");
-        map.set(ast_mod, "file", canonical_path);
-        if value.is_map(mod_cache) {
-            entries := map.get(mod_cache, "entries");
-            new_sig := modules_export_signature(ast_mod);
-            if map.has(entries, canonical_path) {
-                prev := map.get(entries, canonical_path);
-                if map.get(prev, "export_sig") == new_sig {
-                    map.set(mod_cache, "cutoffs", map.get(mod_cache, "cutoffs") + 1);
-                    map.set(loader, "cache_cutoffs", map.get(loader, "cache_cutoffs") + 1);
-                }
-            }
-            map.set(mod_cache, "misses", map.get(mod_cache, "misses") + 1);
-            map.set(loader, "cache_misses", map.get(loader, "cache_misses") + 1);
-            entry := map.new();
-            map.set(entry, "source", source_text);
-            map.set(entry, "display_name", display_name);
-            map.set(entry, "ast", ast_mod);
-            map.set(entry, "lex_diags", lex_diags);
-            map.set(entry, "parse_diags", parse_diags);
-            map.set(entry, "export_sig", new_sig);
-            map.set(entries, canonical_path, entry);
-        }
-    }
-    i := 0;
-    while i < list.length(lex_diags) {
-        d := list.get(lex_diags, i);
-        map.set(d, "file", canonical_path);
-        list.push_back(map.get(loader, "diagnostics"), d);
-        i = i + 1;
-    }
-    i = 0;
-    while i < list.length(parse_diags) {
-        d := list.get(parse_diags, i);
-        map.set(d, "file", canonical_path);
-        list.push_back(map.get(loader, "diagnostics"), d);
-        i = i + 1;
-    }
+    parsed_entry := load_or_parse_module(loader, canonical_path, display_name, source_text);
+    ast_mod := map.get(parsed_entry, "ast");
+    append_module_diags(loader, canonical_path, map.get(parsed_entry, "lex_diags"));
+    append_module_diags(loader, canonical_path, map.get(parsed_entry, "parse_diags"));
     map.set(ast_mod, "file", canonical_path);
     if !is_entry && map.get(ast_mod, "has_shebang") && import_node != 0 {
         diag.diag_push_error(
@@ -320,45 +354,17 @@ fn modules_visit(loader, canonical_path, display_name, is_entry, import_node) {
         );
     }
 
-    imports := map.get(ast_mod, "imports");
-    resolved_imports := list.new();
-    libs_root := map.get(loader, "libs_root");
-    extra_libs := map.get(loader, "extra_libs");
-    pkg_roots := map.get(loader, "pkg_roots");
-    sources := map.get(loader, "sources");
-    read_disk := map.get(loader, "read_disk");
-    i = 0;
-    while i < list.length(imports) {
-        imp := list.get(imports, i);
-        spec := map.get(imp, "path");
-        target := modules_resolve_import_multi(
-            canonical_path,
-            spec,
-            libs_root,
-            extra_libs,
-            pkg_roots,
-            sources,
-            read_disk
-        );
-        map.set(imp, "resolved_path", target);
-        list.push_back(resolved_imports, target);
-        modules_visit(loader, target, spec, false, imp);
-        i = i + 1;
-    }
-
+    resolved_imports := resolve_module_imports(loader, canonical_path, ast_mod);
     order := map.get(loader, "order");
-    mod_order := list.length(order);
-    logical := modules_logical_path(canonical_path, libs_root);
-
     record := map.new();
     map.set(record, "canonical_path", canonical_path);
-    map.set(record, "logical_path", logical);
+    map.set(record, "logical_path", modules_logical_path(canonical_path, map.get(loader, "libs_root")));
     map.set(record, "display_name", display_name);
     map.set(record, "source", source_text);
     map.set(record, "ast", ast_mod);
     map.set(record, "imports", resolved_imports);
     map.set(record, "doc", map.get(ast_mod, "doc"));
-    map.set(record, "order", mod_order);
+    map.set(record, "order", list.length(order));
     map.set(record, "has_shebang", map.get(ast_mod, "has_shebang"));
     map.set(map.get(loader, "modules"), canonical_path, record);
     list.push_back(order, canonical_path);

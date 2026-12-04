@@ -8,6 +8,11 @@ str := import "core/text";
 diag := import "./diagnostic";
 ctext := import "./text";
 
+INTRINSIC_KEYWORD := "#intrinsic";
+INTRINSIC_KEYWORD_LEN := 10;
+SINGLE_CHAR_SYMBOLS := "=+-!<>(),;{}.";
+WHITESPACE_CHARS := " \t\r\n";
+
 /// Construct one token map with source span and line context.
 fn token_new(kind, text, source, start, end, line, column, context) {
     token := map.new();
@@ -144,6 +149,69 @@ fn lex_text(state, source, token) {
     return true;
 }
 
+/// Scan a leading #! shebang line at offset 0 if present.
+fn scan_shebang(state, source, length) {
+    if length < 2 || str.get(source, 0) != "#" || str.get(source, 1) != "!" {
+        return 0;
+    }
+    shebang_token := lex_start(state);
+    map.set(shebang_token, "kind", "shebang");
+    while map.get(state, "position") < length && str.get(source, map.get(state, "position")) != "\r"
+        && str.get(source, map.get(state, "position")) != "\n" {
+        lex_advance(state);
+    }
+    end_pos := map.get(state, "position");
+    map.set(shebang_token, "text", str.slice(source, map.get(shebang_token, "start"), end_pos));
+    map.set(shebang_token, "end", end_pos);
+    list.push_back(map.get(state, "tokens"), shebang_token);
+    return 0;
+}
+
+/// Scan one non-whitespace, non-comment token into token; return false if skipped due to error.
+fn scan_token(state, source, length, pos, character, token) {
+    if ctext.text_is_letter(character) {
+        lex_word(state, source, token);
+        return true;
+    }
+    if character == "#" && pos + INTRINSIC_KEYWORD_LEN <= length
+        && str.slice(source, pos, pos + INTRINSIC_KEYWORD_LEN) == INTRINSIC_KEYWORD
+        && (pos + INTRINSIC_KEYWORD_LEN == length
+        || !ctext.text_is_identifier_part(str.get(source, pos + INTRINSIC_KEYWORD_LEN))) {
+        map.set(token, "kind", "keyword");
+        advance_count := 0;
+        while advance_count < INTRINSIC_KEYWORD_LEN {
+            lex_advance(state);
+            advance_count = advance_count + 1;
+        }
+        return true;
+    }
+    if ctext.text_is_digit(character) {
+        lex_digits(state, source, token);
+        return true;
+    }
+    if character == "\"" {
+        lex_text(state, source, token);
+        return true;
+    }
+    if pos + 2 <= length && ctext.text_is_two_character_symbol(str.slice(source, pos, pos + 2)) {
+        lex_advance(state);
+        lex_advance(state);
+        return true;
+    }
+    if str.find(SINGLE_CHAR_SYMBOLS, character) >= 0 {
+        lex_advance(state);
+        return true;
+    }
+    diag.diag_push_error(
+        map.get(state, "diagnostics"),
+        "lex",
+        token,
+        "unexpected character " + json.text(character)
+    );
+    lex_advance(state);
+    return false;
+}
+
 /// Tokenize source into {ok, tokens, diagnostics} with configurable comment trivia.
 fn lex_tokenize_opts(source, source_name, include_comments, include_docs) {
     state := map.new();
@@ -156,80 +224,21 @@ fn lex_tokenize_opts(source, source_name, include_comments, include_docs) {
     map.set(state, "line", 1);
     map.set(state, "column", 1);
     length := str.length(source);
-    if length >= 2 && str.get(source, 0) == "#" && str.get(source, 1) == "!" {
-        shebang_token := lex_start(state);
-        map.set(shebang_token, "kind", "shebang");
-        while map.get(state, "position") < length && str.get(source, map.get(state, "position")) != "\r"
-            && str.get(source, map.get(state, "position")) != "\n" {
-            lex_advance(state);
-        }
-        map.set(
-            shebang_token,
-            "text",
-            str.slice(source, map.get(shebang_token, "start"), map.get(state, "position"))
-        );
-        map.set(shebang_token, "end", map.get(state, "position"));
-        list.push_back(map.get(state, "tokens"), shebang_token);
-    }
+    scan_shebang(state, source, length);
     while map.get(state, "position") < length {
         pos := map.get(state, "position");
         character := str.get(source, pos);
-        if character == " " || character == "\t" || character == "\r" || character == "\n" {
+        if str.find(WHITESPACE_CHARS, character) >= 0 {
             lex_advance(state);
+        } else if character == "/" && pos + 1 < length && str.get(source, pos + 1) == "/" {
+            lex_comment(state, source, include_comments, include_docs);
         } else {
-            if character == "/" && pos + 1 < length && str.get(source, pos + 1) == "/" {
-                lex_comment(state, source, include_comments, include_docs);
-            } else {
-                token := lex_start(state);
-                emit_token := true;
-                if ctext.text_is_letter(character) {
-                    lex_word(state, source, token);
-                } else {
-                    if character == "#" && pos + 10 <= length && str.slice(source, pos, pos + 10) == "#intrinsic"
-                        && (pos + 10 == length || !ctext.text_is_identifier_part(str.get(source, pos + 10))) {
-                        map.set(token, "kind", "keyword");
-                        advance_count := 0;
-                        while advance_count < 10 {
-                            lex_advance(state);
-                            advance_count = advance_count + 1;
-                        }
-                    } else {
-                        if ctext.text_is_digit(character) {
-                            lex_digits(state, source, token);
-                        } else {
-                            if character == "\"" {
-                                lex_text(state, source, token);
-                            } else {
-                                if pos + 2 <= length && ctext.text_is_two_character_symbol(str.slice(source, pos, pos + 2)) {
-                                    lex_advance(state);
-                                    lex_advance(state);
-                                } else {
-                                    if str.find("=+-!<>(),;{}.", character) >= 0 {
-                                        lex_advance(state);
-                                    } else {
-                                        diag.diag_push_error(
-                                            map.get(state, "diagnostics"),
-                                            "lex",
-                                            token,
-                                            "unexpected character " + json.text(character)
-                                        );
-                                        lex_advance(state);
-                                        emit_token = false;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                if emit_token {
-                    map.set(
-                        token,
-                        "text",
-                        str.slice(source, map.get(token, "start"), map.get(state, "position"))
-                    );
-                    map.set(token, "end", map.get(state, "position"));
-                    list.push_back(map.get(state, "tokens"), token);
-                }
+            token := lex_start(state);
+            if scan_token(state, source, length, pos, character, token) {
+                end_pos := map.get(state, "position");
+                map.set(token, "text", str.slice(source, map.get(token, "start"), end_pos));
+                map.set(token, "end", end_pos);
+                list.push_back(map.get(state, "tokens"), token);
             }
         }
     }

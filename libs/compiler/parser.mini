@@ -224,6 +224,73 @@ fn parser_unary(parser) {
     return parser_primary(parser);
 }
 
+/// Parse a parenthesized comma-separated call argument list and return {args, close}.
+fn parse_call_args(parser) {
+    parser_expect(parser, "(");
+    args := list.new();
+    if map.get(parser_token(parser), "text") != ")" && map.get(parser_token(parser), "kind") != "eof" {
+        list.push_back(args, parser_expression(parser));
+        while map.get(parser_token(parser), "text") == "," {
+            parser_take(parser);
+            list.push_back(args, parser_expression(parser));
+        }
+    }
+    close := parser_expect(parser, ")");
+    out := map.new();
+    map.set(out, "args", args);
+    map.set(out, "close", close);
+    return out;
+}
+
+/// Parse a dot-qualified module member access (`alias.member`) or call (`alias.fn(...)`).
+fn parse_member_primary(parser) {
+    obj_tok := parser_take(parser);
+    parser_take(parser);
+    member_tok := parser_identifier(parser, "expected member name");
+    member_text := "";
+    if member_tok != 0 {
+        member_text = map.get(member_tok, "text");
+    }
+    if map.get(parser_token(parser), "text") == "." {
+        parser_error(parser, parser_token(parser), "chained member access is not supported");
+    }
+    if map.get(parser_token(parser), "text") == "(" {
+        parsed_args := parse_call_args(parser);
+        node := ast.ast_node(ast.AST_CALL, obj_tok);
+        map.set(node, "module_alias", map.get(obj_tok, "text"));
+        map.set(node, "module_token", obj_tok);
+        map.set(node, "callee", member_text);
+        if member_tok != 0 {
+            map.set(node, "callee_token", member_tok);
+        } else {
+            map.set(node, "callee_token", obj_tok);
+        }
+        map.set(node, "arguments", map.get(parsed_args, "args"));
+        ast.ast_finish(node, map.get(parsed_args, "close"));
+        return node;
+    }
+    node := ast.ast_node(ast.AST_MEMBER, obj_tok);
+    map.set(node, "module_alias", map.get(obj_tok, "text"));
+    map.set(node, "module_token", obj_tok);
+    map.set(node, "member", member_text);
+    if member_tok != 0 {
+        map.set(node, "member_token", member_tok);
+        ast.ast_finish(node, member_tok);
+    } else {
+        map.set(node, "member_token", obj_tok);
+    }
+    return node;
+}
+
+/// Parse a literal AST node (number, text, or boolean).
+fn make_literal(token, literal_kind, raw, val) {
+    node := ast.ast_node(ast.AST_LITERAL, token);
+    map.set(node, "literal_kind", literal_kind);
+    map.set(node, "raw", raw);
+    map.set(node, "value", val);
+    return node;
+}
+
 /// Parse literals, parenthesized groups, fn_args(), calls, and variable names.
 fn parser_primary(parser) {
     token := parser_token(parser);
@@ -240,103 +307,39 @@ fn parser_primary(parser) {
     }
     if kind == "number" {
         parser_take(parser);
-        node := ast.ast_node(ast.AST_LITERAL, token);
-        map.set(node, "literal_kind", "number");
-        map.set(node, "raw", text);
-        map.set(node, "value", ctext.text_normalize_number(text));
-        return node;
+        return make_literal(token, "number", text, ctext.text_normalize_number(text));
     }
     if kind == "text" {
         parser_take(parser);
-        node := ast.ast_node(ast.AST_LITERAL, token);
-        map.set(node, "literal_kind", "text");
-        map.set(node, "raw", text);
-        map.set(node, "value", text);
-        return node;
+        return make_literal(token, "text", text, text);
     }
     if kind == "keyword" && (text == "true" || text == "false") {
         parser_take(parser);
-        node := ast.ast_node(ast.AST_LITERAL, token);
-        map.set(node, "literal_kind", "boolean");
-        map.set(node, "raw", text);
-        map.set(node, "value", text == "true");
-        return node;
+        return make_literal(token, "boolean", text, text == "true");
     }
-    if kind == "identifier" && text == "fn_args" && map.get(parser_peek(parser, 1), "text") == "(" {
-        parser_take(parser);
-        parser_expect(parser, "(");
-        close := parser_expect(parser, ")");
-        node := ast.ast_node(ast.AST_FN_ARGS, token);
-        ast.ast_finish(node, close);
-        return node;
-    }
-    if kind == "identifier" && map.get(parser_peek(parser, 1), "text") == "." {
-        obj_tok := parser_take(parser);
-        parser_take(parser);
-        member_tok := parser_identifier(parser, "expected member name");
-        member_text := "";
-        if member_tok != 0 {
-            member_text = map.get(member_tok, "text");
-        }
-        if map.get(parser_token(parser), "text") == "." {
-            parser_error(parser, parser_token(parser), "chained member access is not supported");
-        }
-        if map.get(parser_token(parser), "text") == "(" {
+    if kind == "identifier" {
+        next_text := map.get(parser_peek(parser, 1), "text");
+        if text == "fn_args" && next_text == "(" {
+            parser_take(parser);
             parser_expect(parser, "(");
-            args := list.new();
-            if map.get(parser_token(parser), "text") != ")" && map.get(parser_token(parser), "kind") != "eof" {
-                list.push_back(args, parser_expression(parser));
-                while map.get(parser_token(parser), "text") == "," {
-                    parser_take(parser);
-                    list.push_back(args, parser_expression(parser));
-                }
-            }
             close := parser_expect(parser, ")");
-            node := ast.ast_node(ast.AST_CALL, obj_tok);
-            map.set(node, "module_alias", map.get(obj_tok, "text"));
-            map.set(node, "module_token", obj_tok);
-            map.set(node, "callee", member_text);
-            if member_tok != 0 {
-                map.set(node, "callee_token", member_tok);
-            } else {
-                map.set(node, "callee_token", obj_tok);
-            }
-            map.set(node, "arguments", args);
+            node := ast.ast_node(ast.AST_FN_ARGS, token);
             ast.ast_finish(node, close);
             return node;
         }
-        node := ast.ast_node(ast.AST_MEMBER, obj_tok);
-        map.set(node, "module_alias", map.get(obj_tok, "text"));
-        map.set(node, "module_token", obj_tok);
-        map.set(node, "member", member_text);
-        if member_tok != 0 {
-            map.set(node, "member_token", member_tok);
-            ast.ast_finish(node, member_tok);
-        } else {
-            map.set(node, "member_token", obj_tok);
+        if next_text == "." {
+            return parse_member_primary(parser);
         }
-        return node;
-    }
-    if kind == "identifier" && map.get(parser_peek(parser, 1), "text") == "(" {
-        parser_take(parser);
-        parser_expect(parser, "(");
-        args := list.new();
-        if map.get(parser_token(parser), "text") != ")" && map.get(parser_token(parser), "kind") != "eof" {
-            list.push_back(args, parser_expression(parser));
-            while map.get(parser_token(parser), "text") == "," {
-                parser_take(parser);
-                list.push_back(args, parser_expression(parser));
-            }
+        if next_text == "(" {
+            parser_take(parser);
+            parsed_args := parse_call_args(parser);
+            node := ast.ast_node(ast.AST_CALL, token);
+            map.set(node, "callee", text);
+            map.set(node, "callee_token", token);
+            map.set(node, "arguments", map.get(parsed_args, "args"));
+            ast.ast_finish(node, map.get(parsed_args, "close"));
+            return node;
         }
-        close := parser_expect(parser, ")");
-        node := ast.ast_node(ast.AST_CALL, token);
-        map.set(node, "callee", text);
-        map.set(node, "callee_token", token);
-        map.set(node, "arguments", args);
-        ast.ast_finish(node, close);
-        return node;
-    }
-    if kind == "identifier" {
         parser_take(parser);
         node := ast.ast_node(ast.AST_NAME, token);
         map.set(node, "name", text);
@@ -465,173 +468,142 @@ fn parser_function(parser, is_intrinsic, marker, doc) {
     return node;
 }
 
-/// Parse one statement or declaration.
-fn parser_statement(parser) {
-    start_pos := map.get(parser, "position");
-    doc := parser_docs_at(parser, start_pos);
-    token := parser_token(parser);
-    text := map.get(token, "text");
-    kind := map.get(token, "kind");
-
-    if kind == "identifier" && map.get(parser_peek(parser, 1), "text") == ":="
-        && map.get(parser_peek(parser, 2), "kind") == "identifier"
-        && map.get(parser_peek(parser, 2), "text") == "import" {
-        alias_tok := parser_take(parser);
-        parser_take(parser);
-        import_tok := parser_take(parser);
-        if map.get(parser, "depth") != 0 {
-            parser_error(parser, alias_tok, "import must be top-level");
-        }
-        path_tok := parser_token(parser);
-        if map.get(path_tok, "kind") != "text" {
-            parser_error(parser, path_tok, "expected import path");
-            parser_synchronize(parser);
-            return 0;
-        }
-        parser_take(parser);
-        semi := parser_expect(parser, ";");
-        raw_path := map.get(path_tok, "text");
-        spec := str.slice(raw_path, 1, str.length(raw_path) - 1);
-        node := ast.ast_node(ast.AST_IMPORT, alias_tok);
-        map.set(node, "alias", map.get(alias_tok, "text"));
-        map.set(node, "alias_token", alias_tok);
-        map.set(node, "import_token", import_tok);
-        map.set(node, "path", spec);
-        map.set(node, "raw_path", raw_path);
-        map.set(node, "path_token", path_tok);
-        map.set(node, "doc", doc);
-        ast.ast_finish(node, semi);
-        return node;
+/// Parse a top-level local module import (`alias := import "path";`).
+fn parse_import_stmt(parser, doc) {
+    alias_tok := parser_take(parser);
+    parser_take(parser);
+    import_tok := parser_take(parser);
+    if map.get(parser, "depth") != 0 {
+        parser_error(parser, alias_tok, "import must be top-level");
     }
-
-    if kind == "identifier" && text == "import" && map.get(parser_peek(parser, 1), "kind") == "text" {
-        parser_error(parser, token, "import must bind a local alias: alias := import \"path\";");
-        parser_take(parser);
-        parser_take(parser);
-        if map.get(parser_token(parser), "text") == ";" {
-            parser_take(parser);
-        }
+    path_tok := parser_token(parser);
+    if map.get(path_tok, "kind") != "text" {
+        parser_error(parser, path_tok, "expected import path");
+        parser_synchronize(parser);
         return 0;
     }
+    parser_take(parser);
+    semi := parser_expect(parser, ";");
+    raw_path := map.get(path_tok, "text");
+    spec := str.slice(raw_path, 1, str.length(raw_path) - 1);
+    node := ast.ast_node(ast.AST_IMPORT, alias_tok);
+    map.set(node, "alias", map.get(alias_tok, "text"));
+    map.set(node, "alias_token", alias_tok);
+    map.set(node, "import_token", import_tok);
+    map.set(node, "path", spec);
+    map.set(node, "raw_path", raw_path);
+    map.set(node, "path_token", path_tok);
+    map.set(node, "doc", doc);
+    ast.ast_finish(node, semi);
+    return node;
+}
 
-    if text == "while" {
-        parser_take(parser);
-        cond_token := parser_token(parser);
-        cond := parser_expression(parser);
-        body := parser_block(parser);
-        node := ast.ast_node(ast.AST_WHILE, token);
-        map.set(node, "condition", cond);
-        map.set(node, "condition_token", cond_token);
-        map.set(node, "body", body);
-        ast.ast_finish_node(node, body);
-        return node;
-    }
+/// Parse a `while` loop statement.
+fn parse_while_stmt(parser, token) {
+    parser_take(parser);
+    cond_token := parser_token(parser);
+    cond := parser_expression(parser);
+    body := parser_block(parser);
+    node := ast.ast_node(ast.AST_WHILE, token);
+    map.set(node, "condition", cond);
+    map.set(node, "condition_token", cond_token);
+    map.set(node, "body", body);
+    ast.ast_finish_node(node, body);
+    return node;
+}
 
-    if text == "if" {
+/// Parse an `if` / `else if` / `else` conditional statement.
+fn parse_if_stmt(parser, token) {
+    parser_take(parser);
+    cond_token := parser_token(parser);
+    cond := parser_expression(parser);
+    consequent := parser_block(parser);
+    alternate := 0;
+    if map.get(parser_token(parser), "text") == "else" {
         parser_take(parser);
-        cond_token := parser_token(parser);
-        cond := parser_expression(parser);
-        consequent := parser_block(parser);
-        alternate := 0;
-        if map.get(parser_token(parser), "text") == "else" {
-            parser_take(parser);
-            if map.get(parser_token(parser), "text") == "if" {
-                alternate = parser_statement(parser);
-            } else {
-                alternate = parser_block(parser);
-            }
-        }
-        node := ast.ast_node(ast.AST_IF, token);
-        map.set(node, "condition", cond);
-        map.set(node, "condition_token", cond_token);
-        map.set(node, "consequent", consequent);
-        if alternate != 0 {
-            map.set(node, "alternate", alternate);
-            ast.ast_finish_node(node, alternate);
+        if map.get(parser_token(parser), "text") == "if" {
+            alternate = parser_statement(parser);
         } else {
-            ast.ast_finish_node(node, consequent);
+            alternate = parser_block(parser);
         }
-        return node;
     }
-
-    if text == "#intrinsic" {
-        marker := parser_take(parser);
-        if map.get(parser, "depth") != 0 {
-            parser_error(parser, marker, "#intrinsic must be top-level");
-            parser_synchronize(parser);
-            return 0;
-        }
-        if map.get(parser_token(parser), "text") != "fn" {
-            parser_error(parser, parser_token(parser), "expected fn");
-            parser_synchronize(parser);
-            return 0;
-        }
-        return parser_function(parser, true, marker, doc);
+    node := ast.ast_node(ast.AST_IF, token);
+    map.set(node, "condition", cond);
+    map.set(node, "condition_token", cond_token);
+    map.set(node, "consequent", consequent);
+    if alternate != 0 {
+        map.set(node, "alternate", alternate);
+        ast.ast_finish_node(node, alternate);
+    } else {
+        ast.ast_finish_node(node, consequent);
     }
+    return node;
+}
 
-    if text == "fn" {
-        return parser_function(parser, false, 0, doc);
+/// Parse an `#intrinsic fn ...` top-level declaration.
+fn parse_intrinsic_stmt(parser, doc) {
+    marker := parser_take(parser);
+    if map.get(parser, "depth") != 0 {
+        parser_error(parser, marker, "#intrinsic must be top-level");
+        parser_synchronize(parser);
+        return 0;
     }
-
-    if text == "return" {
-        parser_take(parser);
-        value := parser_expression(parser);
-        semi := parser_expect(parser, ";");
-        node := ast.ast_node(ast.AST_RETURN, token);
-        map.set(node, "value", value);
-        ast.ast_finish(node, semi);
-        return node;
+    if map.get(parser_token(parser), "text") != "fn" {
+        parser_error(parser, parser_token(parser), "expected fn");
+        parser_synchronize(parser);
+        return 0;
     }
+    return parser_function(parser, true, marker, doc);
+}
 
-    if kind == "identifier" && map.get(parser_peek(parser, 1), "text") == "." {
-        if map.get(parser_peek(parser, 2), "kind") == "identifier" && map.get(parser_peek(parser, 3), "text") == "(" {
-            call_expr := parser_expression(parser);
-            semi := parser_expect(parser, ";");
-            node := ast.ast_derive(ast.AST_CALL_STATEMENT, call_expr);
-            map.set(node, "expression", call_expr);
-            ast.ast_finish(node, semi);
-            return node;
-        }
-        obj_tok := parser_take(parser);
-        parser_take(parser);
-        member_tok := parser_identifier(parser, "expected member name");
-        member_text := "";
-        if member_tok != 0 {
-            member_text = map.get(member_tok, "text");
-        }
-        eq_tok := parser_token(parser);
-        if map.get(eq_tok, "text") != "=" {
-            parser_error(parser, eq_tok, "expected = or (");
-            parser_synchronize(parser);
-            return 0;
-        }
-        parser_take(parser);
-        assign_expr := parser_expression(parser);
-        semi := parser_expect(parser, ";");
-        node := ast.ast_node(ast.AST_ASSIGNMENT, obj_tok);
-        map.set(node, "module_alias", map.get(obj_tok, "text"));
-        map.set(node, "module_token", obj_tok);
-        map.set(node, "name", member_text);
-        if member_tok != 0 {
-            map.set(node, "name_token", member_tok);
-        } else {
-            map.set(node, "name_token", obj_tok);
-        }
-        map.set(node, "missing_equals", false);
-        map.set(node, "value", assign_expr);
-        ast.ast_finish(node, semi);
-        return node;
+/// Parse a standalone call statement (`callee(...);` or `alias.callee(...);`).
+fn parse_call_stmt(parser) {
+    call_expr := parser_expression(parser);
+    semi := parser_expect(parser, ";");
+    node := ast.ast_derive(ast.AST_CALL_STATEMENT, call_expr);
+    map.set(node, "expression", call_expr);
+    ast.ast_finish(node, semi);
+    return node;
+}
+
+/// Parse a dot-qualified statement (`alias.fn(...);` or rejected `alias.member = expr;`).
+fn parse_member_stmt(parser) {
+    if map.get(parser_peek(parser, 2), "kind") == "identifier" && map.get(parser_peek(parser, 3), "text") == "(" {
+        return parse_call_stmt(parser);
     }
-
-    if kind == "identifier" && map.get(parser_peek(parser, 1), "text") == "(" {
-        call_expr := parser_expression(parser);
-        semi := parser_expect(parser, ";");
-        node := ast.ast_derive(ast.AST_CALL_STATEMENT, call_expr);
-        map.set(node, "expression", call_expr);
-        ast.ast_finish(node, semi);
-        return node;
+    obj_tok := parser_take(parser);
+    parser_take(parser);
+    member_tok := parser_identifier(parser, "expected member name");
+    member_text := "";
+    if member_tok != 0 {
+        member_text = map.get(member_tok, "text");
     }
+    eq_tok := parser_token(parser);
+    if map.get(eq_tok, "text") != "=" {
+        parser_error(parser, eq_tok, "expected = or (");
+        parser_synchronize(parser);
+        return 0;
+    }
+    parser_take(parser);
+    assign_expr := parser_expression(parser);
+    semi := parser_expect(parser, ";");
+    node := ast.ast_node(ast.AST_ASSIGNMENT, obj_tok);
+    map.set(node, "module_alias", map.get(obj_tok, "text"));
+    map.set(node, "module_token", obj_tok);
+    map.set(node, "name", member_text);
+    if member_tok != 0 {
+        map.set(node, "name_token", member_tok);
+    } else {
+        map.set(node, "name_token", obj_tok);
+    }
+    map.set(node, "missing_equals", false);
+    map.set(node, "value", assign_expr);
+    ast.ast_finish(node, semi);
+    return node;
+}
 
+/// Parse a variable binding (`name := expr;`) or assignment (`name = expr;`).
+fn parse_binding_or_assignment(parser, doc) {
     name_tok := parser_identifier(parser, "expected binding name");
     if name_tok == 0 {
         parser_synchronize(parser);
@@ -656,7 +628,7 @@ fn parser_statement(parser) {
     }
     eq_tok := parser_token(parser);
     if map.get(eq_tok, "text") != "=" {
-        // Keep AST_ASSIGNMENT so MiniCheck can report "unknown binding" before "expected =" just like v1!
+        // Keep AST_ASSIGNMENT so MiniCheck can report "unknown binding" before "expected =".
         node := ast.ast_node(ast.AST_ASSIGNMENT, name_tok);
         map.set(node, "name", map.get(name_tok, "text"));
         map.set(node, "name_token", name_tok);
@@ -675,6 +647,58 @@ fn parser_statement(parser) {
     map.set(node, "value", assign_expr);
     ast.ast_finish(node, semi);
     return node;
+}
+
+/// Parse one statement or declaration.
+fn parser_statement(parser) {
+    start_pos := map.get(parser, "position");
+    doc := parser_docs_at(parser, start_pos);
+    token := parser_token(parser);
+    text := map.get(token, "text");
+    kind := map.get(token, "kind");
+
+    if kind == "identifier" && map.get(parser_peek(parser, 1), "text") == ":="
+        && map.get(parser_peek(parser, 2), "kind") == "identifier"
+        && map.get(parser_peek(parser, 2), "text") == "import" {
+        return parse_import_stmt(parser, doc);
+    }
+    if kind == "identifier" && text == "import" && map.get(parser_peek(parser, 1), "kind") == "text" {
+        parser_error(parser, token, "import must bind a local alias: alias := import \"path\";");
+        parser_take(parser);
+        parser_take(parser);
+        if map.get(parser_token(parser), "text") == ";" {
+            parser_take(parser);
+        }
+        return 0;
+    }
+    if text == "while" {
+        return parse_while_stmt(parser, token);
+    }
+    if text == "if" {
+        return parse_if_stmt(parser, token);
+    }
+    if text == "#intrinsic" {
+        return parse_intrinsic_stmt(parser, doc);
+    }
+    if text == "fn" {
+        return parser_function(parser, false, 0, doc);
+    }
+    if text == "return" {
+        parser_take(parser);
+        value := parser_expression(parser);
+        semi := parser_expect(parser, ";");
+        node := ast.ast_node(ast.AST_RETURN, token);
+        map.set(node, "value", value);
+        ast.ast_finish(node, semi);
+        return node;
+    }
+    if kind == "identifier" && map.get(parser_peek(parser, 1), "text") == "." {
+        return parse_member_stmt(parser);
+    }
+    if kind == "identifier" && map.get(parser_peek(parser, 1), "text") == "(" {
+        return parse_call_stmt(parser);
+    }
+    return parse_binding_or_assignment(parser, doc);
 }
 
 /// Parse one file's token stream into {ok, module, diagnostics}.

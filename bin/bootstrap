@@ -46,48 +46,66 @@ let AST_BINARY;
 let $init_20 = false;
 let AST_GROUP;
 let $init_21 = false;
-let MIR_SCHEMA_VERSION;
+let INTRINSIC_KEYWORD;
 let $init_22 = false;
-let MIR_DECL_LOCAL;
+let INTRINSIC_KEYWORD_LEN;
 let $init_23 = false;
-let MIR_SET_LOCAL;
+let SINGLE_CHAR_SYMBOLS;
 let $init_24 = false;
-let MIR_SET_GLOBAL;
+let WHITESPACE_CHARS;
 let $init_25 = false;
-let MIR_EXPR;
+let MINI_EXT;
 let $init_26 = false;
-let MIR_IF;
+let MINI_EXT_LEN;
 let $init_27 = false;
-let MIR_WHILE;
+let LIBS_PREFIX;
 let $init_28 = false;
-let MIR_RETURN;
+let LIBS_PREFIX_LEN;
 let $init_29 = false;
-let MIR_CONST;
+let LIBS_MARKER;
 let $init_30 = false;
-let MIR_LOCAL;
+let MIR_SCHEMA_VERSION;
 let $init_31 = false;
-let MIR_GLOBAL;
+let MIR_DECL_LOCAL;
 let $init_32 = false;
-let MIR_FN_ARGS;
+let MIR_SET_LOCAL;
 let $init_33 = false;
-let MIR_UNARY;
+let MIR_SET_GLOBAL;
 let $init_34 = false;
-let MIR_BINARY;
+let MIR_EXPR;
 let $init_35 = false;
-let MIR_CHECK_BOOL;
+let MIR_IF;
 let $init_36 = false;
-let MIR_CALL;
+let MIR_WHILE;
 let $init_37 = false;
-let HOST_SPECIAL_NAMES;
+let MIR_RETURN;
 let $init_38 = false;
-let CORE_MODULE_PREFIX;
+let MIR_CONST;
 let $init_39 = false;
-let CORE_MODULE_PREFIX_LEN;
+let MIR_LOCAL;
 let $init_40 = false;
-let js_host_functions;
+let MIR_GLOBAL;
 let $init_41 = false;
-let js_host_modules;
+let MIR_FN_ARGS;
 let $init_42 = false;
+let MIR_UNARY;
+let $init_43 = false;
+let MIR_BINARY;
+let $init_44 = false;
+let MIR_CHECK_BOOL;
+let $init_45 = false;
+let MIR_CALL;
+let $init_46 = false;
+let HOST_SPECIAL_NAMES;
+let $init_47 = false;
+let CORE_MODULE_PREFIX;
+let $init_48 = false;
+let CORE_MODULE_PREFIX_LEN;
+let $init_49 = false;
+let js_host_functions;
+let $init_50 = false;
+let js_host_modules;
+let $init_51 = false;
 function map_new() {
   return Object.create(null);
 }
@@ -1308,6 +1326,98 @@ function lex_text(state = 0, source = 0, token = 0) {
     }
     return true;
 }
+function scan_shebang(state = 0, source = 0, length = 0) {
+    let $sc3$3 = true;
+    if ((length < 2)) {
+    } else {
+        $sc3$3 = (text_get(source, 0) !== "#");
+    }
+    let $sc4$4 = true;
+    if ($sc3$3) {
+    } else {
+        $sc4$4 = (text_get(source, 1) !== "!");
+    }
+    if ($sc4$4) {
+        return 0;
+    }
+    let shebang_token = lex_start(state);
+    map_set(shebang_token, "kind", "shebang");
+    for (;;) {
+        let $sc6$6 = false;
+        if ((map_get(state, "position") < length)) {
+            $sc6$6 = (text_get(source, map_get(state, "position")) !== "\r");
+        }
+        let $sc7$7 = false;
+        if ($sc6$6) {
+            $sc7$7 = (text_get(source, map_get(state, "position")) !== "\n");
+        }
+        if (!($sc7$7)) break;
+        lex_advance(state);
+    }
+    let end_pos = map_get(state, "position");
+    map_set(shebang_token, "text", text_slice(source, map_get(shebang_token, "start"), end_pos));
+    map_set(shebang_token, "end", end_pos);
+    push_back(map_get(state, "tokens"), shebang_token);
+    return 0;
+}
+function scan_token(state = 0, source = 0, length = 0, pos = 0, character = 0, token = 0) {
+    if (text_is_letter(character)) {
+        lex_word(state, source, token);
+        return true;
+    }
+    let $sc6$6 = false;
+    if ((character === "#")) {
+        $sc6$6 = ((pos + $mini_global($init_23, INTRINSIC_KEYWORD_LEN, "INTRINSIC_KEYWORD_LEN")) <= length);
+    }
+    let $sc7$7 = false;
+    if ($sc6$6) {
+        let $t8$8 = text_slice(source, pos, (pos + $mini_global($init_23, INTRINSIC_KEYWORD_LEN, "INTRINSIC_KEYWORD_LEN")));
+        $sc7$7 = ($t8$8 === $mini_global($init_22, INTRINSIC_KEYWORD, "INTRINSIC_KEYWORD"));
+    }
+    let $sc9$9 = false;
+    if ($sc7$7) {
+        let $sc10$10 = true;
+        if (((pos + $mini_global($init_23, INTRINSIC_KEYWORD_LEN, "INTRINSIC_KEYWORD_LEN")) === length)) {
+        } else {
+            $sc10$10 = (!text_is_identifier_part(text_get(source, (pos + $mini_global($init_23, INTRINSIC_KEYWORD_LEN, "INTRINSIC_KEYWORD_LEN")))));
+        }
+        $sc9$9 = $sc10$10;
+    }
+    if ($sc9$9) {
+        map_set(token, "kind", "keyword");
+        let advance_count = 0;
+        while ((advance_count < $mini_global($init_23, INTRINSIC_KEYWORD_LEN, "INTRINSIC_KEYWORD_LEN"))) {
+            lex_advance(state);
+            advance_count = (advance_count + 1);
+        }
+        return true;
+    }
+    if (text_is_digit(character)) {
+        lex_digits(state, source, token);
+        return true;
+    }
+    if ((character === "\"")) {
+        lex_text(state, source, token);
+        return true;
+    }
+    let $sc12$12 = false;
+    if (((pos + 2) <= length)) {
+        $sc12$12 = text_is_two_character_symbol(text_slice(source, pos, (pos + 2)));
+    }
+    if ($sc12$12) {
+        lex_advance(state);
+        lex_advance(state);
+        return true;
+    }
+    if ((text_find($mini_global($init_24, SINGLE_CHAR_SYMBOLS, "SINGLE_CHAR_SYMBOLS"), character) >= 0)) {
+        lex_advance(state);
+        return true;
+    }
+    let $t13$13 = map_get(state, "diagnostics");
+    diag_push_error($t13$13, "lex", token, ("unexpected character " + json_text(character)));
+    lex_advance(state);
+    return false;
+}
 function lex_tokenize_opts(source = 0, source_name = 0, include_comments = 0, include_docs = 0) {
     let state = map_new();
     map_set(state, "text", source);
@@ -1319,127 +1429,29 @@ function lex_tokenize_opts(source = 0, source_name = 0, include_comments = 0, in
     map_set(state, "line", 1);
     map_set(state, "column", 1);
     let length = text_length(source);
-    let $sc6$6 = false;
-    if ((length >= 2)) {
-        $sc6$6 = (text_get(source, 0) === "#");
-    }
-    let $sc7$7 = false;
-    if ($sc6$6) {
-        $sc7$7 = (text_get(source, 1) === "!");
-    }
-    if ($sc7$7) {
-        let shebang_token = lex_start(state);
-        map_set(shebang_token, "kind", "shebang");
-        for (;;) {
-            let $sc9$9 = false;
-            if ((map_get(state, "position") < length)) {
-                $sc9$9 = (text_get(source, map_get(state, "position")) !== "\r");
-            }
-            let $sc10$10 = false;
-            if ($sc9$9) {
-                $sc10$10 = (text_get(source, map_get(state, "position")) !== "\n");
-            }
-            if (!($sc10$10)) break;
-            lex_advance(state);
-        }
-        let $t11$11 = map_get(shebang_token, "start");
-        map_set(shebang_token, "text", text_slice(source, $t11$11, map_get(state, "position")));
-        map_set(shebang_token, "end", map_get(state, "position"));
-        push_back(map_get(state, "tokens"), shebang_token);
-    }
+    scan_shebang(state, source, length);
     while ((map_get(state, "position") < length)) {
         let pos = map_get(state, "position");
         let character = text_get(source, pos);
-        let $sc14$14 = true;
-        if ((character === " ")) {
-        } else {
-            $sc14$14 = (character === "\t");
-        }
-        let $sc15$15 = true;
-        if ($sc14$14) {
-        } else {
-            $sc15$15 = (character === "\r");
-        }
-        let $sc16$16 = true;
-        if ($sc15$15) {
-        } else {
-            $sc16$16 = (character === "\n");
-        }
-        if ($sc16$16) {
+        if ((text_find($mini_global($init_25, WHITESPACE_CHARS, "WHITESPACE_CHARS"), character) >= 0)) {
             lex_advance(state);
         } else {
-            let $sc17$17 = false;
+            let $sc8$8 = false;
             if ((character === "/")) {
-                $sc17$17 = ((pos + 1) < length);
+                $sc8$8 = ((pos + 1) < length);
             }
-            let $sc18$18 = false;
-            if ($sc17$17) {
-                $sc18$18 = (text_get(source, (pos + 1)) === "/");
+            let $sc9$9 = false;
+            if ($sc8$8) {
+                $sc9$9 = (text_get(source, (pos + 1)) === "/");
             }
-            if ($sc18$18) {
+            if ($sc9$9) {
                 lex_comment(state, source, include_comments, include_docs);
             } else {
                 let token = lex_start(state);
-                let emit_token = true;
-                if (text_is_letter(character)) {
-                    lex_word(state, source, token);
-                } else {
-                    let $sc21$21 = false;
-                    if ((character === "#")) {
-                        $sc21$21 = ((pos + 10) <= length);
-                    }
-                    let $sc22$22 = false;
-                    if ($sc21$21) {
-                        $sc22$22 = (text_slice(source, pos, (pos + 10)) === "#intrinsic");
-                    }
-                    let $sc23$23 = false;
-                    if ($sc22$22) {
-                        let $sc24$24 = true;
-                        if (((pos + 10) === length)) {
-                        } else {
-                            $sc24$24 = (!text_is_identifier_part(text_get(source, (pos + 10))));
-                        }
-                        $sc23$23 = $sc24$24;
-                    }
-                    if ($sc23$23) {
-                        map_set(token, "kind", "keyword");
-                        let advance_count = 0;
-                        while ((advance_count < 10)) {
-                            lex_advance(state);
-                            advance_count = (advance_count + 1);
-                        }
-                    } else {
-                        if (text_is_digit(character)) {
-                            lex_digits(state, source, token);
-                        } else {
-                            if ((character === "\"")) {
-                                lex_text(state, source, token);
-                            } else {
-                                let $sc26$26 = false;
-                                if (((pos + 2) <= length)) {
-                                    $sc26$26 = text_is_two_character_symbol(text_slice(source, pos, (pos + 2)));
-                                }
-                                if ($sc26$26) {
-                                    lex_advance(state);
-                                    lex_advance(state);
-                                } else {
-                                    if ((text_find("=+-!<>(),;{}.", character) >= 0)) {
-                                        lex_advance(state);
-                                    } else {
-                                        let $t27$27 = map_get(state, "diagnostics");
-                                        diag_push_error($t27$27, "lex", token, ("unexpected character " + json_text(character)));
-                                        lex_advance(state);
-                                        emit_token = false;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                if (emit_token) {
-                    let $t28$28 = map_get(token, "start");
-                    map_set(token, "text", text_slice(source, $t28$28, map_get(state, "position")));
-                    map_set(token, "end", map_get(state, "position"));
+                if (scan_token(state, source, length, pos, character, token)) {
+                    let end_pos = map_get(state, "position");
+                    map_set(token, "text", text_slice(source, map_get(token, "start"), end_pos));
+                    map_set(token, "end", end_pos);
                     push_back(map_get(state, "tokens"), token);
                 }
             }
@@ -1683,6 +1695,71 @@ function parser_unary(parser = 0) {
     }
     return parser_primary(parser);
 }
+function parse_call_args(parser = 0) {
+    parser_expect(parser, "(");
+    let args = list_new();
+    let $sc2$2 = false;
+    if ((map_get(parser_token(parser), "text") !== ")")) {
+        $sc2$2 = (map_get(parser_token(parser), "kind") !== "eof");
+    }
+    if ($sc2$2) {
+        push_back(args, parser_expression(parser));
+        while ((map_get(parser_token(parser), "text") === ",")) {
+            parser_take(parser);
+            push_back(args, parser_expression(parser));
+        }
+    }
+    let close = parser_expect(parser, ")");
+    let out = map_new();
+    map_set(out, "args", args);
+    map_set(out, "close", close);
+    return out;
+}
+function parse_member_primary(parser = 0) {
+    let obj_tok = parser_take(parser);
+    parser_take(parser);
+    let member_tok = parser_identifier(parser, "expected member name");
+    let member_text = "";
+    if ((member_tok !== 0)) {
+        member_text = map_get(member_tok, "text");
+    }
+    if ((map_get(parser_token(parser), "text") === ".")) {
+        parser_error(parser, parser_token(parser), "chained member access is not supported");
+    }
+    if ((map_get(parser_token(parser), "text") === "(")) {
+        let parsed_args = parse_call_args(parser);
+        let node = ast_node($mini_global($init_17, AST_CALL, "AST_CALL"), obj_tok);
+        map_set(node, "module_alias", map_get(obj_tok, "text"));
+        map_set(node, "module_token", obj_tok);
+        map_set(node, "callee", member_text);
+        if ((member_tok !== 0)) {
+            map_set(node, "callee_token", member_tok);
+        } else {
+            map_set(node, "callee_token", obj_tok);
+        }
+        map_set(node, "arguments", map_get(parsed_args, "args"));
+        ast_finish(node, map_get(parsed_args, "close"));
+        return node;
+    }
+    let node$6 = ast_node($mini_global($init_16, AST_MEMBER, "AST_MEMBER"), obj_tok);
+    map_set(node$6, "module_alias", map_get(obj_tok, "text"));
+    map_set(node$6, "module_token", obj_tok);
+    map_set(node$6, "member", member_text);
+    if ((member_tok !== 0)) {
+        map_set(node$6, "member_token", member_tok);
+        ast_finish(node$6, member_tok);
+    } else {
+        map_set(node$6, "member_token", obj_tok);
+    }
+    return node$6;
+}
+function make_literal(token = 0, literal_kind = 0, raw = 0, val = 0) {
+    let node = ast_node($mini_global($init_14, AST_LITERAL, "AST_LITERAL"), token);
+    map_set(node, "literal_kind", literal_kind);
+    map_set(node, "raw", raw);
+    map_set(node, "value", val);
+    return node;
+}
 function parser_primary(parser = 0) {
     let token = parser_token(parser);
     let text = map_get(token, "text");
@@ -1698,146 +1775,62 @@ function parser_primary(parser = 0) {
     }
     if ((kind === "number")) {
         parser_take(parser);
-        let node$7 = ast_node($mini_global($init_14, AST_LITERAL, "AST_LITERAL"), token);
-        map_set(node$7, "literal_kind", "number");
-        map_set(node$7, "raw", text);
-        map_set(node$7, "value", text_normalize_number(text));
-        return node$7;
+        return make_literal(token, "number", text, text_normalize_number(text));
     }
     if ((kind === "text")) {
         parser_take(parser);
-        let node$8 = ast_node($mini_global($init_14, AST_LITERAL, "AST_LITERAL"), token);
-        map_set(node$8, "literal_kind", "text");
-        map_set(node$8, "raw", text);
-        map_set(node$8, "value", text);
-        return node$8;
+        return make_literal(token, "text", text, text);
     }
-    let $sc9$9 = false;
+    let $sc7$7 = false;
     if ((kind === "keyword")) {
-        let $sc10$10 = true;
+        let $sc8$8 = true;
         if ((text === "true")) {
         } else {
-            $sc10$10 = (text === "false");
+            $sc8$8 = (text === "false");
         }
-        $sc9$9 = $sc10$10;
+        $sc7$7 = $sc8$8;
     }
-    if ($sc9$9) {
+    if ($sc7$7) {
         parser_take(parser);
-        let node$11 = ast_node($mini_global($init_14, AST_LITERAL, "AST_LITERAL"), token);
-        map_set(node$11, "literal_kind", "boolean");
-        map_set(node$11, "raw", text);
-        map_set(node$11, "value", (text === "true"));
-        return node$11;
+        return make_literal(token, "boolean", text, (text === "true"));
     }
-    let $sc12$12 = false;
     if ((kind === "identifier")) {
-        $sc12$12 = (text === "fn_args");
-    }
-    let $sc13$13 = false;
-    if ($sc12$12) {
-        $sc13$13 = (map_get(parser_peek(parser, 1), "text") === "(");
-    }
-    if ($sc13$13) {
+        let next_text = map_get(parser_peek(parser, 1), "text");
+        let $sc10$10 = false;
+        if ((text === "fn_args")) {
+            $sc10$10 = (next_text === "(");
+        }
+        if ($sc10$10) {
+            parser_take(parser);
+            parser_expect(parser, "(");
+            let close$11 = parser_expect(parser, ")");
+            let node$12 = ast_node($mini_global($init_18, AST_FN_ARGS, "AST_FN_ARGS"), token);
+            ast_finish(node$12, close$11);
+            return node$12;
+        }
+        if ((next_text === ".")) {
+            return parse_member_primary(parser);
+        }
+        if ((next_text === "(")) {
+            parser_take(parser);
+            let parsed_args = parse_call_args(parser);
+            let node$14 = ast_node($mini_global($init_17, AST_CALL, "AST_CALL"), token);
+            map_set(node$14, "callee", text);
+            map_set(node$14, "callee_token", token);
+            map_set(node$14, "arguments", map_get(parsed_args, "args"));
+            ast_finish(node$14, map_get(parsed_args, "close"));
+            return node$14;
+        }
         parser_take(parser);
-        parser_expect(parser, "(");
-        let close$14 = parser_expect(parser, ")");
-        let node$15 = ast_node($mini_global($init_18, AST_FN_ARGS, "AST_FN_ARGS"), token);
-        ast_finish(node$15, close$14);
+        let node$15 = ast_node($mini_global($init_15, AST_NAME, "AST_NAME"), token);
+        map_set(node$15, "name", text);
         return node$15;
     }
-    let $sc16$16 = false;
-    if ((kind === "identifier")) {
-        $sc16$16 = (map_get(parser_peek(parser, 1), "text") === ".");
-    }
-    if ($sc16$16) {
-        let obj_tok = parser_take(parser);
-        parser_take(parser);
-        let member_tok = parser_identifier(parser, "expected member name");
-        let member_text = "";
-        if ((member_tok !== 0)) {
-            member_text = map_get(member_tok, "text");
-        }
-        if ((map_get(parser_token(parser), "text") === ".")) {
-            parser_error(parser, parser_token(parser), "chained member access is not supported");
-        }
-        if ((map_get(parser_token(parser), "text") === "(")) {
-            parser_expect(parser, "(");
-            let args = list_new();
-            let $sc21$21 = false;
-            if ((map_get(parser_token(parser), "text") !== ")")) {
-                $sc21$21 = (map_get(parser_token(parser), "kind") !== "eof");
-            }
-            if ($sc21$21) {
-                push_back(args, parser_expression(parser));
-                while ((map_get(parser_token(parser), "text") === ",")) {
-                    parser_take(parser);
-                    push_back(args, parser_expression(parser));
-                }
-            }
-            let close$22 = parser_expect(parser, ")");
-            let node$23 = ast_node($mini_global($init_17, AST_CALL, "AST_CALL"), obj_tok);
-            map_set(node$23, "module_alias", map_get(obj_tok, "text"));
-            map_set(node$23, "module_token", obj_tok);
-            map_set(node$23, "callee", member_text);
-            if ((member_tok !== 0)) {
-                map_set(node$23, "callee_token", member_tok);
-            } else {
-                map_set(node$23, "callee_token", obj_tok);
-            }
-            map_set(node$23, "arguments", args);
-            ast_finish(node$23, close$22);
-            return node$23;
-        }
-        let node$24 = ast_node($mini_global($init_16, AST_MEMBER, "AST_MEMBER"), obj_tok);
-        map_set(node$24, "module_alias", map_get(obj_tok, "text"));
-        map_set(node$24, "module_token", obj_tok);
-        map_set(node$24, "member", member_text);
-        if ((member_tok !== 0)) {
-            map_set(node$24, "member_token", member_tok);
-            ast_finish(node$24, member_tok);
-        } else {
-            map_set(node$24, "member_token", obj_tok);
-        }
-        return node$24;
-    }
-    let $sc25$25 = false;
-    if ((kind === "identifier")) {
-        $sc25$25 = (map_get(parser_peek(parser, 1), "text") === "(");
-    }
-    if ($sc25$25) {
-        parser_take(parser);
-        parser_expect(parser, "(");
-        let args$26 = list_new();
-        let $sc27$27 = false;
-        if ((map_get(parser_token(parser), "text") !== ")")) {
-            $sc27$27 = (map_get(parser_token(parser), "kind") !== "eof");
-        }
-        if ($sc27$27) {
-            push_back(args$26, parser_expression(parser));
-            while ((map_get(parser_token(parser), "text") === ",")) {
-                parser_take(parser);
-                push_back(args$26, parser_expression(parser));
-            }
-        }
-        let close$28 = parser_expect(parser, ")");
-        let node$29 = ast_node($mini_global($init_17, AST_CALL, "AST_CALL"), token);
-        map_set(node$29, "callee", text);
-        map_set(node$29, "callee_token", token);
-        map_set(node$29, "arguments", args$26);
-        ast_finish(node$29, close$28);
-        return node$29;
-    }
-    if ((kind === "identifier")) {
-        parser_take(parser);
-        let node$30 = ast_node($mini_global($init_15, AST_NAME, "AST_NAME"), token);
-        map_set(node$30, "name", text);
-        return node$30;
-    }
     parser_error(parser, token, "expected expression");
-    let node$31 = ast_node($mini_global($init_14, AST_LITERAL, "AST_LITERAL"), token);
-    map_set(node$31, "literal_kind", "error");
-    map_set(node$31, "value", "");
-    return node$31;
+    let node$16 = ast_node($mini_global($init_14, AST_LITERAL, "AST_LITERAL"), token);
+    map_set(node$16, "literal_kind", "error");
+    map_set(node$16, "value", "");
+    return node$16;
 }
 function parser_synchronize(parser = 0) {
     while ((map_get(parser_token(parser), "kind") !== "eof")) {
@@ -1995,6 +1988,176 @@ function parser_function(parser = 0, is_intrinsic = 0, marker = 0, doc = 0) {
     ast_finish_node(node$19, body);
     return node$19;
 }
+function parse_import_stmt(parser = 0, doc = 0) {
+    let alias_tok = parser_take(parser);
+    parser_take(parser);
+    let import_tok = parser_take(parser);
+    if ((map_get(parser, "depth") !== 0)) {
+        parser_error(parser, alias_tok, "import must be top-level");
+    }
+    let path_tok = parser_token(parser);
+    if ((map_get(path_tok, "kind") !== "text")) {
+        parser_error(parser, path_tok, "expected import path");
+        parser_synchronize(parser);
+        return 0;
+    }
+    parser_take(parser);
+    let semi = parser_expect(parser, ";");
+    let raw_path = map_get(path_tok, "text");
+    let spec = text_slice(raw_path, 1, (text_length(raw_path) - 1));
+    let node = ast_node($mini_global($init_5, AST_IMPORT, "AST_IMPORT"), alias_tok);
+    map_set(node, "alias", map_get(alias_tok, "text"));
+    map_set(node, "alias_token", alias_tok);
+    map_set(node, "import_token", import_tok);
+    map_set(node, "path", spec);
+    map_set(node, "raw_path", raw_path);
+    map_set(node, "path_token", path_tok);
+    map_set(node, "doc", doc);
+    ast_finish(node, semi);
+    return node;
+}
+function parse_while_stmt(parser = 0, token = 0) {
+    parser_take(parser);
+    let cond_token = parser_token(parser);
+    let cond = parser_expression(parser);
+    let body = parser_block(parser);
+    let node = ast_node($mini_global($init_10, AST_WHILE, "AST_WHILE"), token);
+    map_set(node, "condition", cond);
+    map_set(node, "condition_token", cond_token);
+    map_set(node, "body", body);
+    ast_finish_node(node, body);
+    return node;
+}
+function parse_if_stmt(parser = 0, token = 0) {
+    parser_take(parser);
+    let cond_token = parser_token(parser);
+    let cond = parser_expression(parser);
+    let consequent = parser_block(parser);
+    let alternate = 0;
+    if ((map_get(parser_token(parser), "text") === "else")) {
+        parser_take(parser);
+        if ((map_get(parser_token(parser), "text") === "if")) {
+            alternate = parser_statement(parser);
+        } else {
+            alternate = parser_block(parser);
+        }
+    }
+    let node = ast_node($mini_global($init_9, AST_IF, "AST_IF"), token);
+    map_set(node, "condition", cond);
+    map_set(node, "condition_token", cond_token);
+    map_set(node, "consequent", consequent);
+    if ((alternate !== 0)) {
+        map_set(node, "alternate", alternate);
+        ast_finish_node(node, alternate);
+    } else {
+        ast_finish_node(node, consequent);
+    }
+    return node;
+}
+function parse_intrinsic_stmt(parser = 0, doc = 0) {
+    let marker = parser_take(parser);
+    if ((map_get(parser, "depth") !== 0)) {
+        parser_error(parser, marker, "#intrinsic must be top-level");
+        parser_synchronize(parser);
+        return 0;
+    }
+    if ((map_get(parser_token(parser), "text") !== "fn")) {
+        parser_error(parser, parser_token(parser), "expected fn");
+        parser_synchronize(parser);
+        return 0;
+    }
+    return parser_function(parser, true, marker, doc);
+}
+function parse_call_stmt(parser = 0) {
+    let call_expr = parser_expression(parser);
+    let semi = parser_expect(parser, ";");
+    let node = ast_derive($mini_global($init_13, AST_CALL_STATEMENT, "AST_CALL_STATEMENT"), call_expr);
+    map_set(node, "expression", call_expr);
+    ast_finish(node, semi);
+    return node;
+}
+function parse_member_stmt(parser = 0) {
+    let $sc1$1 = false;
+    if ((map_get(parser_peek(parser, 2), "kind") === "identifier")) {
+        $sc1$1 = (map_get(parser_peek(parser, 3), "text") === "(");
+    }
+    if ($sc1$1) {
+        return parse_call_stmt(parser);
+    }
+    let obj_tok = parser_take(parser);
+    parser_take(parser);
+    let member_tok = parser_identifier(parser, "expected member name");
+    let member_text = "";
+    if ((member_tok !== 0)) {
+        member_text = map_get(member_tok, "text");
+    }
+    let eq_tok = parser_token(parser);
+    if ((map_get(eq_tok, "text") !== "=")) {
+        parser_error(parser, eq_tok, "expected = or (");
+        parser_synchronize(parser);
+        return 0;
+    }
+    parser_take(parser);
+    let assign_expr = parser_expression(parser);
+    let semi = parser_expect(parser, ";");
+    let node = ast_node($mini_global($init_12, AST_ASSIGNMENT, "AST_ASSIGNMENT"), obj_tok);
+    map_set(node, "module_alias", map_get(obj_tok, "text"));
+    map_set(node, "module_token", obj_tok);
+    map_set(node, "name", member_text);
+    if ((member_tok !== 0)) {
+        map_set(node, "name_token", member_tok);
+    } else {
+        map_set(node, "name_token", obj_tok);
+    }
+    map_set(node, "missing_equals", false);
+    map_set(node, "value", assign_expr);
+    ast_finish(node, semi);
+    return node;
+}
+function parse_binding_or_assignment(parser = 0, doc = 0) {
+    let name_tok = parser_identifier(parser, "expected binding name");
+    if ((name_tok === 0)) {
+        parser_synchronize(parser);
+        return 0;
+    }
+    if ((map_get(parser_token(parser), "text") === ":=")) {
+        parser_take(parser);
+        let init_expr = parser_expression(parser);
+        let semi = parser_expect(parser, ";");
+        let node = ast_node($mini_global($init_11, AST_BINDING, "AST_BINDING"), name_tok);
+        map_set(node, "name", map_get(name_tok, "text"));
+        map_set(node, "name_token", name_tok);
+        map_set(node, "initializer", init_expr);
+        map_set(node, "top_level", (map_get(parser, "depth") === 0));
+        if ((map_get(parser, "depth") === 0)) {
+            map_set(node, "doc", doc);
+        } else {
+            map_set(node, "doc", list_new());
+        }
+        ast_finish(node, semi);
+        return node;
+    }
+    let eq_tok = parser_token(parser);
+    if ((map_get(eq_tok, "text") !== "=")) {
+        let node$7 = ast_node($mini_global($init_12, AST_ASSIGNMENT, "AST_ASSIGNMENT"), name_tok);
+        map_set(node$7, "name", map_get(name_tok, "text"));
+        map_set(node$7, "name_token", name_tok);
+        map_set(node$7, "missing_equals", true);
+        map_set(node$7, "equals_token", eq_tok);
+        parser_synchronize(parser);
+        return node$7;
+    }
+    parser_take(parser);
+    let assign_expr = parser_expression(parser);
+    let semi$9 = parser_expect(parser, ";");
+    let node$10 = ast_node($mini_global($init_12, AST_ASSIGNMENT, "AST_ASSIGNMENT"), name_tok);
+    map_set(node$10, "name", map_get(name_tok, "text"));
+    map_set(node$10, "name_token", name_tok);
+    map_set(node$10, "missing_equals", false);
+    map_set(node$10, "value", assign_expr);
+    ast_finish(node$10, semi$9);
+    return node$10;
+}
 function parser_statement(parser = 0) {
     let start_pos = map_get(parser, "position");
     let doc = parser_docs_at(parser, start_pos);
@@ -2014,42 +2177,17 @@ function parser_statement(parser = 0) {
         $sc8$8 = (map_get(parser_peek(parser, 2), "text") === "import");
     }
     if ($sc8$8) {
-        let alias_tok = parser_take(parser);
-        parser_take(parser);
-        let import_tok = parser_take(parser);
-        if ((map_get(parser, "depth") !== 0)) {
-            parser_error(parser, alias_tok, "import must be top-level");
-        }
-        let path_tok = parser_token(parser);
-        if ((map_get(path_tok, "kind") !== "text")) {
-            parser_error(parser, path_tok, "expected import path");
-            parser_synchronize(parser);
-            return 0;
-        }
-        parser_take(parser);
-        let semi = parser_expect(parser, ";");
-        let raw_path = map_get(path_tok, "text");
-        let spec = text_slice(raw_path, 1, (text_length(raw_path) - 1));
-        let node = ast_node($mini_global($init_5, AST_IMPORT, "AST_IMPORT"), alias_tok);
-        map_set(node, "alias", map_get(alias_tok, "text"));
-        map_set(node, "alias_token", alias_tok);
-        map_set(node, "import_token", import_tok);
-        map_set(node, "path", spec);
-        map_set(node, "raw_path", raw_path);
-        map_set(node, "path_token", path_tok);
-        map_set(node, "doc", doc);
-        ast_finish(node, semi);
-        return node;
+        return parse_import_stmt(parser, doc);
     }
-    let $sc16$16 = false;
+    let $sc9$9 = false;
     if ((kind === "identifier")) {
-        $sc16$16 = (text === "import");
+        $sc9$9 = (text === "import");
     }
-    let $sc17$17 = false;
-    if ($sc16$16) {
-        $sc17$17 = (map_get(parser_peek(parser, 1), "kind") === "text");
+    let $sc10$10 = false;
+    if ($sc9$9) {
+        $sc10$10 = (map_get(parser_peek(parser, 1), "kind") === "text");
     }
-    if ($sc17$17) {
+    if ($sc10$10) {
         parser_error(parser, token, "import must bind a local alias: alias := import \"path\";");
         parser_take(parser);
         parser_take(parser);
@@ -2059,56 +2197,13 @@ function parser_statement(parser = 0) {
         return 0;
     }
     if ((text === "while")) {
-        parser_take(parser);
-        let cond_token = parser_token(parser);
-        let cond = parser_expression(parser);
-        let body = parser_block(parser);
-        let node$21 = ast_node($mini_global($init_10, AST_WHILE, "AST_WHILE"), token);
-        map_set(node$21, "condition", cond);
-        map_set(node$21, "condition_token", cond_token);
-        map_set(node$21, "body", body);
-        ast_finish_node(node$21, body);
-        return node$21;
+        return parse_while_stmt(parser, token);
     }
     if ((text === "if")) {
-        parser_take(parser);
-        let cond_token$22 = parser_token(parser);
-        let cond$23 = parser_expression(parser);
-        let consequent = parser_block(parser);
-        let alternate = 0;
-        if ((map_get(parser_token(parser), "text") === "else")) {
-            parser_take(parser);
-            if ((map_get(parser_token(parser), "text") === "if")) {
-                alternate = parser_statement(parser);
-            } else {
-                alternate = parser_block(parser);
-            }
-        }
-        let node$26 = ast_node($mini_global($init_9, AST_IF, "AST_IF"), token);
-        map_set(node$26, "condition", cond$23);
-        map_set(node$26, "condition_token", cond_token$22);
-        map_set(node$26, "consequent", consequent);
-        if ((alternate !== 0)) {
-            map_set(node$26, "alternate", alternate);
-            ast_finish_node(node$26, alternate);
-        } else {
-            ast_finish_node(node$26, consequent);
-        }
-        return node$26;
+        return parse_if_stmt(parser, token);
     }
     if ((text === "#intrinsic")) {
-        let marker = parser_take(parser);
-        if ((map_get(parser, "depth") !== 0)) {
-            parser_error(parser, marker, "#intrinsic must be top-level");
-            parser_synchronize(parser);
-            return 0;
-        }
-        if ((map_get(parser_token(parser), "text") !== "fn")) {
-            parser_error(parser, parser_token(parser), "expected fn");
-            parser_synchronize(parser);
-            return 0;
-        }
-        return parser_function(parser, true, marker, doc);
+        return parse_intrinsic_stmt(parser, doc);
     }
     if ((text === "fn")) {
         return parser_function(parser, false, 0, doc);
@@ -2116,113 +2211,27 @@ function parser_statement(parser = 0) {
     if ((text === "return")) {
         parser_take(parser);
         let value = parser_expression(parser);
-        let semi$29 = parser_expect(parser, ";");
-        let node$30 = ast_node($mini_global($init_8, AST_RETURN, "AST_RETURN"), token);
-        map_set(node$30, "value", value);
-        ast_finish(node$30, semi$29);
-        return node$30;
+        let semi = parser_expect(parser, ";");
+        let node = ast_node($mini_global($init_8, AST_RETURN, "AST_RETURN"), token);
+        map_set(node, "value", value);
+        ast_finish(node, semi);
+        return node;
     }
-    let $sc31$31 = false;
+    let $sc14$14 = false;
     if ((kind === "identifier")) {
-        $sc31$31 = (map_get(parser_peek(parser, 1), "text") === ".");
+        $sc14$14 = (map_get(parser_peek(parser, 1), "text") === ".");
     }
-    if ($sc31$31) {
-        let $sc32$32 = false;
-        if ((map_get(parser_peek(parser, 2), "kind") === "identifier")) {
-            $sc32$32 = (map_get(parser_peek(parser, 3), "text") === "(");
-        }
-        if ($sc32$32) {
-            let call_expr = parser_expression(parser);
-            let semi$34 = parser_expect(parser, ";");
-            let node$35 = ast_derive($mini_global($init_13, AST_CALL_STATEMENT, "AST_CALL_STATEMENT"), call_expr);
-            map_set(node$35, "expression", call_expr);
-            ast_finish(node$35, semi$34);
-            return node$35;
-        }
-        let obj_tok = parser_take(parser);
-        parser_take(parser);
-        let member_tok = parser_identifier(parser, "expected member name");
-        let member_text = "";
-        if ((member_tok !== 0)) {
-            member_text = map_get(member_tok, "text");
-        }
-        let eq_tok = parser_token(parser);
-        if ((map_get(eq_tok, "text") !== "=")) {
-            parser_error(parser, eq_tok, "expected = or (");
-            parser_synchronize(parser);
-            return 0;
-        }
-        parser_take(parser);
-        let assign_expr = parser_expression(parser);
-        let semi$41 = parser_expect(parser, ";");
-        let node$42 = ast_node($mini_global($init_12, AST_ASSIGNMENT, "AST_ASSIGNMENT"), obj_tok);
-        map_set(node$42, "module_alias", map_get(obj_tok, "text"));
-        map_set(node$42, "module_token", obj_tok);
-        map_set(node$42, "name", member_text);
-        if ((member_tok !== 0)) {
-            map_set(node$42, "name_token", member_tok);
-        } else {
-            map_set(node$42, "name_token", obj_tok);
-        }
-        map_set(node$42, "missing_equals", false);
-        map_set(node$42, "value", assign_expr);
-        ast_finish(node$42, semi$41);
-        return node$42;
+    if ($sc14$14) {
+        return parse_member_stmt(parser);
     }
-    let $sc43$43 = false;
+    let $sc15$15 = false;
     if ((kind === "identifier")) {
-        $sc43$43 = (map_get(parser_peek(parser, 1), "text") === "(");
+        $sc15$15 = (map_get(parser_peek(parser, 1), "text") === "(");
     }
-    if ($sc43$43) {
-        let call_expr$44 = parser_expression(parser);
-        let semi$45 = parser_expect(parser, ";");
-        let node$46 = ast_derive($mini_global($init_13, AST_CALL_STATEMENT, "AST_CALL_STATEMENT"), call_expr$44);
-        map_set(node$46, "expression", call_expr$44);
-        ast_finish(node$46, semi$45);
-        return node$46;
+    if ($sc15$15) {
+        return parse_call_stmt(parser);
     }
-    let name_tok = parser_identifier(parser, "expected binding name");
-    if ((name_tok === 0)) {
-        parser_synchronize(parser);
-        return 0;
-    }
-    if ((map_get(parser_token(parser), "text") === ":=")) {
-        parser_take(parser);
-        let init_expr = parser_expression(parser);
-        let semi$49 = parser_expect(parser, ";");
-        let node$50 = ast_node($mini_global($init_11, AST_BINDING, "AST_BINDING"), name_tok);
-        map_set(node$50, "name", map_get(name_tok, "text"));
-        map_set(node$50, "name_token", name_tok);
-        map_set(node$50, "initializer", init_expr);
-        map_set(node$50, "top_level", (map_get(parser, "depth") === 0));
-        if ((map_get(parser, "depth") === 0)) {
-            map_set(node$50, "doc", doc);
-        } else {
-            map_set(node$50, "doc", list_new());
-        }
-        ast_finish(node$50, semi$49);
-        return node$50;
-    }
-    let eq_tok$51 = parser_token(parser);
-    if ((map_get(eq_tok$51, "text") !== "=")) {
-        let node$52 = ast_node($mini_global($init_12, AST_ASSIGNMENT, "AST_ASSIGNMENT"), name_tok);
-        map_set(node$52, "name", map_get(name_tok, "text"));
-        map_set(node$52, "name_token", name_tok);
-        map_set(node$52, "missing_equals", true);
-        map_set(node$52, "equals_token", eq_tok$51);
-        parser_synchronize(parser);
-        return node$52;
-    }
-    parser_take(parser);
-    let assign_expr$53 = parser_expression(parser);
-    let semi$54 = parser_expect(parser, ";");
-    let node$55 = ast_node($mini_global($init_12, AST_ASSIGNMENT, "AST_ASSIGNMENT"), name_tok);
-    map_set(node$55, "name", map_get(name_tok, "text"));
-    map_set(node$55, "name_token", name_tok);
-    map_set(node$55, "missing_equals", false);
-    map_set(node$55, "value", assign_expr$53);
-    ast_finish(node$55, semi$54);
-    return node$55;
+    return parse_binding_or_assignment(parser, doc);
 }
 function parser_parse_file(raw_tokens = 0, source_name = 0) {
     let prepared = parser_prepare_tokens(raw_tokens);
@@ -2323,19 +2332,20 @@ function modules_logical_path(canonical_path = 0, libs_root = 0) {
         let $t6$6 = text_length(prefix);
         clean = text_slice(clean, $t6$6, text_length(clean));
     } else {
-        let marker = "/libs/";
-        let idx = text_find(clean, marker);
+        let idx = text_find(clean, $mini_global($init_30, LIBS_MARKER, "LIBS_MARKER"));
         if ((idx >= 0)) {
-            let $t9$9 = (idx + text_length(marker));
-            clean = text_slice(clean, $t9$9, text_length(clean));
+            let $t8$8 = (idx + text_length($mini_global($init_30, LIBS_MARKER, "LIBS_MARKER")));
+            clean = text_slice(clean, $t8$8, text_length(clean));
         } else {
-            if (starts_with(clean, "libs/")) {
-                clean = text_slice(clean, 5, text_length(clean));
+            if (starts_with(clean, $mini_global($init_28, LIBS_PREFIX, "LIBS_PREFIX"))) {
+                let $t9$9 = $mini_global($init_29, LIBS_PREFIX_LEN, "LIBS_PREFIX_LEN");
+                clean = text_slice(clean, $t9$9, text_length(clean));
             }
         }
     }
-    if (ends_with(clean, ".mini")) {
-        clean = text_slice(clean, 0, (text_length(clean) - 5));
+    if (ends_with(clean, $mini_global($init_26, MINI_EXT, "MINI_EXT"))) {
+        let $t10$10 = text_length(clean);
+        clean = text_slice(clean, 0, ($t10$10 - $mini_global($init_27, MINI_EXT_LEN, "MINI_EXT_LEN")));
     }
     return clean;
 }
@@ -2552,6 +2562,83 @@ function modules_export_signature(ast_mod = 0) {
     }
     return list_join("|", parts);
 }
+function append_module_diags(loader = 0, canonical_path = 0, diags = 0) {
+    let out = map_get(loader, "diagnostics");
+    let i = 0;
+    while ((i < (diags).length)) {
+        let d = list_get(diags, i);
+        map_set(d, "file", canonical_path);
+        push_back(out, d);
+        i = (i + 1);
+    }
+    return 0;
+}
+function load_or_parse_module(loader = 0, canonical_path = 0, display_name = 0, source_text = 0) {
+    let mod_cache = map_get(loader, "module_cache");
+    if (is_map(mod_cache)) {
+        let entries = map_get(mod_cache, "entries");
+        if ($mini_bool(map_has(entries, canonical_path))) {
+            let cached = map_get(entries, canonical_path);
+            let $sc7$7 = false;
+            if ((map_get(cached, "source") === source_text)) {
+                $sc7$7 = (map_get(cached, "display_name") === display_name);
+            }
+            if ($sc7$7) {
+                map_set(mod_cache, "hits", (map_get(mod_cache, "hits") + 1));
+                map_set(loader, "cache_hits", (map_get(loader, "cache_hits") + 1));
+                return cached;
+            }
+        }
+    }
+    let lexed = lex_tokenize_result(source_text, display_name, false);
+    let lex_diags = map_get(lexed, "diagnostics");
+    let parsed = parser_parse_file(map_get(lexed, "tokens"), display_name);
+    let parse_diags = map_get(parsed, "diagnostics");
+    let ast_mod = map_get(parsed, "module");
+    map_set(ast_mod, "file", canonical_path);
+    let entry = map_new();
+    map_set(entry, "source", source_text);
+    map_set(entry, "display_name", display_name);
+    map_set(entry, "ast", ast_mod);
+    map_set(entry, "lex_diags", lex_diags);
+    map_set(entry, "parse_diags", parse_diags);
+    if (is_map(mod_cache)) {
+        let entries$14 = map_get(mod_cache, "entries");
+        let new_sig = modules_export_signature(ast_mod);
+        if ($mini_bool(map_has(entries$14, canonical_path))) {
+            let prev = map_get(entries$14, canonical_path);
+            if ((map_get(prev, "export_sig") === new_sig)) {
+                map_set(mod_cache, "cutoffs", (map_get(mod_cache, "cutoffs") + 1));
+                map_set(loader, "cache_cutoffs", (map_get(loader, "cache_cutoffs") + 1));
+            }
+        }
+        map_set(mod_cache, "misses", (map_get(mod_cache, "misses") + 1));
+        map_set(loader, "cache_misses", (map_get(loader, "cache_misses") + 1));
+        map_set(entry, "export_sig", new_sig);
+        map_set(entries$14, canonical_path, entry);
+    }
+    return entry;
+}
+function resolve_module_imports(loader = 0, canonical_path = 0, ast_mod = 0) {
+    let imports = map_get(ast_mod, "imports");
+    let resolved_imports = list_new();
+    let libs_root = map_get(loader, "libs_root");
+    let extra_libs = map_get(loader, "extra_libs");
+    let pkg_roots = map_get(loader, "pkg_roots");
+    let sources = map_get(loader, "sources");
+    let read_disk = map_get(loader, "read_disk");
+    let i = 0;
+    while ((i < (imports).length)) {
+        let imp = list_get(imports, i);
+        let spec = map_get(imp, "path");
+        let target = modules_resolve_import_multi(canonical_path, spec, libs_root, extra_libs, pkg_roots, sources, read_disk);
+        map_set(imp, "resolved_path", target);
+        push_back(resolved_imports, target);
+        modules_visit(loader, target, spec, false, imp);
+        i = (i + 1);
+    }
+    return resolved_imports;
+}
 function modules_visit(loader = 0, canonical_path = 0, display_name = 0, is_entry = 0, import_node = 0) {
     let visited = map_get(loader, "visited");
     if ($mini_bool(map_has(visited, canonical_path))) {
@@ -2572,113 +2659,33 @@ function modules_visit(loader = 0, canonical_path = 0, display_name = 0, is_entr
         return 0;
     }
     let source_text = map_get(read, "text");
-    let mod_cache = map_get(loader, "module_cache");
-    let cache_hit = false;
-    let lex_diags = list_new();
-    let parse_diags = list_new();
-    let ast_mod = 0;
-    if (is_map(mod_cache)) {
-        let entries = map_get(mod_cache, "entries");
-        if ($mini_bool(map_has(entries, canonical_path))) {
-            let cached = map_get(entries, canonical_path);
-            let $sc19$19 = false;
-            if ((map_get(cached, "source") === source_text)) {
-                $sc19$19 = (map_get(cached, "display_name") === display_name);
-            }
-            if ($sc19$19) {
-                cache_hit = true;
-                ast_mod = map_get(cached, "ast");
-                lex_diags = map_get(cached, "lex_diags");
-                parse_diags = map_get(cached, "parse_diags");
-                map_set(mod_cache, "hits", (map_get(mod_cache, "hits") + 1));
-                map_set(loader, "cache_hits", (map_get(loader, "cache_hits") + 1));
-            }
-        }
-    }
-    if ((!cache_hit)) {
-        let lexed = lex_tokenize_result(source_text, display_name, false);
-        lex_diags = map_get(lexed, "diagnostics");
-        let parsed = parser_parse_file(map_get(lexed, "tokens"), display_name);
-        parse_diags = map_get(parsed, "diagnostics");
-        ast_mod = map_get(parsed, "module");
-        map_set(ast_mod, "file", canonical_path);
-        if (is_map(mod_cache)) {
-            let entries$22 = map_get(mod_cache, "entries");
-            let new_sig = modules_export_signature(ast_mod);
-            if ($mini_bool(map_has(entries$22, canonical_path))) {
-                let prev = map_get(entries$22, canonical_path);
-                if ((map_get(prev, "export_sig") === new_sig)) {
-                    map_set(mod_cache, "cutoffs", (map_get(mod_cache, "cutoffs") + 1));
-                    map_set(loader, "cache_cutoffs", (map_get(loader, "cache_cutoffs") + 1));
-                }
-            }
-            map_set(mod_cache, "misses", (map_get(mod_cache, "misses") + 1));
-            map_set(loader, "cache_misses", (map_get(loader, "cache_misses") + 1));
-            let entry = map_new();
-            map_set(entry, "source", source_text);
-            map_set(entry, "display_name", display_name);
-            map_set(entry, "ast", ast_mod);
-            map_set(entry, "lex_diags", lex_diags);
-            map_set(entry, "parse_diags", parse_diags);
-            map_set(entry, "export_sig", new_sig);
-            map_set(entries$22, canonical_path, entry);
-        }
-    }
-    let i = 0;
-    while ((i < (lex_diags).length)) {
-        let d = list_get(lex_diags, i);
-        map_set(d, "file", canonical_path);
-        push_back(map_get(loader, "diagnostics"), d);
-        i = (i + 1);
-    }
-    i = 0;
-    while ((i < (parse_diags).length)) {
-        let d$28 = list_get(parse_diags, i);
-        map_set(d$28, "file", canonical_path);
-        push_back(map_get(loader, "diagnostics"), d$28);
-        i = (i + 1);
-    }
+    let parsed_entry = load_or_parse_module(loader, canonical_path, display_name, source_text);
+    let ast_mod = map_get(parsed_entry, "ast");
+    append_module_diags(loader, canonical_path, map_get(parsed_entry, "lex_diags"));
+    append_module_diags(loader, canonical_path, map_get(parsed_entry, "parse_diags"));
     map_set(ast_mod, "file", canonical_path);
-    let $sc29$29 = false;
+    let $sc14$14 = false;
     if ((!$mini_bool(is_entry))) {
-        $sc29$29 = $mini_bool(map_get(ast_mod, "has_shebang"));
+        $sc14$14 = $mini_bool(map_get(ast_mod, "has_shebang"));
     }
-    let $sc30$30 = false;
-    if ($sc29$29) {
-        $sc30$30 = (import_node !== 0);
+    let $sc15$15 = false;
+    if ($sc14$14) {
+        $sc15$15 = (import_node !== 0);
     }
-    if ($sc30$30) {
+    if ($sc15$15) {
         diag_push_error(map_get(loader, "diagnostics"), "module", import_node, "imported file must not have a shebang");
     }
-    let imports = map_get(ast_mod, "imports");
-    let resolved_imports = list_new();
-    let libs_root = map_get(loader, "libs_root");
-    let extra_libs = map_get(loader, "extra_libs");
-    let pkg_roots = map_get(loader, "pkg_roots");
-    let sources = map_get(loader, "sources");
-    let read_disk = map_get(loader, "read_disk");
-    i = 0;
-    while ((i < (imports).length)) {
-        let imp = list_get(imports, i);
-        let spec = map_get(imp, "path");
-        let target = modules_resolve_import_multi(canonical_path, spec, libs_root, extra_libs, pkg_roots, sources, read_disk);
-        map_set(imp, "resolved_path", target);
-        push_back(resolved_imports, target);
-        modules_visit(loader, target, spec, false, imp);
-        i = (i + 1);
-    }
+    let resolved_imports = resolve_module_imports(loader, canonical_path, ast_mod);
     let order = map_get(loader, "order");
-    let mod_order = (order).length;
-    let logical = modules_logical_path(canonical_path, libs_root);
     let record = map_new();
     map_set(record, "canonical_path", canonical_path);
-    map_set(record, "logical_path", logical);
+    map_set(record, "logical_path", modules_logical_path(canonical_path, map_get(loader, "libs_root")));
     map_set(record, "display_name", display_name);
     map_set(record, "source", source_text);
     map_set(record, "ast", ast_mod);
     map_set(record, "imports", resolved_imports);
     map_set(record, "doc", map_get(ast_mod, "doc"));
-    map_set(record, "order", mod_order);
+    map_set(record, "order", (order).length);
     map_set(record, "has_shebang", map_get(ast_mod, "has_shebang"));
     map_set(map_get(loader, "modules"), canonical_path, record);
     push_back(order, canonical_path);
@@ -2871,6 +2878,302 @@ function check_warn(state = 0, anchor = 0, message = 0) {
     }
     return 0;
 }
+function check_binary_op(state = 0, anchor = 0, op = 0, left_kind = 0, right_kind = 0) {
+    let $sc5$5 = true;
+    if ((op === "||")) {
+    } else {
+        $sc5$5 = (op === "&&");
+    }
+    if ($sc5$5) {
+        let $sc6$6 = false;
+        if ((left_kind !== "boolean")) {
+            $sc6$6 = (left_kind !== "unknown");
+        }
+        let $sc7$7 = true;
+        if ($sc6$6) {
+        } else {
+            let $sc8$8 = false;
+            if ((right_kind !== "boolean")) {
+                $sc8$8 = (right_kind !== "unknown");
+            }
+            $sc7$7 = $sc8$8;
+        }
+        if ($sc7$7) {
+            check_error(state, anchor, (op + " needs booleans"));
+        }
+        return "boolean";
+    }
+    let $sc9$9 = true;
+    if ((op === "==")) {
+    } else {
+        $sc9$9 = (op === "!=");
+    }
+    if ($sc9$9) {
+        let $sc10$10 = true;
+        if ((left_kind === "list")) {
+        } else {
+            $sc10$10 = (right_kind === "list");
+        }
+        let $sc11$11 = true;
+        if ($sc10$10) {
+        } else {
+            $sc11$11 = (left_kind === "map");
+        }
+        let $sc12$12 = true;
+        if ($sc11$11) {
+        } else {
+            $sc12$12 = (right_kind === "map");
+        }
+        let $sc13$13 = true;
+        if ($sc12$12) {
+        } else {
+            let $sc14$14 = false;
+            if ((left_kind !== "unknown")) {
+                $sc14$14 = (right_kind !== "unknown");
+            }
+            let $sc15$15 = false;
+            if ($sc14$14) {
+                $sc15$15 = (left_kind !== right_kind);
+            }
+            $sc13$13 = $sc15$15;
+        }
+        if ($sc13$13) {
+            check_error(state, anchor, "equality needs matching scalar kinds");
+        }
+        return "boolean";
+    }
+    let $sc16$16 = true;
+    if ((op === "<")) {
+    } else {
+        $sc16$16 = (op === "<=");
+    }
+    let $sc17$17 = true;
+    if ($sc16$16) {
+    } else {
+        $sc17$17 = (op === ">");
+    }
+    let $sc18$18 = true;
+    if ($sc17$17) {
+    } else {
+        $sc18$18 = (op === ">=");
+    }
+    if ($sc18$18) {
+        let $sc19$19 = false;
+        if ((left_kind !== "number")) {
+            $sc19$19 = (left_kind !== "unknown");
+        }
+        let $sc20$20 = true;
+        if ($sc19$19) {
+        } else {
+            let $sc21$21 = false;
+            if ((right_kind !== "number")) {
+                $sc21$21 = (right_kind !== "unknown");
+            }
+            $sc20$20 = $sc21$21;
+        }
+        if ($sc20$20) {
+            check_error(state, anchor, "comparison needs numbers");
+        }
+        return "boolean";
+    }
+    if ((op === "-")) {
+        let $sc22$22 = false;
+        if ((left_kind !== "number")) {
+            $sc22$22 = (left_kind !== "unknown");
+        }
+        let $sc23$23 = true;
+        if ($sc22$22) {
+        } else {
+            let $sc24$24 = false;
+            if ((right_kind !== "number")) {
+                $sc24$24 = (right_kind !== "unknown");
+            }
+            $sc23$23 = $sc24$24;
+        }
+        if ($sc23$23) {
+            check_error(state, anchor, "- needs two numbers");
+        }
+        return "number";
+    }
+    if ((op === "+")) {
+        let $sc25$25 = true;
+        if ((!check_additive_kind(left_kind))) {
+        } else {
+            $sc25$25 = (!check_additive_kind(right_kind));
+        }
+        let $sc26$26 = true;
+        if ($sc25$25) {
+        } else {
+            let $sc27$27 = false;
+            if ((left_kind !== "unknown")) {
+                $sc27$27 = (right_kind !== "unknown");
+            }
+            let $sc28$28 = false;
+            if ($sc27$27) {
+                $sc28$28 = (left_kind !== right_kind);
+            }
+            $sc26$26 = $sc28$28;
+        }
+        if ($sc26$26) {
+            check_error(state, anchor, "+ needs two numbers or two texts");
+        }
+        if ((left_kind === "unknown")) {
+            return right_kind;
+        }
+        return left_kind;
+    }
+    return "unknown";
+}
+function check_binary_chain(state = 0, node = 0) {
+    let chain = list_new();
+    let cur = node;
+    for (;;) {
+        let $sc4$4 = false;
+        if ((cur !== 0)) {
+            $sc4$4 = is_map(cur);
+        }
+        let $sc5$5 = false;
+        if ($sc4$4) {
+            let $t6$6 = map_get(cur, "node_kind");
+            $sc5$5 = ($t6$6 === $mini_global($init_20, AST_BINARY, "AST_BINARY"));
+        }
+        if (!($sc5$5)) break;
+        push_back(chain, cur);
+        cur = map_get(cur, "left");
+    }
+    let left_kind = check_expression(state, cur);
+    let idx = ((chain).length - 1);
+    while ((idx >= 0)) {
+        let bnode = list_get(chain, idx);
+        let right_kind = check_expression(state, map_get(bnode, "right"));
+        let anchor = bnode;
+        if ($mini_bool(map_has(bnode, "operator_token"))) {
+            anchor = map_get(bnode, "operator_token");
+        }
+        let res_kind = check_binary_op(state, anchor, map_get(bnode, "operator"), left_kind, right_kind);
+        map_set(bnode, "value_kind", res_kind);
+        left_kind = res_kind;
+        idx = (idx - 1);
+    }
+    return left_kind;
+}
+function lookup_module_fn(state = 0, canonical_module = 0, callee = 0) {
+    let module_exports = map_get(state, "module_exports");
+    if ((!$mini_bool(map_has(module_exports, canonical_module)))) {
+        return 0;
+    }
+    let fns = map_get(map_get(module_exports, canonical_module), "functions");
+    if ($mini_bool(map_has(fns, callee))) {
+        return map_get(fns, callee);
+    }
+    return 0;
+}
+function check_call_expr(state = 0, node = 0) {
+    let callee = map_get(node, "callee");
+    let anchor = node;
+    if ($mini_bool(map_has(node, "callee_token"))) {
+        anchor = map_get(node, "callee_token");
+    }
+    let alias = "";
+    if ($mini_bool(map_has(node, "module_alias"))) {
+        alias = map_get(node, "module_alias");
+    }
+    let found_fn = 0;
+    if ((alias !== "")) {
+        let aliases = map_get(state, "module_aliases");
+        let mod_tok = anchor;
+        if ($mini_bool(map_has(node, "module_token"))) {
+            mod_tok = map_get(node, "module_token");
+        }
+        if ((!$mini_bool(map_has(aliases, alias)))) {
+            check_error(state, mod_tok, (("'" + alias) + "' is not a module alias"));
+        } else {
+            let target_canon = map_get(map_get(aliases, alias), "canonical_module");
+            found_fn = lookup_module_fn(state, target_canon, callee);
+            if ((found_fn === 0)) {
+                check_error(state, anchor, ((("unknown function " + alias) + ".") + callee));
+            }
+        }
+    } else {
+        found_fn = lookup_module_fn(state, map_get(state, "current_module"), callee);
+        if ((found_fn === 0)) {
+            check_error(state, anchor, ("unknown function " + callee));
+        }
+    }
+    let result_kind = "unknown";
+    if ((found_fn !== 0)) {
+        map_set(node, "resolved_module", map_get(found_fn, "canonical_module"));
+        map_set(node, "resolved_name", callee);
+        map_set(node, "resolved_qkey", map_get(found_fn, "qkey"));
+        if ($mini_bool(map_has(found_fn, "result_kind"))) {
+            result_kind = map_get(found_fn, "result_kind");
+        }
+    }
+    let args = map_get(node, "arguments");
+    let i = 0;
+    while ((i < (args).length)) {
+        check_expression(state, list_get(args, i));
+        i = (i + 1);
+    }
+    map_set(node, "value_kind", result_kind);
+    return result_kind;
+}
+function check_member_expr(state = 0, node = 0) {
+    let alias = map_get(node, "module_alias");
+    let member = map_get(node, "member");
+    let mod_tok = node;
+    if ($mini_bool(map_has(node, "module_token"))) {
+        mod_tok = map_get(node, "module_token");
+    }
+    let mem_tok = node;
+    if ($mini_bool(map_has(node, "member_token"))) {
+        mem_tok = map_get(node, "member_token");
+    }
+    let aliases = map_get(state, "module_aliases");
+    map_set(node, "value_kind", "unknown");
+    if ((!$mini_bool(map_has(aliases, alias)))) {
+        check_error(state, mod_tok, (("'" + alias) + "' is not a module alias"));
+        return "unknown";
+    }
+    let alias_info = map_get(aliases, alias);
+    let target_canon = map_get(alias_info, "canonical_module");
+    let spec = map_get(alias_info, "path");
+    let module_exports = map_get(state, "module_exports");
+    if ($mini_bool(map_has(module_exports, target_canon))) {
+        let exp = map_get(module_exports, target_canon);
+        let target_globals = map_get(exp, "globals");
+        if ($mini_bool(map_has(target_globals, member))) {
+            let ginfo = map_get(target_globals, member);
+            map_set(node, "resolved_module", target_canon);
+            map_set(node, "resolved_name", member);
+            map_set(node, "resolved_qkey", map_get(ginfo, "qkey"));
+            return "unknown";
+        }
+        if ($mini_bool(map_has(map_get(exp, "functions"), member))) {
+            check_error(state, mem_tok, (((("module member '" + alias) + ".") + member) + "' is a function and must be called"));
+            return "unknown";
+        }
+    }
+    check_error(state, mem_tok, (((("module '" + spec) + "' has no member '") + member) + "'"));
+    return "unknown";
+}
+function check_name_expr(state = 0, node = 0) {
+    let name = map_get(node, "name");
+    if ($mini_bool(map_has(map_get(state, "module_aliases"), name))) {
+        check_error(state, node, (("module alias '" + name) + "' is compile-time only and cannot be used as a value"));
+        map_set(node, "value_kind", "unknown");
+        return "unknown";
+    }
+    let variables = map_get(state, "variables");
+    if ((!$mini_bool(map_has(variables, name)))) {
+        check_error(state, node, "expected expression");
+        map_set(node, "value_kind", "unknown");
+        return "unknown";
+    }
+    let vk = map_get(variables, name);
+    map_set(node, "value_kind", vk);
+    return vk;
+}
 function check_expression(state = 0, node = 0) {
     let $sc2$2 = true;
     if ((node === 0)) {
@@ -2907,201 +3210,22 @@ function check_expression(state = 0, node = 0) {
     }
     if ((kind === $mini_global($init_19, AST_UNARY, "AST_UNARY"))) {
         let operand_kind = check_expression(state, map_get(node, "operand"));
-        let op = map_get(node, "operator");
+        let $sc9$9 = false;
+        if ((map_get(node, "operator") === "!")) {
+            $sc9$9 = (operand_kind !== "boolean");
+        }
         let $sc10$10 = false;
-        if ((op === "!")) {
-            $sc10$10 = (operand_kind !== "boolean");
+        if ($sc9$9) {
+            $sc10$10 = (operand_kind !== "unknown");
         }
-        let $sc11$11 = false;
         if ($sc10$10) {
-            $sc11$11 = (operand_kind !== "unknown");
-        }
-        if ($sc11$11) {
             check_error(state, node, "! needs a boolean");
         }
         map_set(node, "value_kind", "boolean");
         return "boolean";
     }
     if ((kind === $mini_global($init_20, AST_BINARY, "AST_BINARY"))) {
-        let chain = list_new();
-        let cur = node;
-        for (;;) {
-            let $sc14$14 = false;
-            if ((cur !== 0)) {
-                $sc14$14 = is_map(cur);
-            }
-            let $sc15$15 = false;
-            if ($sc14$14) {
-                let $t16$16 = map_get(cur, "node_kind");
-                $sc15$15 = ($t16$16 === $mini_global($init_20, AST_BINARY, "AST_BINARY"));
-            }
-            if (!($sc15$15)) break;
-            push_back(chain, cur);
-            cur = map_get(cur, "left");
-        }
-        let left_kind = check_expression(state, cur);
-        let idx = ((chain).length - 1);
-        while ((idx >= 0)) {
-            let bnode = list_get(chain, idx);
-            let right_kind = check_expression(state, map_get(bnode, "right"));
-            let op$21 = map_get(bnode, "operator");
-            let anchor = bnode;
-            if ($mini_bool(map_has(bnode, "operator_token"))) {
-                anchor = map_get(bnode, "operator_token");
-            }
-            let res_kind = "unknown";
-            let $sc24$24 = true;
-            if ((op$21 === "||")) {
-            } else {
-                $sc24$24 = (op$21 === "&&");
-            }
-            if ($sc24$24) {
-                let $sc25$25 = false;
-                if ((left_kind !== "boolean")) {
-                    $sc25$25 = (left_kind !== "unknown");
-                }
-                let $sc26$26 = true;
-                if ($sc25$25) {
-                } else {
-                    let $sc27$27 = false;
-                    if ((right_kind !== "boolean")) {
-                        $sc27$27 = (right_kind !== "unknown");
-                    }
-                    $sc26$26 = $sc27$27;
-                }
-                if ($sc26$26) {
-                    check_error(state, anchor, (op$21 + " needs booleans"));
-                }
-                res_kind = "boolean";
-            } else {
-                let $sc28$28 = true;
-                if ((op$21 === "==")) {
-                } else {
-                    $sc28$28 = (op$21 === "!=");
-                }
-                if ($sc28$28) {
-                    let $sc29$29 = true;
-                    if ((left_kind === "list")) {
-                    } else {
-                        $sc29$29 = (right_kind === "list");
-                    }
-                    let $sc30$30 = true;
-                    if ($sc29$29) {
-                    } else {
-                        $sc30$30 = (left_kind === "map");
-                    }
-                    let $sc31$31 = true;
-                    if ($sc30$30) {
-                    } else {
-                        $sc31$31 = (right_kind === "map");
-                    }
-                    let $sc32$32 = true;
-                    if ($sc31$31) {
-                    } else {
-                        let $sc33$33 = false;
-                        if ((left_kind !== "unknown")) {
-                            $sc33$33 = (right_kind !== "unknown");
-                        }
-                        let $sc34$34 = false;
-                        if ($sc33$33) {
-                            $sc34$34 = (left_kind !== right_kind);
-                        }
-                        $sc32$32 = $sc34$34;
-                    }
-                    if ($sc32$32) {
-                        check_error(state, anchor, "equality needs matching scalar kinds");
-                    }
-                    res_kind = "boolean";
-                } else {
-                    let $sc35$35 = true;
-                    if ((op$21 === "<")) {
-                    } else {
-                        $sc35$35 = (op$21 === "<=");
-                    }
-                    let $sc36$36 = true;
-                    if ($sc35$35) {
-                    } else {
-                        $sc36$36 = (op$21 === ">");
-                    }
-                    let $sc37$37 = true;
-                    if ($sc36$36) {
-                    } else {
-                        $sc37$37 = (op$21 === ">=");
-                    }
-                    if ($sc37$37) {
-                        let $sc38$38 = false;
-                        if ((left_kind !== "number")) {
-                            $sc38$38 = (left_kind !== "unknown");
-                        }
-                        let $sc39$39 = true;
-                        if ($sc38$38) {
-                        } else {
-                            let $sc40$40 = false;
-                            if ((right_kind !== "number")) {
-                                $sc40$40 = (right_kind !== "unknown");
-                            }
-                            $sc39$39 = $sc40$40;
-                        }
-                        if ($sc39$39) {
-                            check_error(state, anchor, "comparison needs numbers");
-                        }
-                        res_kind = "boolean";
-                    } else {
-                        if ((op$21 === "-")) {
-                            let $sc41$41 = false;
-                            if ((left_kind !== "number")) {
-                                $sc41$41 = (left_kind !== "unknown");
-                            }
-                            let $sc42$42 = true;
-                            if ($sc41$41) {
-                            } else {
-                                let $sc43$43 = false;
-                                if ((right_kind !== "number")) {
-                                    $sc43$43 = (right_kind !== "unknown");
-                                }
-                                $sc42$42 = $sc43$43;
-                            }
-                            if ($sc42$42) {
-                                check_error(state, anchor, "- needs two numbers");
-                            }
-                            res_kind = "number";
-                        } else {
-                            if ((op$21 === "+")) {
-                                let $sc44$44 = true;
-                                if ((!check_additive_kind(left_kind))) {
-                                } else {
-                                    $sc44$44 = (!check_additive_kind(right_kind));
-                                }
-                                let $sc45$45 = true;
-                                if ($sc44$44) {
-                                } else {
-                                    let $sc46$46 = false;
-                                    if ((left_kind !== "unknown")) {
-                                        $sc46$46 = (right_kind !== "unknown");
-                                    }
-                                    let $sc47$47 = false;
-                                    if ($sc46$46) {
-                                        $sc47$47 = (left_kind !== right_kind);
-                                    }
-                                    $sc45$45 = $sc47$47;
-                                }
-                                if ($sc45$45) {
-                                    check_error(state, anchor, "+ needs two numbers or two texts");
-                                }
-                                res_kind = left_kind;
-                                if ((left_kind === "unknown")) {
-                                    res_kind = right_kind;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            map_set(bnode, "value_kind", res_kind);
-            left_kind = res_kind;
-            idx = (idx - 1);
-        }
-        return left_kind;
+        return check_binary_chain(state, node);
     }
     if ((kind === $mini_global($init_18, AST_FN_ARGS, "AST_FN_ARGS"))) {
         let in_fn = map_get(state, "in_function");
@@ -3116,136 +3240,13 @@ function check_expression(state = 0, node = 0) {
         return "list";
     }
     if ((kind === $mini_global($init_17, AST_CALL, "AST_CALL"))) {
-        let callee = map_get(node, "callee");
-        let anchor$51 = node;
-        if ($mini_bool(map_has(node, "callee_token"))) {
-            anchor$51 = map_get(node, "callee_token");
-        }
-        let result_kind = "unknown";
-        let alias = "";
-        if ($mini_bool(map_has(node, "module_alias"))) {
-            alias = map_get(node, "module_alias");
-        }
-        if ((alias !== "")) {
-            let aliases = map_get(state, "module_aliases");
-            let mod_tok = anchor$51;
-            if ($mini_bool(map_has(node, "module_token"))) {
-                mod_tok = map_get(node, "module_token");
-            }
-            if ((!$mini_bool(map_has(aliases, alias)))) {
-                check_error(state, mod_tok, (("'" + alias) + "' is not a module alias"));
-            } else {
-                let alias_info = map_get(aliases, alias);
-                let target_canon = map_get(alias_info, "canonical_module");
-                let module_exports = map_get(state, "module_exports");
-                let found_fn = 0;
-                if ($mini_bool(map_has(module_exports, target_canon))) {
-                    let target_fns = map_get(map_get(module_exports, target_canon), "functions");
-                    if ($mini_bool(map_has(target_fns, callee))) {
-                        found_fn = map_get(target_fns, callee);
-                    }
-                }
-                if ((found_fn === 0)) {
-                    check_error(state, anchor$51, ((("unknown function " + alias) + ".") + callee));
-                } else {
-                    map_set(node, "resolved_module", map_get(found_fn, "canonical_module"));
-                    map_set(node, "resolved_name", callee);
-                    map_set(node, "resolved_qkey", map_get(found_fn, "qkey"));
-                    if ($mini_bool(map_has(found_fn, "result_kind"))) {
-                        result_kind = map_get(found_fn, "result_kind");
-                    }
-                }
-            }
-        } else {
-            let cur_mod = map_get(state, "current_module");
-            let module_exports$62 = map_get(state, "module_exports");
-            let found_fn$63 = 0;
-            if ($mini_bool(map_has(module_exports$62, cur_mod))) {
-                let cur_fns = map_get(map_get(module_exports$62, cur_mod), "functions");
-                if ($mini_bool(map_has(cur_fns, callee))) {
-                    found_fn$63 = map_get(cur_fns, callee);
-                }
-            }
-            if ((found_fn$63 === 0)) {
-                check_error(state, anchor$51, ("unknown function " + callee));
-            } else {
-                map_set(node, "resolved_module", map_get(found_fn$63, "canonical_module"));
-                map_set(node, "resolved_name", callee);
-                map_set(node, "resolved_qkey", map_get(found_fn$63, "qkey"));
-                if ($mini_bool(map_has(found_fn$63, "result_kind"))) {
-                    result_kind = map_get(found_fn$63, "result_kind");
-                }
-            }
-        }
-        let args = map_get(node, "arguments");
-        let i = 0;
-        while ((i < (args).length)) {
-            check_expression(state, list_get(args, i));
-            i = (i + 1);
-        }
-        map_set(node, "value_kind", result_kind);
-        return result_kind;
+        return check_call_expr(state, node);
     }
     if ((kind === $mini_global($init_16, AST_MEMBER, "AST_MEMBER"))) {
-        let alias$67 = map_get(node, "module_alias");
-        let member = map_get(node, "member");
-        let mod_tok$69 = node;
-        if ($mini_bool(map_has(node, "module_token"))) {
-            mod_tok$69 = map_get(node, "module_token");
-        }
-        let mem_tok = node;
-        if ($mini_bool(map_has(node, "member_token"))) {
-            mem_tok = map_get(node, "member_token");
-        }
-        let aliases$71 = map_get(state, "module_aliases");
-        if ((!$mini_bool(map_has(aliases$71, alias$67)))) {
-            check_error(state, mod_tok$69, (("'" + alias$67) + "' is not a module alias"));
-            map_set(node, "value_kind", "unknown");
-            return "unknown";
-        }
-        let alias_info$72 = map_get(aliases$71, alias$67);
-        let target_canon$73 = map_get(alias_info$72, "canonical_module");
-        let spec = map_get(alias_info$72, "path");
-        let module_exports$75 = map_get(state, "module_exports");
-        if ($mini_bool(map_has(module_exports$75, target_canon$73))) {
-            let exp = map_get(module_exports$75, target_canon$73);
-            let target_globals = map_get(exp, "globals");
-            if ($mini_bool(map_has(target_globals, member))) {
-                let ginfo = map_get(target_globals, member);
-                map_set(node, "resolved_module", target_canon$73);
-                map_set(node, "resolved_name", member);
-                map_set(node, "resolved_qkey", map_get(ginfo, "qkey"));
-                map_set(node, "value_kind", "unknown");
-                return "unknown";
-            }
-            let target_fns$79 = map_get(exp, "functions");
-            if ($mini_bool(map_has(target_fns$79, member))) {
-                check_error(state, mem_tok, (((("module member '" + alias$67) + ".") + member) + "' is a function and must be called"));
-                map_set(node, "value_kind", "unknown");
-                return "unknown";
-            }
-        }
-        check_error(state, mem_tok, (((("module '" + spec) + "' has no member '") + member) + "'"));
-        map_set(node, "value_kind", "unknown");
-        return "unknown";
+        return check_member_expr(state, node);
     }
     if ((kind === $mini_global($init_15, AST_NAME, "AST_NAME"))) {
-        let name = map_get(node, "name");
-        let aliases$81 = map_get(state, "module_aliases");
-        if ($mini_bool(map_has(aliases$81, name))) {
-            check_error(state, node, (("module alias '" + name) + "' is compile-time only and cannot be used as a value"));
-            map_set(node, "value_kind", "unknown");
-            return "unknown";
-        }
-        let variables = map_get(state, "variables");
-        if ((!$mini_bool(map_has(variables, name)))) {
-            check_error(state, node, "expected expression");
-            map_set(node, "value_kind", "unknown");
-            return "unknown";
-        }
-        let vk = map_get(variables, name);
-        map_set(node, "value_kind", vk);
-        return vk;
+        return check_name_expr(state, node);
     }
     map_set(node, "value_kind", "unknown");
     return "unknown";
@@ -3299,6 +3300,115 @@ function check_block(state = 0, block = 0) {
     map_set(state, "declared", outer_decl);
     return 0;
 }
+function check_function_stmt(state = 0, stmt = 0) {
+    let name = map_get(stmt, "name");
+    let aliases = map_get(state, "module_aliases");
+    let $sc4$4 = false;
+    if ((name !== "")) {
+        $sc4$4 = $mini_bool(map_has(aliases, name));
+    }
+    if ($sc4$4) {
+        check_error(state, stmt, (("cannot shadow module alias '" + name) + "'"));
+    }
+    let body = map_get(stmt, "body");
+    map_set(stmt, "captures_arguments", false);
+    map_set(stmt, "result_kind", "unknown");
+    if ((body === 0)) {
+        map_set(stmt, "has_final_return", false);
+        return 0;
+    }
+    let outer_vars = map_get(state, "variables");
+    let outer_decl = map_get(state, "declared");
+    let outer_in_fn = map_get(state, "in_function");
+    let outer_fn = map_get(state, "current_function");
+    let fn_vars = map_copy(outer_vars);
+    let params = map_get(stmt, "parameters");
+    let p = 0;
+    while ((p < (params).length)) {
+        let pnode = list_get(params, p);
+        let pname = map_get(pnode, "name");
+        if ($mini_bool(map_has(aliases, pname))) {
+            check_error(state, pnode, (("cannot shadow module alias '" + pname) + "'"));
+        }
+        map_set(fn_vars, pname, "unknown");
+        p = (p + 1);
+    }
+    map_set(state, "variables", fn_vars);
+    map_set(state, "declared", map_new());
+    map_set(state, "in_function", true);
+    map_set(state, "current_function", stmt);
+    check_block(state, body);
+    map_set(stmt, "has_final_return", map_get(body, "ends_with_return"));
+    let fn_info = lookup_module_fn(state, map_get(state, "current_module"), name);
+    if ((fn_info !== 0)) {
+        map_set(fn_info, "result_kind", map_get(stmt, "result_kind"));
+        map_set(fn_info, "captures_arguments", map_get(stmt, "captures_arguments"));
+    }
+    map_set(state, "variables", outer_vars);
+    map_set(state, "declared", outer_decl);
+    map_set(state, "in_function", outer_in_fn);
+    map_set(state, "current_function", outer_fn);
+    return 0;
+}
+function check_binding_stmt(state = 0, stmt = 0) {
+    let name = map_get(stmt, "name");
+    if ($mini_bool(map_has(map_get(state, "module_aliases"), name))) {
+        check_error(state, stmt, (("cannot shadow module alias '" + name) + "'"));
+    }
+    let declared = map_get(state, "declared");
+    if ($mini_bool(map_has(declared, name))) {
+        check_error(state, stmt, ("duplicate binding " + name));
+    }
+    let vk = check_expression(state, map_get(stmt, "initializer"));
+    map_set(map_get(state, "variables"), name, vk);
+    map_set(declared, name, true);
+    map_set(stmt, "value_kind", vk);
+    return 0;
+}
+function check_assignment_stmt(state = 0, stmt = 0) {
+    let name = map_get(stmt, "name");
+    let aliases = map_get(state, "module_aliases");
+    let has_value = (!$mini_bool(map_get(stmt, "missing_equals")));
+    let $sc5$5 = false;
+    if ($mini_bool(map_has(stmt, "module_alias"))) {
+        $sc5$5 = (map_get(stmt, "module_alias") !== "");
+    }
+    if ($sc5$5) {
+        let alias = map_get(stmt, "module_alias");
+        if ($mini_bool(map_has(aliases, alias))) {
+            check_error(state, stmt, (((("cannot mutate variable '" + name) + "' of imported module '") + alias) + "'"));
+        } else {
+            check_error(state, stmt, (("'" + alias) + "' is not a module alias"));
+        }
+        if (has_value) {
+            check_expression(state, map_get(stmt, "value"));
+        }
+        return 0;
+    }
+    if ($mini_bool(map_has(aliases, name))) {
+        check_error(state, stmt, (("module alias '" + name) + "' is compile-time only and cannot be assigned"));
+        if (has_value) {
+            check_expression(state, map_get(stmt, "value"));
+        }
+        return 0;
+    }
+    let variables = map_get(state, "variables");
+    if ((!$mini_bool(map_has(variables, name)))) {
+        check_error(state, stmt, ("unknown binding " + name));
+        if (has_value) {
+            check_expression(state, map_get(stmt, "value"));
+        }
+        return 0;
+    }
+    if ((!has_value)) {
+        check_error(state, map_get(stmt, "equals_token"), "expected =");
+        return 0;
+    }
+    let vk = check_expression(state, map_get(stmt, "value"));
+    map_set(variables, name, vk);
+    map_set(stmt, "value_kind", vk);
+    return 0;
+}
 function check_statement(state = 0, stmt = 0) {
     let $sc2$2 = true;
     if ((stmt === 0)) {
@@ -3334,63 +3444,7 @@ function check_statement(state = 0, stmt = 0) {
         return 0;
     }
     if ((kind === $mini_global($init_7, AST_FUNCTION, "AST_FUNCTION"))) {
-        let name = map_get(stmt, "name");
-        let aliases = map_get(state, "module_aliases");
-        let $sc8$8 = false;
-        if ((name !== "")) {
-            $sc8$8 = $mini_bool(map_has(aliases, name));
-        }
-        if ($sc8$8) {
-            check_error(state, stmt, (("cannot shadow module alias '" + name) + "'"));
-        }
-        let body = map_get(stmt, "body");
-        map_set(stmt, "captures_arguments", false);
-        map_set(stmt, "result_kind", "unknown");
-        if ((body === 0)) {
-            map_set(stmt, "has_final_return", false);
-            return 0;
-        }
-        let outer_vars = map_get(state, "variables");
-        let outer_decl = map_get(state, "declared");
-        let outer_in_fn = map_get(state, "in_function");
-        let outer_fn = map_get(state, "current_function");
-        let fn_vars = map_copy(outer_vars);
-        let params = map_get(stmt, "parameters");
-        let p = 0;
-        while ((p < (params).length)) {
-            let pnode = list_get(params, p);
-            let pname = map_get(pnode, "name");
-            if ($mini_bool(map_has(aliases, pname))) {
-                check_error(state, pnode, (("cannot shadow module alias '" + pname) + "'"));
-            }
-            map_set(fn_vars, pname, "unknown");
-            p = (p + 1);
-        }
-        map_set(state, "variables", fn_vars);
-        map_set(state, "declared", map_new());
-        map_set(state, "in_function", true);
-        map_set(state, "current_function", stmt);
-        check_block(state, body);
-        map_set(stmt, "has_final_return", map_get(body, "ends_with_return"));
-        let cur_mod = map_get(state, "current_module");
-        let module_exports = map_get(state, "module_exports");
-        let $sc21$21 = false;
-        if ((name !== "")) {
-            $sc21$21 = $mini_bool(map_has(module_exports, cur_mod));
-        }
-        if ($sc21$21) {
-            let cur_fns = map_get(map_get(module_exports, cur_mod), "functions");
-            if ($mini_bool(map_has(cur_fns, name))) {
-                let fn_info = map_get(cur_fns, name);
-                map_set(fn_info, "result_kind", map_get(stmt, "result_kind"));
-                map_set(fn_info, "captures_arguments", map_get(stmt, "captures_arguments"));
-            }
-        }
-        map_set(state, "variables", outer_vars);
-        map_set(state, "declared", outer_decl);
-        map_set(state, "in_function", outer_in_fn);
-        map_set(state, "current_function", outer_fn);
-        return 0;
+        return check_function_stmt(state, stmt);
     }
     if ((kind === $mini_global($init_8, AST_RETURN, "AST_RETURN"))) {
         if ((!$mini_bool(map_get(state, "in_function")))) {
@@ -3408,65 +3462,68 @@ function check_statement(state = 0, stmt = 0) {
         return 0;
     }
     if ((kind === $mini_global($init_11, AST_BINDING, "AST_BINDING"))) {
-        let name$26 = map_get(stmt, "name");
-        let aliases$27 = map_get(state, "module_aliases");
-        if ($mini_bool(map_has(aliases$27, name$26))) {
-            check_error(state, stmt, (("cannot shadow module alias '" + name$26) + "'"));
-        }
-        let declared = map_get(state, "declared");
-        if ($mini_bool(map_has(declared, name$26))) {
-            check_error(state, stmt, ("duplicate binding " + name$26));
-        }
-        let vk = check_expression(state, map_get(stmt, "initializer"));
-        map_set(map_get(state, "variables"), name$26, vk);
-        map_set(declared, name$26, true);
-        map_set(stmt, "value_kind", vk);
-        return 0;
+        return check_binding_stmt(state, stmt);
     }
     if ((kind === $mini_global($init_12, AST_ASSIGNMENT, "AST_ASSIGNMENT"))) {
-        let name$30 = map_get(stmt, "name");
-        let $sc31$31 = false;
-        if ($mini_bool(map_has(stmt, "module_alias"))) {
-            $sc31$31 = (map_get(stmt, "module_alias") !== "");
+        return check_assignment_stmt(state, stmt);
+    }
+    return 0;
+}
+function collect_module_aliases(state = 0, imports = 0) {
+    let aliases = map_new();
+    let ii = 0;
+    while ((ii < (imports).length)) {
+        let imp = list_get(imports, ii);
+        let alias = "";
+        if ($mini_bool(map_has(imp, "alias"))) {
+            alias = map_get(imp, "alias");
         }
-        if ($sc31$31) {
-            let alias = map_get(stmt, "module_alias");
-            let aliases$33 = map_get(state, "module_aliases");
-            if ($mini_bool(map_has(aliases$33, alias))) {
-                check_error(state, stmt, (((("cannot mutate variable '" + name$30) + "' of imported module '") + alias) + "'"));
+        if ((alias === "")) {
+            check_error(state, imp, "import must bind a local alias: alias := import \"path\";");
+        } else {
+            if ($mini_bool(map_has(aliases, alias))) {
+                check_error(state, imp, (("duplicate import alias '" + alias) + "'"));
             } else {
-                check_error(state, stmt, (("'" + alias) + "' is not a module alias"));
+                let ainfo = map_new();
+                map_set(ainfo, "canonical_module", map_get(imp, "resolved_path"));
+                map_set(ainfo, "path", map_get(imp, "path"));
+                map_set(ainfo, "node", imp);
+                map_set(aliases, alias, ainfo);
             }
-            if ((!$mini_bool(map_get(stmt, "missing_equals")))) {
-                check_expression(state, map_get(stmt, "value"));
-            }
-            return 0;
         }
-        let aliases$34 = map_get(state, "module_aliases");
-        if ($mini_bool(map_has(aliases$34, name$30))) {
-            check_error(state, stmt, (("module alias '" + name$30) + "' is compile-time only and cannot be assigned"));
-            if ((!$mini_bool(map_get(stmt, "missing_equals")))) {
-                check_expression(state, map_get(stmt, "value"));
-            }
-            return 0;
+        ii = (ii + 1);
+    }
+    return aliases;
+}
+function init_module_globals(module_exports = 0, canonical = 0, aliases = 0) {
+    let variables = map_new();
+    if ((!$mini_bool(map_has(module_exports, canonical)))) {
+        return variables;
+    }
+    let own_globals = map_get(map_get(module_exports, canonical), "globals");
+    let own_keys = map_keys(own_globals);
+    let gi = 0;
+    while ((gi < (own_keys).length)) {
+        let gname = list_get(own_keys, gi);
+        if ((!$mini_bool(map_has(aliases, gname)))) {
+            map_set(variables, gname, "unknown");
         }
-        let variables = map_get(state, "variables");
-        if ((!$mini_bool(map_has(variables, name$30)))) {
-            check_error(state, stmt, ("unknown binding " + name$30));
-            if ((!$mini_bool(map_get(stmt, "missing_equals")))) {
-                check_expression(state, map_get(stmt, "value"));
-            }
-            return 0;
-        }
-        if ($mini_bool(map_get(stmt, "missing_equals"))) {
-            let eq_tok = map_get(stmt, "equals_token");
-            check_error(state, eq_tok, "expected =");
-            return 0;
-        }
-        let vk$37 = check_expression(state, map_get(stmt, "value"));
-        map_set(variables, name$30, vk$37);
-        map_set(stmt, "value_kind", vk$37);
-        return 0;
+        gi = (gi + 1);
+    }
+    return variables;
+}
+function check_module(state = 0, canonical = 0, record = 0, module_exports = 0) {
+    let ast_mod = map_get(record, "ast");
+    let aliases = collect_module_aliases(state, map_get(ast_mod, "imports"));
+    map_set(state, "current_module", canonical);
+    map_set(state, "module_aliases", aliases);
+    map_set(state, "variables", init_module_globals(module_exports, canonical, aliases));
+    map_set(state, "declared", map_new());
+    let body = map_get(ast_mod, "body");
+    let s = 0;
+    while ((s < (body).length)) {
+        check_statement(state, list_get(body, s));
+        s = (s + 1);
     }
     return 0;
 }
@@ -3497,55 +3554,7 @@ function check_program(program = 0, options = 0) {
     let m = 0;
     while ((m < (order).length)) {
         let canonical = list_get(order, m);
-        let record = map_get(modules_map, canonical);
-        let ast_mod = map_get(record, "ast");
-        let imports = map_get(ast_mod, "imports");
-        let aliases = map_new();
-        let ii = 0;
-        while ((ii < (imports).length)) {
-            let imp = list_get(imports, ii);
-            let alias = "";
-            if ($mini_bool(map_has(imp, "alias"))) {
-                alias = map_get(imp, "alias");
-            }
-            if ((alias === "")) {
-                check_error(state, imp, "import must bind a local alias: alias := import \"path\";");
-            } else {
-                if ($mini_bool(map_has(aliases, alias))) {
-                    check_error(state, imp, (("duplicate import alias '" + alias) + "'"));
-                } else {
-                    let ainfo = map_new();
-                    map_set(ainfo, "canonical_module", map_get(imp, "resolved_path"));
-                    map_set(ainfo, "path", map_get(imp, "path"));
-                    map_set(ainfo, "node", imp);
-                    map_set(aliases, alias, ainfo);
-                }
-            }
-            ii = (ii + 1);
-        }
-        let variables = map_new();
-        if ($mini_bool(map_has(module_exports, canonical))) {
-            let own_globals = map_get(map_get(module_exports, canonical), "globals");
-            let own_keys = map_keys(own_globals);
-            let gi = 0;
-            while ((gi < (own_keys).length)) {
-                let gname = list_get(own_keys, gi);
-                if ((!$mini_bool(map_has(aliases, gname)))) {
-                    map_set(variables, gname, "unknown");
-                }
-                gi = (gi + 1);
-            }
-        }
-        map_set(state, "current_module", canonical);
-        map_set(state, "module_aliases", aliases);
-        map_set(state, "variables", variables);
-        map_set(state, "declared", map_new());
-        let body = map_get(ast_mod, "body");
-        let s = 0;
-        while ((s < (body).length)) {
-            check_statement(state, list_get(body, s));
-            s = (s + 1);
-        }
+        check_module(state, canonical, map_get(modules_map, canonical), module_exports);
         m = (m + 1);
     }
     let diagnostics = map_get(state, "diagnostics");
@@ -3561,33 +3570,33 @@ function check_program(program = 0, options = 0) {
 }
 function mir_const(kind = 0, value = 0) {
     let node = map_new();
-    map_set(node, "op", $mini_global($init_30, MIR_CONST, "MIR_CONST"));
+    map_set(node, "op", $mini_global($init_39, MIR_CONST, "MIR_CONST"));
     map_set(node, "kind", kind);
     map_set(node, "value", value);
     return node;
 }
 function mir_local(slot = 0) {
     let node = map_new();
-    map_set(node, "op", $mini_global($init_31, MIR_LOCAL, "MIR_LOCAL"));
+    map_set(node, "op", $mini_global($init_40, MIR_LOCAL, "MIR_LOCAL"));
     map_set(node, "slot", slot);
     return node;
 }
 function mir_global(global_id = 0, check_init = 0) {
     let node = map_new();
-    map_set(node, "op", $mini_global($init_32, MIR_GLOBAL, "MIR_GLOBAL"));
+    map_set(node, "op", $mini_global($init_41, MIR_GLOBAL, "MIR_GLOBAL"));
     map_set(node, "global_id", global_id);
     map_set(node, "check_init", check_init);
     return node;
 }
 function mir_fn_args(captures = 0) {
     let node = map_new();
-    map_set(node, "op", $mini_global($init_33, MIR_FN_ARGS, "MIR_FN_ARGS"));
+    map_set(node, "op", $mini_global($init_42, MIR_FN_ARGS, "MIR_FN_ARGS"));
     map_set(node, "captures", captures);
     return node;
 }
 function mir_unary(operator = 0, operand = 0, kind_hint = 0) {
     let node = map_new();
-    map_set(node, "op", $mini_global($init_34, MIR_UNARY, "MIR_UNARY"));
+    map_set(node, "op", $mini_global($init_43, MIR_UNARY, "MIR_UNARY"));
     map_set(node, "operator", operator);
     map_set(node, "operand", operand);
     map_set(node, "kind_hint", kind_hint);
@@ -3595,7 +3604,7 @@ function mir_unary(operator = 0, operand = 0, kind_hint = 0) {
 }
 function mir_binary(operator = 0, left = 0, right = 0, left_hint = 0, right_hint = 0, result_hint = 0) {
     let node = map_new();
-    map_set(node, "op", $mini_global($init_35, MIR_BINARY, "MIR_BINARY"));
+    map_set(node, "op", $mini_global($init_44, MIR_BINARY, "MIR_BINARY"));
     map_set(node, "operator", operator);
     map_set(node, "left", left);
     map_set(node, "right", right);
@@ -3606,13 +3615,13 @@ function mir_binary(operator = 0, left = 0, right = 0, left_hint = 0, right_hint
 }
 function mir_check_bool(expr = 0) {
     let node = map_new();
-    map_set(node, "op", $mini_global($init_36, MIR_CHECK_BOOL, "MIR_CHECK_BOOL"));
+    map_set(node, "op", $mini_global($init_45, MIR_CHECK_BOOL, "MIR_CHECK_BOOL"));
     map_set(node, "expr", expr);
     return node;
 }
 function mir_call(callee = 0, module_path = 0, args = 0, is_host = 0) {
     let node = map_new();
-    map_set(node, "op", $mini_global($init_37, MIR_CALL, "MIR_CALL"));
+    map_set(node, "op", $mini_global($init_46, MIR_CALL, "MIR_CALL"));
     map_set(node, "callee", callee);
     map_set(node, "module", module_path);
     map_set(node, "args", args);
@@ -3621,7 +3630,7 @@ function mir_call(callee = 0, module_path = 0, args = 0, is_host = 0) {
 }
 function mir_decl_local(slot = 0, name = 0, init = 0) {
     let stmt = map_new();
-    map_set(stmt, "op", $mini_global($init_23, MIR_DECL_LOCAL, "MIR_DECL_LOCAL"));
+    map_set(stmt, "op", $mini_global($init_32, MIR_DECL_LOCAL, "MIR_DECL_LOCAL"));
     map_set(stmt, "slot", slot);
     map_set(stmt, "name", name);
     map_set(stmt, "init", init);
@@ -3629,27 +3638,27 @@ function mir_decl_local(slot = 0, name = 0, init = 0) {
 }
 function mir_set_local(slot = 0, value = 0) {
     let stmt = map_new();
-    map_set(stmt, "op", $mini_global($init_24, MIR_SET_LOCAL, "MIR_SET_LOCAL"));
+    map_set(stmt, "op", $mini_global($init_33, MIR_SET_LOCAL, "MIR_SET_LOCAL"));
     map_set(stmt, "slot", slot);
     map_set(stmt, "value", value);
     return stmt;
 }
 function mir_set_global(global_id = 0, value = 0) {
     let stmt = map_new();
-    map_set(stmt, "op", $mini_global($init_25, MIR_SET_GLOBAL, "MIR_SET_GLOBAL"));
+    map_set(stmt, "op", $mini_global($init_34, MIR_SET_GLOBAL, "MIR_SET_GLOBAL"));
     map_set(stmt, "global_id", global_id);
     map_set(stmt, "value", value);
     return stmt;
 }
 function mir_expr_stmt(expr = 0) {
     let stmt = map_new();
-    map_set(stmt, "op", $mini_global($init_26, MIR_EXPR, "MIR_EXPR"));
+    map_set(stmt, "op", $mini_global($init_35, MIR_EXPR, "MIR_EXPR"));
     map_set(stmt, "expr", expr);
     return stmt;
 }
 function mir_if(cond = 0, cond_hint = 0, then_body = 0, else_body = 0) {
     let stmt = map_new();
-    map_set(stmt, "op", $mini_global($init_27, MIR_IF, "MIR_IF"));
+    map_set(stmt, "op", $mini_global($init_36, MIR_IF, "MIR_IF"));
     map_set(stmt, "cond", cond);
     map_set(stmt, "cond_hint", cond_hint);
     map_set(stmt, "then_body", then_body);
@@ -3658,7 +3667,7 @@ function mir_if(cond = 0, cond_hint = 0, then_body = 0, else_body = 0) {
 }
 function mir_while(cond_prelude = 0, cond = 0, cond_hint = 0, body = 0) {
     let stmt = map_new();
-    map_set(stmt, "op", $mini_global($init_28, MIR_WHILE, "MIR_WHILE"));
+    map_set(stmt, "op", $mini_global($init_37, MIR_WHILE, "MIR_WHILE"));
     map_set(stmt, "cond_prelude", cond_prelude);
     map_set(stmt, "cond", cond);
     map_set(stmt, "cond_hint", cond_hint);
@@ -3667,7 +3676,7 @@ function mir_while(cond_prelude = 0, cond = 0, cond_hint = 0, body = 0) {
 }
 function mir_return(value = 0) {
     let stmt = map_new();
-    map_set(stmt, "op", $mini_global($init_29, MIR_RETURN, "MIR_RETURN"));
+    map_set(stmt, "op", $mini_global($init_38, MIR_RETURN, "MIR_RETURN"));
     map_set(stmt, "value", value);
     return stmt;
 }
@@ -3740,11 +3749,11 @@ function host_special_names() {
 }
 function lower_host_target_name(logical_module = 0, name = 0) {
     let key = ((logical_module + "::") + name);
-    if ($mini_bool(map_has($mini_global($init_38, HOST_SPECIAL_NAMES, "HOST_SPECIAL_NAMES"), key))) {
-        return map_get($mini_global($init_38, HOST_SPECIAL_NAMES, "HOST_SPECIAL_NAMES"), key);
+    if ($mini_bool(map_has($mini_global($init_47, HOST_SPECIAL_NAMES, "HOST_SPECIAL_NAMES"), key))) {
+        return map_get($mini_global($init_47, HOST_SPECIAL_NAMES, "HOST_SPECIAL_NAMES"), key);
     }
-    if (starts_with(logical_module, $mini_global($init_39, CORE_MODULE_PREFIX, "CORE_MODULE_PREFIX"))) {
-        let $t3$3 = $mini_global($init_40, CORE_MODULE_PREFIX_LEN, "CORE_MODULE_PREFIX_LEN");
+    if (starts_with(logical_module, $mini_global($init_48, CORE_MODULE_PREFIX, "CORE_MODULE_PREFIX"))) {
+        let $t3$3 = $mini_global($init_49, CORE_MODULE_PREFIX_LEN, "CORE_MODULE_PREFIX_LEN");
         let mod_name = text_slice(logical_module, $t3$3, text_length(logical_module));
         let prefix = (replace(mod_name, "/", "_") + "_");
         let $sc6$6 = false;
@@ -3798,19 +3807,19 @@ function lower_is_host_function(fn_info = 0, reference_mode = 0, host_overrides 
 function lower_is_leaf(expr = 0) {
     let op = map_get(expr, "op");
     let $sc2$2 = true;
-    if ((op === $mini_global($init_30, MIR_CONST, "MIR_CONST"))) {
+    if ((op === $mini_global($init_39, MIR_CONST, "MIR_CONST"))) {
     } else {
-        $sc2$2 = (op === $mini_global($init_31, MIR_LOCAL, "MIR_LOCAL"));
+        $sc2$2 = (op === $mini_global($init_40, MIR_LOCAL, "MIR_LOCAL"));
     }
     let $sc3$3 = true;
     if ($sc2$2) {
     } else {
-        $sc3$3 = (op === $mini_global($init_33, MIR_FN_ARGS, "MIR_FN_ARGS"));
+        $sc3$3 = (op === $mini_global($init_42, MIR_FN_ARGS, "MIR_FN_ARGS"));
     }
     if ($sc3$3) {
         return true;
     }
-    if ((op === $mini_global($init_32, MIR_GLOBAL, "MIR_GLOBAL"))) {
+    if ((op === $mini_global($init_41, MIR_GLOBAL, "MIR_GLOBAL"))) {
         return (!$mini_bool(map_get(expr, "check_init")));
     }
     return false;
@@ -4384,7 +4393,7 @@ function lower_function(ctx = 0, fn_info = 0) {
     if (((body).length === 0)) {
     } else {
         let $t10$10 = map_get(list_get(body, ((body).length - 1)), "op");
-        $sc9$9 = ($t10$10 !== $mini_global($init_29, MIR_RETURN, "MIR_RETURN"));
+        $sc9$9 = ($t10$10 !== $mini_global($init_38, MIR_RETURN, "MIR_RETURN"));
     }
     if ($sc9$9) {
         push_back(body, mir_return(mir_const("number", "0")));
@@ -4789,7 +4798,7 @@ function lower_program(checked = 0, options = 0) {
         m = (m + 1);
     }
     let mir_prog = map_new();
-    map_set(mir_prog, "schema_version", $mini_global($init_22, MIR_SCHEMA_VERSION, "MIR_SCHEMA_VERSION"));
+    map_set(mir_prog, "schema_version", $mini_global($init_31, MIR_SCHEMA_VERSION, "MIR_SCHEMA_VERSION"));
     map_set(mir_prog, "main_source", map_get(program, "main_source"));
     map_set(mir_prog, "has_shebang", map_get(program, "has_shebang"));
     map_set(mir_prog, "globals", globals);
@@ -4804,28 +4813,28 @@ function emit_js_host_function_add(name = 0, definition = 0, keep_reference = 0,
     map_set(entry, "definition", definition);
     map_set(entry, "keep_reference", keep_reference);
     map_set(entry, "lowering", lowering);
-    map_set($mini_global($init_41, js_host_functions, "js_host_functions"), name, entry);
+    map_set($mini_global($init_50, js_host_functions, "js_host_functions"), name, entry);
     return 0;
 }
 function emit_js_host_bind_module(logical_module = 0, name = 0) {
-    map_set($mini_global($init_42, js_host_modules, "js_host_modules"), name, logical_module);
+    map_set($mini_global($init_51, js_host_modules, "js_host_modules"), name, logical_module);
     return 0;
 }
 function emit_js_host_overrides(ref_mode = 0) {
     let out = map_new();
-    let names = map_keys($mini_global($init_41, js_host_functions, "js_host_functions"));
+    let names = map_keys($mini_global($init_50, js_host_functions, "js_host_functions"));
     let i = 0;
     while ((i < (names).length)) {
         let name = list_get(names, i);
-        let entry = map_get($mini_global($init_41, js_host_functions, "js_host_functions"), name);
+        let entry = map_get($mini_global($init_50, js_host_functions, "js_host_functions"), name);
         let $sc6$6 = true;
         if ((!$mini_bool(ref_mode))) {
         } else {
             $sc6$6 = $mini_bool(map_get(entry, "keep_reference"));
         }
         if ($sc6$6) {
-            if ($mini_bool(map_has($mini_global($init_42, js_host_modules, "js_host_modules"), name))) {
-                map_set(out, ((map_get($mini_global($init_42, js_host_modules, "js_host_modules"), name) + "::") + name), true);
+            if ($mini_bool(map_has($mini_global($init_51, js_host_modules, "js_host_modules"), name))) {
+                map_set(out, ((map_get($mini_global($init_51, js_host_modules, "js_host_modules"), name) + "::") + name), true);
             } else {
                 map_set(out, name, true);
             }
@@ -4835,10 +4844,10 @@ function emit_js_host_overrides(ref_mode = 0) {
     return out;
 }
 function emit_js_host_lowering(logical_module = 0, name = 0, ref_mode = 0) {
-    if ((!$mini_bool(map_has($mini_global($init_41, js_host_functions, "js_host_functions"), name)))) {
+    if ((!$mini_bool(map_has($mini_global($init_50, js_host_functions, "js_host_functions"), name)))) {
         return "";
     }
-    let entry = map_get($mini_global($init_41, js_host_functions, "js_host_functions"), name);
+    let entry = map_get($mini_global($init_50, js_host_functions, "js_host_functions"), name);
     let $sc4$4 = false;
     if ($mini_bool(ref_mode)) {
         $sc4$4 = (!$mini_bool(map_get(entry, "keep_reference")));
@@ -4917,10 +4926,10 @@ function emit_js_bind_all_modules() {
     return 0;
 }
 function emit_js_host_function(logical_module = 0, name = 0, ref_mode = 0) {
-    if ((!$mini_bool(map_has($mini_global($init_41, js_host_functions, "js_host_functions"), name)))) {
+    if ((!$mini_bool(map_has($mini_global($init_50, js_host_functions, "js_host_functions"), name)))) {
         return list_new();
     }
-    let entry = map_get($mini_global($init_41, js_host_functions, "js_host_functions"), name);
+    let entry = map_get($mini_global($init_50, js_host_functions, "js_host_functions"), name);
     let $sc4$4 = false;
     if ($mini_bool(ref_mode)) {
         $sc4$4 = (!$mini_bool(map_get(entry, "keep_reference")));
@@ -5228,7 +5237,7 @@ function emit_js_apply_lowering(form = 0, arg_strs = 0) {
 }
 function emit_js_expr(ctx = 0, expr = 0, slot_names = 0) {
     let op = map_get(expr, "op");
-    if ((op === $mini_global($init_30, MIR_CONST, "MIR_CONST"))) {
+    if ((op === $mini_global($init_39, MIR_CONST, "MIR_CONST"))) {
         let k = map_get(expr, "kind");
         let v = map_get(expr, "value");
         if ((k === "boolean")) {
@@ -5245,10 +5254,10 @@ function emit_js_expr(ctx = 0, expr = 0, slot_names = 0) {
         }
         return json_text(v);
     }
-    if ((op === $mini_global($init_31, MIR_LOCAL, "MIR_LOCAL"))) {
+    if ((op === $mini_global($init_40, MIR_LOCAL, "MIR_LOCAL"))) {
         return list_get(slot_names, map_get(expr, "slot"));
     }
-    if ((op === $mini_global($init_32, MIR_GLOBAL, "MIR_GLOBAL"))) {
+    if ((op === $mini_global($init_41, MIR_GLOBAL, "MIR_GLOBAL"))) {
         let gid = map_get(expr, "global_id");
         let gname = list_get(map_get(ctx, "global_names"), gid);
         if ($mini_bool(map_get(expr, "check_init"))) {
@@ -5258,17 +5267,17 @@ function emit_js_expr(ctx = 0, expr = 0, slot_names = 0) {
         }
         return gname;
     }
-    if ((op === $mini_global($init_33, MIR_FN_ARGS, "MIR_FN_ARGS"))) {
+    if ((op === $mini_global($init_42, MIR_FN_ARGS, "MIR_FN_ARGS"))) {
         if ($mini_bool(map_get(expr, "captures"))) {
             return "$mini_fn_args";
         }
         return "process.argv.slice(2)";
     }
-    if ((op === $mini_global($init_36, MIR_CHECK_BOOL, "MIR_CHECK_BOOL"))) {
+    if ((op === $mini_global($init_45, MIR_CHECK_BOOL, "MIR_CHECK_BOOL"))) {
         map_set(ctx, "needs_bool_check", true);
         return (("$mini_bool(" + emit_js_expr(ctx, map_get(expr, "expr"), slot_names)) + ")");
     }
-    if ((op === $mini_global($init_34, MIR_UNARY, "MIR_UNARY"))) {
+    if ((op === $mini_global($init_43, MIR_UNARY, "MIR_UNARY"))) {
         let operand_js = emit_js_expr(ctx, map_get(expr, "operand"), slot_names);
         if ((map_get(expr, "kind_hint") !== "bool")) {
             map_set(ctx, "needs_bool_check", true);
@@ -5276,7 +5285,7 @@ function emit_js_expr(ctx = 0, expr = 0, slot_names = 0) {
         }
         return (("(!" + operand_js) + ")");
     }
-    if ((op === $mini_global($init_35, MIR_BINARY, "MIR_BINARY"))) {
+    if ((op === $mini_global($init_44, MIR_BINARY, "MIR_BINARY"))) {
         let chain = list_new();
         let cur = expr;
         for (;;) {
@@ -5287,7 +5296,7 @@ function emit_js_expr(ctx = 0, expr = 0, slot_names = 0) {
             let $sc13$13 = false;
             if ($sc12$12) {
                 let $t14$14 = map_get(cur, "op");
-                $sc13$13 = ($t14$14 === $mini_global($init_35, MIR_BINARY, "MIR_BINARY"));
+                $sc13$13 = ($t14$14 === $mini_global($init_44, MIR_BINARY, "MIR_BINARY"));
             }
             if (!($sc13$13)) break;
             push_back(chain, cur);
@@ -5305,7 +5314,7 @@ function emit_js_expr(ctx = 0, expr = 0, slot_names = 0) {
         }
         return acc;
     }
-    if ((op === $mini_global($init_37, MIR_CALL, "MIR_CALL"))) {
+    if ((op === $mini_global($init_46, MIR_CALL, "MIR_CALL"))) {
         let callee = map_get(expr, "callee");
         let mod_path = map_get(expr, "module");
         let args = map_get(expr, "args");
@@ -5338,17 +5347,17 @@ function emit_js_stmts(ctx = 0, stmts = 0, slot_names = 0, depth = 0, out = 0) {
     while ((i < (stmts).length)) {
         let stmt = list_get(stmts, i);
         let op = map_get(stmt, "op");
-        if ((op === $mini_global($init_23, MIR_DECL_LOCAL, "MIR_DECL_LOCAL"))) {
+        if ((op === $mini_global($init_32, MIR_DECL_LOCAL, "MIR_DECL_LOCAL"))) {
             let sname = list_get(slot_names, map_get(stmt, "slot"));
             let init_js = emit_js_expr(ctx, map_get(stmt, "init"), slot_names);
             push_back(out, (((((pad + "let ") + sname) + " = ") + init_js) + ";"));
         } else {
-            if ((op === $mini_global($init_24, MIR_SET_LOCAL, "MIR_SET_LOCAL"))) {
+            if ((op === $mini_global($init_33, MIR_SET_LOCAL, "MIR_SET_LOCAL"))) {
                 let sname$13 = list_get(slot_names, map_get(stmt, "slot"));
                 let val_js = emit_js_expr(ctx, map_get(stmt, "value"), slot_names);
                 push_back(out, ((((pad + sname$13) + " = ") + val_js) + ";"));
             } else {
-                if ((op === $mini_global($init_25, MIR_SET_GLOBAL, "MIR_SET_GLOBAL"))) {
+                if ((op === $mini_global($init_34, MIR_SET_GLOBAL, "MIR_SET_GLOBAL"))) {
                     let gid = map_get(stmt, "global_id");
                     let gname = list_get(global_names, gid);
                     let val_js$17 = emit_js_expr(ctx, map_get(stmt, "value"), slot_names);
@@ -5358,14 +5367,14 @@ function emit_js_stmts(ctx = 0, stmts = 0, slot_names = 0, depth = 0, out = 0) {
                         push_back(out, (($t18$18 + number_to_text(gid)) + " = true;"));
                     }
                 } else {
-                    if ((op === $mini_global($init_26, MIR_EXPR, "MIR_EXPR"))) {
+                    if ((op === $mini_global($init_35, MIR_EXPR, "MIR_EXPR"))) {
                         push_back(out, ((pad + emit_js_expr(ctx, map_get(stmt, "expr"), slot_names)) + ";"));
                     } else {
-                        if ((op === $mini_global($init_29, MIR_RETURN, "MIR_RETURN"))) {
+                        if ((op === $mini_global($init_38, MIR_RETURN, "MIR_RETURN"))) {
                             let $t19$19 = (pad + "return ");
                             push_back(out, (($t19$19 + emit_js_expr(ctx, map_get(stmt, "value"), slot_names)) + ";"));
                         } else {
-                            if ((op === $mini_global($init_27, MIR_IF, "MIR_IF"))) {
+                            if ((op === $mini_global($init_36, MIR_IF, "MIR_IF"))) {
                                 let cond_js = emit_js_expr(ctx, map_get(stmt, "cond"), slot_names);
                                 if ((map_get(stmt, "cond_hint") !== "bool")) {
                                     map_set(ctx, "needs_bool_check", true);
@@ -5381,7 +5390,7 @@ function emit_js_stmts(ctx = 0, stmts = 0, slot_names = 0, depth = 0, out = 0) {
                                 }
                                 push_back(out, (pad + "}"));
                             } else {
-                                if ((op === $mini_global($init_28, MIR_WHILE, "MIR_WHILE"))) {
+                                if ((op === $mini_global($init_37, MIR_WHILE, "MIR_WHILE"))) {
                                     let prelude = map_get(stmt, "cond_prelude");
                                     let cond_js$24 = emit_js_expr(ctx, map_get(stmt, "cond"), slot_names);
                                     if ((map_get(stmt, "cond_hint") !== "bool")) {
@@ -5832,55 +5841,79 @@ function $file_init_14() {
     $init_21 = true;
     return 0;
 }
+function $file_init_16() {
+    INTRINSIC_KEYWORD = "#intrinsic";
+    $init_22 = true;
+    INTRINSIC_KEYWORD_LEN = 10;
+    $init_23 = true;
+    SINGLE_CHAR_SYMBOLS = "=+-!<>(),;{}.";
+    $init_24 = true;
+    WHITESPACE_CHARS = " \t\r\n";
+    $init_25 = true;
+    return 0;
+}
+function $file_init_18() {
+    MINI_EXT = ".mini";
+    $init_26 = true;
+    MINI_EXT_LEN = 5;
+    $init_27 = true;
+    LIBS_PREFIX = "libs/";
+    $init_28 = true;
+    LIBS_PREFIX_LEN = 5;
+    $init_29 = true;
+    LIBS_MARKER = "/libs/";
+    $init_30 = true;
+    return 0;
+}
 function $file_init_20() {
     MIR_SCHEMA_VERSION = "0.1.0-alpha.1";
-    $init_22 = true;
-    MIR_DECL_LOCAL = "decl_local";
-    $init_23 = true;
-    MIR_SET_LOCAL = "set_local";
-    $init_24 = true;
-    MIR_SET_GLOBAL = "set_global";
-    $init_25 = true;
-    MIR_EXPR = "expr";
-    $init_26 = true;
-    MIR_IF = "if";
-    $init_27 = true;
-    MIR_WHILE = "while";
-    $init_28 = true;
-    MIR_RETURN = "return";
-    $init_29 = true;
-    MIR_CONST = "const";
-    $init_30 = true;
-    MIR_LOCAL = "local";
     $init_31 = true;
-    MIR_GLOBAL = "global";
+    MIR_DECL_LOCAL = "decl_local";
     $init_32 = true;
-    MIR_FN_ARGS = "fn_args";
+    MIR_SET_LOCAL = "set_local";
     $init_33 = true;
-    MIR_UNARY = "unary";
+    MIR_SET_GLOBAL = "set_global";
     $init_34 = true;
-    MIR_BINARY = "binary";
+    MIR_EXPR = "expr";
     $init_35 = true;
-    MIR_CHECK_BOOL = "check_bool";
+    MIR_IF = "if";
     $init_36 = true;
-    MIR_CALL = "call";
+    MIR_WHILE = "while";
     $init_37 = true;
+    MIR_RETURN = "return";
+    $init_38 = true;
+    MIR_CONST = "const";
+    $init_39 = true;
+    MIR_LOCAL = "local";
+    $init_40 = true;
+    MIR_GLOBAL = "global";
+    $init_41 = true;
+    MIR_FN_ARGS = "fn_args";
+    $init_42 = true;
+    MIR_UNARY = "unary";
+    $init_43 = true;
+    MIR_BINARY = "binary";
+    $init_44 = true;
+    MIR_CHECK_BOOL = "check_bool";
+    $init_45 = true;
+    MIR_CALL = "call";
+    $init_46 = true;
     return 0;
 }
 function $file_init_21() {
     HOST_SPECIAL_NAMES = host_special_names();
-    $init_38 = true;
+    $init_47 = true;
     CORE_MODULE_PREFIX = "core/";
-    $init_39 = true;
+    $init_48 = true;
     CORE_MODULE_PREFIX_LEN = 5;
-    $init_40 = true;
+    $init_49 = true;
     return 0;
 }
 function $file_init_22() {
     js_host_functions = map_new();
-    $init_41 = true;
+    $init_50 = true;
     js_host_modules = map_new();
-    $init_42 = true;
+    $init_51 = true;
     return 0;
 }
 function $file_init_23() {
@@ -6001,6 +6034,8 @@ function $file_init_40() {
 function $mini_main() {
     $file_init_13();
     $file_init_14();
+    $file_init_16();
+    $file_init_18();
     $file_init_20();
     $file_init_21();
     $file_init_22();
