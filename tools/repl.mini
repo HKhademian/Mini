@@ -17,6 +17,11 @@ opt := import "compiler/opt";
 mir := import "compiler/mir";
 bytecode := import "compiler/bytecode";
 vm := import "compiler/vm";
+module_type := import "compiler/type/module";
+check_type := import "compiler/type/check";
+mir_type := import "compiler/type/mir";
+vm_type := import "compiler/type/vm";
+cli_type := import "tools/type/cli";
 
 DEFAULT_GAS := 100000;
 UNLIMITED_GAS := -1;
@@ -101,39 +106,35 @@ fn compile_buffer(source, libs_root) {
     vfs := map.new();
     map.set(vfs, "repl.mini", source);
     opts := map.new();
-    map.set(opts, "read_disk", true);
-    map.set(opts, "libs_root", libs_root);
-    map.set(opts, "display_name", "repl.mini");
+    map.set(opts, module_type.KEY_READ_DISK, true);
+    map.set(opts, module_type.KEY_LIBS_ROOT, libs_root);
+    map.set(opts, module_type.KEY_DISPLAY_NAME, "repl.mini");
     loaded := modules.modules_load("repl.mini", vfs, opts);
-    diags := list.copy(map.get(loaded, "diagnostics"));
+    diags := list.copy(module_type.get_diagnostics(loaded));
     checked_val := 0;
-    if map.get(loaded, "ok") {
+    if module_type.is_ok(loaded) {
         check_opts := map.new();
-        map.set(check_opts, "warn", false);
-        checked := check.check_program(map.get(loaded, "program"), check_opts);
-        checked_val = map.get(checked, "checked");
-        append_lines(diags, map.get(checked, "diagnostics"));
+        map.set(check_opts, check_type.KEY_WARN, false);
+        checked := check.check_program(module_type.get_program(loaded), check_opts);
+        checked_val = check_type.get_checked(checked);
+        append_lines(diags, check_type.get_diagnostics(checked));
     }
-    out := map.new();
     if diag.diag_has_errors(diags) {
-        map.set(out, "ok", false);
-        map.set(out, "error", diag.diag_format_all(diags));
-        return out;
+        return cli_type.new_repl_compiled_err(diag.diag_format_all(diags));
     }
     lower_opts := map.new();
-    map.set(lower_opts, "reference", false);
+    map.set(lower_opts, mir_type.KEY_REFERENCE, false);
     mir_prog := opt.mir_optimize(lower.lower_program(checked_val, lower_opts));
     code_mod := bytecode.minicode_compile(mir_prog);
-    map.set(out, "ok", true);
-    map.set(out, "mir", mir_prog);
-    map.set(out, "code", code_mod);
-    return out;
+    return cli_type.new_repl_compiled_ok(mir_prog, code_mod);
 }
 
 /// Return true if trimmed line looks like a stateful statement (declaration/assignment/control).
 fn is_statement(trimmed) {
-    return text.starts_with(trimmed, "if ") || text.starts_with(trimmed, "while ") || text.starts_with(trimmed,
-        "return ")
+    return text.starts_with(trimmed, "if ") || text.starts_with(trimmed, "while ") || text.starts_with(
+        trimmed,
+        "return "
+    )
         || text.find(trimmed, ":=") >= 0 || text.ends_with(trimmed, ";");
 }
 
@@ -157,21 +158,21 @@ fn print_help() {
 /// Compile a candidate session definition and commit it to state if valid.
 fn try_commit_definition(state, field, cand_list, source, libs_root) {
     compiled := compile_buffer(source, libs_root);
-    if map.get(compiled, "ok") != true {
-        io.write_error(map.get(compiled, "error"));
+    if !cli_type.is_ok(compiled) {
+        io.write_error(cli_type.get_error(compiled));
         return 0;
     }
     map.set(state, field, cand_list);
-    map.set(state, "last_mir", map.get(compiled, "mir"));
-    map.set(state, "last_code", map.get(compiled, "code"));
+    cli_type.set_last_mir(state, cli_type.get_mir(compiled));
+    cli_type.set_last_code(state, cli_type.get_code(compiled));
     return 0;
 }
 
 /// Evaluate one complete non-command REPL input buffer against session state.
 fn eval_input(state, buf, libs_root) {
-    imports := map.get(state, "imports");
-    fns := map.get(state, "fns");
-    stmts := map.get(state, "stmts");
+    imports := cli_type.get_imports(state);
+    fns := cli_type.get_fns(state);
+    stmts := cli_type.get_stmts(state);
 
     if text.find(buf, ":= import ") >= 0 {
         imp := buf;
@@ -182,7 +183,7 @@ fn eval_input(state, buf, libs_root) {
         list.push_back(cand_imports, imp);
         return try_commit_definition(
             state,
-            "imports",
+            cli_type.KEY_IMPORTS,
             cand_imports,
             build_source(cand_imports, fns, stmts, ""),
             libs_root
@@ -194,7 +195,7 @@ fn eval_input(state, buf, libs_root) {
         list.push_back(cand_fns, buf);
         return try_commit_definition(
             state,
-            "fns",
+            cli_type.KEY_FNS,
             cand_fns,
             build_source(imports, cand_fns, stmts, ""),
             libs_root
@@ -211,19 +212,19 @@ fn eval_input(state, buf, libs_root) {
         tail = "__repl_io.write_line(" + buf + ");";
     }
     compiled := compile_buffer(build_source(imports, fns, stmts, tail), libs_root);
-    if map.get(compiled, "ok") != true {
-        io.write_error(map.get(compiled, "error"));
+    if !cli_type.is_ok(compiled) {
+        io.write_error(cli_type.get_error(compiled));
         return 0;
     }
-    last_code := map.get(compiled, "code");
-    map.set(state, "last_mir", map.get(compiled, "mir"));
-    map.set(state, "last_code", last_code);
+    last_code := cli_type.get_code(compiled);
+    cli_type.set_last_mir(state, cli_type.get_mir(compiled));
+    cli_type.set_last_code(state, last_code);
     vm_opts := map.new();
-    map.set(vm_opts, "gas", map.get(state, "gas"));
-    map.set(vm_opts, "trap_errors", true);
+    map.set(vm_opts, vm_type.KEY_GAS, cli_type.get_gas(state));
+    map.set(vm_opts, vm_type.KEY_TRAP_ERRORS, true);
     res := vm.minivm_run_with_options(last_code, list.new(), vm_opts);
-    if map.get(res, "ok") != true {
-        io.write_error(map.get(res, "error") + "\n");
+    if !vm_type.is_ok(res) {
+        io.write_error(vm_type.get_error(res) + "\n");
         return 0;
     }
     if stmt_mode && should_persist(buf) {
@@ -250,31 +251,17 @@ fn parse_args(args) {
         }
         i = i + 1;
     }
-    cfg := map.new();
-    map.set(cfg, "gas", gas);
-    map.set(cfg, "quiet", quiet);
-    return cfg;
+    return cli_type.new_repl_cfg(gas, quiet);
 }
 
 /// Create a fresh REPL session state map with the given gas budget.
 fn init_state(gas) {
-    state := map.new();
-    map.set(state, "imports", list.new());
-    map.set(state, "fns", list.new());
-    map.set(state, "stmts", list.new());
-    map.set(state, "last_mir", 0);
-    map.set(state, "last_code", 0);
-    map.set(state, "gas", gas);
-    return state;
+    return cli_type.new_repl_state(gas);
 }
 
 /// Reset definitions and cached artifacts in an active REPL session.
 fn reset_state(state) {
-    map.set(state, "imports", list.new());
-    map.set(state, "fns", list.new());
-    map.set(state, "stmts", list.new());
-    map.set(state, "last_mir", 0);
-    map.set(state, "last_code", 0);
+    cli_type.reset_repl_state(state);
     io.write("session reset\n");
     return 0;
 }
@@ -288,11 +275,11 @@ fn handle_gas_command(state, trimmed) {
     }
     g := number.from_text(raw_gas);
     if g == 0 {
-        map.set(state, "gas", UNLIMITED_GAS);
+        cli_type.set_gas(state, UNLIMITED_GAS);
         io.write("gas: unlimited\n");
         return 0;
     }
-    map.set(state, "gas", g);
+    cli_type.set_gas(state, g);
     io.write("gas: " + number.to_text(g) + "\n");
     return 0;
 }
@@ -308,7 +295,7 @@ fn handle_meta_command(state, trimmed) {
         return true;
     }
     if trimmed == ":ir" {
-        last_mir := map.get(state, "last_mir");
+        last_mir := cli_type.get_last_mir(state);
         if last_mir == 0 {
             io.write("(no MiniIR yet)\n");
         } else {
@@ -317,7 +304,7 @@ fn handle_meta_command(state, trimmed) {
         return true;
     }
     if trimmed == ":code" {
-        last_code := map.get(state, "last_code");
+        last_code := cli_type.get_last_code(state);
         if last_code == 0 {
             io.write("(no MiniCode yet)\n");
         } else {
@@ -353,12 +340,12 @@ fn read_block(first_line, quiet) {
 /// Run the interactive Mini REPL reading lines from stdin.
 fn main(args) {
     cfg := parse_args(args);
-    quiet := map.get(cfg, "quiet");
+    quiet := cli_type.is_quiet(cfg);
     libs_root := path.join(project.root(), "libs");
     if !path.is_directory(libs_root) {
         libs_root = "libs";
     }
-    state := init_state(map.get(cfg, "gas"));
+    state := init_state(cli_type.get_gas(cfg));
     if !quiet {
         io.write("mini repl (MiniVM) — type :help for commands, :quit to exit\n");
     }

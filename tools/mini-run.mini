@@ -19,6 +19,12 @@ opt := import "compiler/opt";
 bytecode := import "compiler/bytecode";
 minivm := import "compiler/vm";
 vm_host_std := import "compiler/vm-host-std";
+module_type := import "compiler/type/module";
+check_type := import "compiler/type/check";
+config_type := import "compiler/type/config";
+mir_type := import "compiler/type/mir";
+vm_type := import "compiler/type/vm";
+cli_type := import "tools/type/cli";
 
 GAS_FLAG_PREFIX := "--gas=";
 MINI_EXT := ".mini";
@@ -58,11 +64,11 @@ fn parse_args(args) {
             i = i + 1;
         } else if source == "" && arg == "--pkg" && i + 1 < list.length(args) {
             parsed_pkg := project_config.project_parse_pkg_spec(list.get(args, i + 1));
-            if !map.get(parsed_pkg, "ok") {
+            if !config_type.is_ok(parsed_pkg) {
                 io.write_error("mini-run: invalid --pkg argument (expected NAME=DIR)\n");
                 process.exit(EXIT_USAGE);
             }
-            map.set(cli_pkg_roots, map.get(parsed_pkg, "name"), map.get(parsed_pkg, "dir"));
+            map.set(cli_pkg_roots, config_type.get_name(parsed_pkg), config_type.get_dir(parsed_pkg));
             i = i + 1;
         } else if source == "" {
             if text.ends_with(arg, MINI_EXT) {
@@ -70,8 +76,8 @@ fn parse_args(args) {
             } else {
                 disc0 := project_config.project_discover_dir(project_dir, "");
                 mf0 := project_config.project_load_manifest(disc0);
-                if map.get(mf0, "ok") && map.get(mf0, "found") && map.get(mf0, "entry") != "" {
-                    source = map.get(mf0, "entry");
+                if config_type.is_ok(mf0) && config_type.is_found(mf0) && config_type.get_entry(mf0) != "" {
+                    source = config_type.get_entry(mf0);
                     list.push_back(prog_args, arg);
                 } else {
                     io.write_error("mini source must use .mini\n");
@@ -83,20 +89,13 @@ fn parse_args(args) {
         }
         i = i + 1;
     }
-    parsed := map.new();
-    map.set(parsed, "gas", gas);
-    map.set(parsed, "stdlib", explicit_stdlib);
-    map.set(parsed, "project_dir", project_dir);
-    map.set(parsed, "cli_pkg_roots", cli_pkg_roots);
-    map.set(parsed, "source", source);
-    map.set(parsed, "prog_args", prog_args);
-    return parsed;
+    return cli_type.new_run_cfg(gas, explicit_stdlib, project_dir, cli_pkg_roots, source, prog_args);
 }
 
 /// Merge CLI package overrides over manifest packages and compile source to MiniCode.
 fn compile_to_bytecode(source, manifest, parsed) {
-    pkg_roots := map.copy(map.get(manifest, "packages"));
-    cli_pkg_roots := map.get(parsed, "cli_pkg_roots");
+    pkg_roots := map.copy(config_type.get_packages(manifest));
+    cli_pkg_roots := cli_type.get_cli_pkg_roots(parsed);
     pkeys := map.keys(cli_pkg_roots);
     pk := 0;
     while pk < list.length(pkeys) {
@@ -105,20 +104,24 @@ fn compile_to_bytecode(source, manifest, parsed) {
         pk = pk + 1;
     }
     opts := map.new();
-    map.set(opts, "read_disk", true);
-    map.set(opts, "libs_root", project_config.project_resolve_stdlib(map.get(parsed, "stdlib")));
-    map.set(opts, "extra_libs", map.get(manifest, "libs"));
-    map.set(opts, "pkg_roots", pkg_roots);
-    map.set(opts, "display_name", path.basename(source));
+    map.set(opts, module_type.KEY_READ_DISK, true);
+    map.set(
+        opts,
+        module_type.KEY_LIBS_ROOT,
+        project_config.project_resolve_stdlib(cli_type.get_stdlib(parsed))
+    );
+    map.set(opts, module_type.KEY_EXTRA_LIBS, config_type.get_libs(manifest));
+    map.set(opts, module_type.KEY_PKG_ROOTS, pkg_roots);
+    map.set(opts, module_type.KEY_DISPLAY_NAME, path.basename(source));
     loaded := modules.modules_load(source, map.new(), opts);
-    diags := list.copy(map.get(loaded, "diagnostics"));
+    diags := list.copy(module_type.get_diagnostics(loaded));
     checked_val := 0;
-    if map.get(loaded, "ok") {
+    if module_type.is_ok(loaded) {
         check_opts := map.new();
-        map.set(check_opts, "warn", false);
-        checked := check.check_program(map.get(loaded, "program"), check_opts);
-        checked_val = map.get(checked, "checked");
-        cd := map.get(checked, "diagnostics");
+        map.set(check_opts, check_type.KEY_WARN, false);
+        checked := check.check_program(module_type.get_program(loaded), check_opts);
+        checked_val = check_type.get_checked(checked);
+        cd := check_type.get_diagnostics(checked);
         j := 0;
         while j < list.length(cd) {
             list.push_back(diags, list.get(cd, j));
@@ -130,7 +133,7 @@ fn compile_to_bytecode(source, manifest, parsed) {
         process.exit(1);
     }
     lower_opts := map.new();
-    map.set(lower_opts, "reference", false);
+    map.set(lower_opts, mir_type.KEY_REFERENCE, false);
     mir_prog := opt.mir_optimize(lower.lower_program(checked_val, lower_opts));
     return bytecode.minicode_compile(mir_prog);
 }
@@ -138,30 +141,30 @@ fn compile_to_bytecode(source, manifest, parsed) {
 /// Run compiled MiniCode on MiniVM while servicing hosted MiniSTD calls.
 fn run_vm_hosted(code_mod, prog_args, gas, script_path) {
     vm_opts := map.new();
-    map.set(vm_opts, "gas", gas);
-    map.set(vm_opts, "trap_errors", true);
-    map.set(vm_opts, "yield_host_calls", true);
+    map.set(vm_opts, vm_type.KEY_GAS, gas);
+    map.set(vm_opts, vm_type.KEY_TRAP_ERRORS, true);
+    map.set(vm_opts, vm_type.KEY_YIELD_HOST_CALLS, true);
     vm := minivm.minivm_init(code_mod, prog_args, vm_opts);
     status := minivm.minivm_run_until_yield(vm);
-    while status == "host_call" {
+    while status == vm_type.STATUS_HOST_CALL {
         hres := vm_host_std.vm_host_std_dispatch(
-            map.get(vm, "host_name"),
-            map.get(vm, "host_args"),
+            vm_type.get_host_name(vm),
+            vm_type.get_host_args(vm),
             script_path
         );
-        if map.get(hres, "ok") != true {
-            io.write_error("mini-run: " + map.get(hres, "error") + "\n");
+        if !vm_type.is_ok(hres) {
+            io.write_error("mini-run: " + vm_type.get_error(hres) + "\n");
             process.exit(1);
         }
-        minivm.minivm_resume_host(vm, map.get(hres, "value"));
+        minivm.minivm_resume_host(vm, vm_type.get_value(hres));
         status = minivm.minivm_run_until_yield(vm);
     }
-    if status == "out_of_gas" {
-        io.write_error("mini-run: " + map.get(vm, "error") + "\n");
+    if status == vm_type.STATUS_OUT_OF_GAS {
+        io.write_error("mini-run: " + vm_type.get_error(vm) + "\n");
         process.exit(EXIT_OUT_OF_GAS);
     }
-    if status != "halted" {
-        io.write_error("mini-run: " + map.get(vm, "error") + "\n");
+    if status != vm_type.STATUS_HALTED {
+        io.write_error("mini-run: " + vm_type.get_error(vm) + "\n");
         process.exit(1);
     }
     return 0;
@@ -170,15 +173,15 @@ fn run_vm_hosted(code_mod, prog_args, gas, script_path) {
 /// Evaluate a Mini source file in-process via MiniVM with hosted MiniSTD dispatch.
 fn main(args) {
     parsed := parse_args(args);
-    source := map.get(parsed, "source");
-    disc := project_config.project_discover_dir(map.get(parsed, "project_dir"), source);
+    source := cli_type.get_source(parsed);
+    disc := project_config.project_discover_dir(cli_type.get_project_dir(parsed), source);
     mf := project_config.project_load_manifest(disc);
-    if !map.get(mf, "ok") {
-        io.write_error(map.get(mf, "error") + "\n");
+    if !config_type.is_ok(mf) {
+        io.write_error(config_type.get_error(mf) + "\n");
         process.exit(1);
     }
-    if source == "" && map.get(mf, "found") && map.get(mf, "entry") != "" {
-        source = map.get(mf, "entry");
+    if source == "" && config_type.is_found(mf) && config_type.get_entry(mf) != "" {
+        source = config_type.get_entry(mf);
     }
     if source == "" {
         io.write_error(
@@ -189,8 +192,8 @@ fn main(args) {
     code_mod := compile_to_bytecode(source, mf, parsed);
     return run_vm_hosted(
         code_mod,
-        map.get(parsed, "prog_args"),
-        map.get(parsed, "gas"),
+        cli_type.get_prog_args(parsed),
+        cli_type.get_gas(parsed),
         path.normalize(source)
     );
 }

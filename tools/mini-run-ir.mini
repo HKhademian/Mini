@@ -11,6 +11,9 @@ text := import "core/text";
 mir := import "compiler/mir";
 bytecode := import "compiler/bytecode";
 vm := import "compiler/vm";
+mir_type := import "compiler/type/mir";
+vm_type := import "compiler/type/vm";
+cli_type := import "tools/type/cli";
 
 GAS_FLAG_PREFIX := "--gas=";
 EXIT_USAGE := 2;
@@ -46,30 +49,27 @@ fn parse_args(args) {
         }
         i = i + 1;
     }
-    parsed := map.new();
-    map.set(parsed, "gas", gas);
-    map.set(parsed, "prog_args", prog_args);
-    return parsed;
+    return cli_type.new_vm_run_cfg(gas, prog_args);
 }
 
 /// Read MiniIR JSON from stdin, compile to MiniCode, and execute on MiniVM.
 fn main(args) {
     parsed := parse_args(args);
     deserialized := mir.mir_deserialize(io.read_all());
-    if map.get(deserialized, "ok") != true {
-        io.write_error("mini-run-ir: " + map.get(deserialized, "error") + "\n");
+    if mir_type.is_ok(deserialized) != true {
+        io.write_error("mini-run-ir: " + mir_type.get_error(deserialized) + "\n");
         process.exit(1);
     }
-    code_mod := bytecode.minicode_compile(map.get(deserialized, "program"));
+    code_mod := bytecode.minicode_compile(mir_type.get_program(deserialized));
     vm_opts := map.new();
-    map.set(vm_opts, "gas", map.get(parsed, "gas"));
-    res := vm.minivm_run_with_options(code_mod, map.get(parsed, "prog_args"), vm_opts);
-    if map.get(res, "status") == "out_of_gas" {
-        io.write_error("mini-run-ir: " + map.get(res, "error") + "\n");
+    map.set(vm_opts, vm_type.KEY_GAS, cli_type.get_gas(parsed));
+    res := vm.minivm_run_with_options(code_mod, cli_type.get_prog_args(parsed), vm_opts);
+    if vm_type.get_status(res) == vm_type.STATUS_OUT_OF_GAS {
+        io.write_error("mini-run-ir: " + vm_type.get_error(res) + "\n");
         process.exit(EXIT_OUT_OF_GAS);
     }
-    if map.get(res, "ok") != true {
-        io.write_error("mini-run-ir: " + map.get(res, "error") + "\n");
+    if !vm_type.is_ok(res) {
+        io.write_error("mini-run-ir: " + vm_type.get_error(res) + "\n");
         process.exit(1);
     }
     return 0;

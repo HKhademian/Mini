@@ -1,0 +1,508 @@
+/// Typed record accessors, field keys, and enums for compiler CLI, REPL, and runner tools.
+/// Strictly MiniRT-only (imports core/list and core/map only) so freestanding runners can use it.
+
+list := import "core/list";
+map := import "core/map";
+
+// Compiler target & optimization mode enums
+TARGET_JS := "js";
+TARGET_C := "c";
+
+OPT_DEFAULT := "default";
+OPT_ON := "on";
+OPT_OFF := "off";
+
+PROGRAM_ONLY_AST := "ast";
+PROGRAM_ONLY_IR := "ir";
+
+// Compiler CLI & inspection config keys
+KEY_MANIFEST_LINT := "manifest_lint";
+KEY_PROGRAM := "program";
+KEY_CHECKED := "checked";
+KEY_WARN := "warn";
+KEY_AS_JSON := "as_json";
+KEY_REFERENCE := "reference";
+KEY_OPT_ENABLED := "opt_enabled";
+KEY_BINARY_OUT := "binary_out";
+KEY_STRIP_DEBUG := "strip_debug";
+KEY_NO_FUSE := "no_fuse";
+KEY_STDLIB := "stdlib";
+KEY_PROJECT_DIR := "project_dir";
+KEY_CLI_PKG_ROOTS := "cli_pkg_roots";
+KEY_CLI_LINT := "cli_lint";
+KEY_EXPORT_FNS := "export_fns";
+KEY_SOURCE_PATH := "source_path";
+KEY_TARGET_NAME := "target_name";
+KEY_EXPLICIT_TARGET := "explicit_target";
+KEY_PROGRAM_ONLY := "program_only";
+KEY_PROGRAM_ONLY_MODE := "program_only_mode";
+KEY_IS_LIBRARY := "is_library";
+KEY_OPT_MODE := "opt_mode";
+KEY_POSITIONAL := "positional";
+
+// Clean AST JSON output keys
+KEY_NODE_KIND := "node_kind";
+KEY_SCHEMA_VERSION := "ast_schema_version";
+KEY_ENTRY := "entry";
+KEY_MAIN_SOURCE := "main_source";
+KEY_HAS_SHEBANG := "has_shebang";
+KEY_ORDER := "order";
+KEY_MODULES := "modules";
+KEY_CANONICAL_PATH := "canonical_path";
+KEY_LOGICAL_PATH := "logical_path";
+KEY_IMPORTS := "imports";
+KEY_DOC := "doc";
+KEY_BODY := "body";
+
+// REPL & runner keys
+KEY_OK := "ok";
+KEY_ERROR := "error";
+KEY_MIR := "mir";
+KEY_CODE := "code";
+KEY_GAS := "gas";
+KEY_QUIET := "quiet";
+KEY_FNS := "fns";
+KEY_STMTS := "stmts";
+KEY_LAST_MIR := "last_mir";
+KEY_LAST_CODE := "last_code";
+KEY_SOURCE := "source";
+KEY_PROG_ARGS := "prog_args";
+
+// Clean AST serialization constructors
+
+/// Construct a clean serializable AST module entry.
+fn new_clean_module(canonical_path, logical_path, imports, doc, body) {
+    m := map.new();
+    map.set(m, KEY_CANONICAL_PATH, canonical_path);
+    map.set(m, KEY_LOGICAL_PATH, logical_path);
+    map.set(m, KEY_IMPORTS, imports);
+    map.set(m, KEY_DOC, doc);
+    map.set(m, KEY_BODY, body);
+    return m;
+}
+
+/// Construct a clean serializable AST program bundle.
+fn new_clean_program(node_kind, schema_version, entry, main_source, has_shebang, order, mods) {
+    out := map.new();
+    map.set(out, KEY_NODE_KIND, node_kind);
+    map.set(out, KEY_SCHEMA_VERSION, schema_version);
+    map.set(out, KEY_ENTRY, entry);
+    map.set(out, KEY_MAIN_SOURCE, main_source);
+    map.set(out, KEY_HAS_SHEBANG, has_shebang);
+    map.set(out, KEY_ORDER, order);
+    map.set(out, KEY_MODULES, mods);
+    return out;
+}
+
+// Compiler CLI constructors & accessors
+
+/// Construct a loaded+checked program bundle {program, checked}.
+fn new_check_bundle(program, checked) {
+    res := map.new();
+    map.set(res, KEY_PROGRAM, program);
+    map.set(res, KEY_CHECKED, checked);
+    return res;
+}
+
+/// Construct an inspection CLI configuration with defaults.
+fn new_inspect_cfg(opt_enabled) {
+    cfg := map.new();
+    map.set(cfg, KEY_WARN, true);
+    map.set(cfg, KEY_AS_JSON, false);
+    map.set(cfg, KEY_REFERENCE, false);
+    map.set(cfg, KEY_OPT_ENABLED, opt_enabled);
+    map.set(cfg, KEY_BINARY_OUT, "");
+    map.set(cfg, KEY_STRIP_DEBUG, false);
+    map.set(cfg, KEY_NO_FUSE, false);
+    map.set(cfg, KEY_STDLIB, "");
+    map.set(cfg, KEY_PROJECT_DIR, "");
+    map.set(cfg, KEY_CLI_PKG_ROOTS, map.new());
+    map.set(cfg, KEY_CLI_LINT, map.new());
+    map.set(cfg, KEY_EXPORT_FNS, list.new());
+    map.set(cfg, KEY_SOURCE_PATH, "");
+    return cfg;
+}
+
+/// Construct a compile CLI configuration with defaults.
+fn new_compile_cfg(default_target) {
+    cfg := map.new();
+    map.set(cfg, KEY_TARGET_NAME, default_target);
+    map.set(cfg, KEY_EXPLICIT_TARGET, false);
+    map.set(cfg, KEY_REFERENCE, false);
+    map.set(cfg, KEY_PROGRAM_ONLY, false);
+    map.set(cfg, KEY_PROGRAM_ONLY_MODE, "");
+    map.set(cfg, KEY_IS_LIBRARY, false);
+    map.set(cfg, KEY_OPT_MODE, OPT_DEFAULT);
+    map.set(cfg, KEY_STDLIB, "");
+    map.set(cfg, KEY_PROJECT_DIR, "");
+    map.set(cfg, KEY_EXPORT_FNS, list.new());
+    map.set(cfg, KEY_CLI_PKG_ROOTS, map.new());
+    map.set(cfg, KEY_CLI_LINT, map.new());
+    map.set(cfg, KEY_POSITIONAL, list.new());
+    return cfg;
+}
+
+/// Return the manifest_lint map stored on loader options.
+fn get_manifest_lint(opts) {
+    return map.get(opts, KEY_MANIFEST_LINT);
+}
+
+/// Attach a manifest_lint map onto loader options.
+fn set_manifest_lint(opts, lint) {
+    map.set(opts, KEY_MANIFEST_LINT, lint);
+    return opts;
+}
+
+/// Return the Program from a check bundle.
+fn get_program(bundle) {
+    return map.get(bundle, KEY_PROGRAM);
+}
+
+/// Return the CheckedProgram from a check bundle.
+fn get_checked(bundle) {
+    return map.get(bundle, KEY_CHECKED);
+}
+
+/// Return `warn` on an inspect cfg.
+fn is_warn(cfg) {
+    return map.get(cfg, KEY_WARN);
+}
+
+/// Return `as_json` on an inspect cfg.
+fn is_as_json(cfg) {
+    return map.get(cfg, KEY_AS_JSON);
+}
+
+/// Set `as_json` on an inspect cfg.
+fn set_as_json(cfg, flag) {
+    map.set(cfg, KEY_AS_JSON, flag);
+    return cfg;
+}
+
+/// Return `reference` on an inspect or compile cfg.
+fn is_reference(cfg) {
+    return map.get(cfg, KEY_REFERENCE);
+}
+
+/// Set `reference` on an inspect or compile cfg.
+fn set_reference(cfg, flag) {
+    map.set(cfg, KEY_REFERENCE, flag);
+    return cfg;
+}
+
+/// Return `opt_enabled` on an inspect cfg.
+fn is_opt_enabled(cfg) {
+    return map.get(cfg, KEY_OPT_ENABLED);
+}
+
+/// Set `opt_enabled` on an inspect cfg.
+fn set_opt_enabled(cfg, flag) {
+    map.set(cfg, KEY_OPT_ENABLED, flag);
+    return cfg;
+}
+
+/// Return `binary_out` path on an inspect cfg.
+fn get_binary_out(cfg) {
+    return map.get(cfg, KEY_BINARY_OUT);
+}
+
+/// Set `binary_out` path on an inspect cfg.
+fn set_binary_out(cfg, out_path) {
+    map.set(cfg, KEY_BINARY_OUT, out_path);
+    return cfg;
+}
+
+/// Return `strip_debug` flag on an inspect cfg.
+fn is_strip_debug(cfg) {
+    return map.get(cfg, KEY_STRIP_DEBUG);
+}
+
+/// Set `strip_debug` flag on an inspect cfg.
+fn set_strip_debug(cfg, flag) {
+    map.set(cfg, KEY_STRIP_DEBUG, flag);
+    return cfg;
+}
+
+/// Return `no_fuse` flag on an inspect cfg.
+fn is_no_fuse(cfg) {
+    return map.get(cfg, KEY_NO_FUSE);
+}
+
+/// Set `no_fuse` flag on an inspect cfg.
+fn set_no_fuse(cfg, flag) {
+    map.set(cfg, KEY_NO_FUSE, flag);
+    return cfg;
+}
+
+/// Return `stdlib` override path on CLI cfg.
+fn get_stdlib(cfg) {
+    return map.get(cfg, KEY_STDLIB);
+}
+
+/// Set `stdlib` override path on CLI cfg.
+fn set_stdlib(cfg, stdlib_dir) {
+    map.set(cfg, KEY_STDLIB, stdlib_dir);
+    return cfg;
+}
+
+/// Return `project_dir` override path on CLI cfg.
+fn get_project_dir(cfg) {
+    return map.get(cfg, KEY_PROJECT_DIR);
+}
+
+/// Set `project_dir` override path on CLI cfg.
+fn set_project_dir(cfg, dir) {
+    map.set(cfg, KEY_PROJECT_DIR, dir);
+    return cfg;
+}
+
+/// Return `cli_pkg_roots` map on CLI cfg.
+fn get_cli_pkg_roots(cfg) {
+    return map.get(cfg, KEY_CLI_PKG_ROOTS);
+}
+
+/// Return `cli_lint` map on CLI cfg.
+fn get_cli_lint(cfg) {
+    return map.get(cfg, KEY_CLI_LINT);
+}
+
+/// Return `export_fns` list on CLI cfg.
+fn get_export_fns(cfg) {
+    return map.get(cfg, KEY_EXPORT_FNS);
+}
+
+/// Return `source_path` on an inspect cfg.
+fn get_source_path(cfg) {
+    return map.get(cfg, KEY_SOURCE_PATH);
+}
+
+/// Set `source_path` on an inspect cfg.
+fn set_source_path(cfg, source_path) {
+    map.set(cfg, KEY_SOURCE_PATH, source_path);
+    return cfg;
+}
+
+/// Return `target_name` on a compile cfg.
+fn get_target_name(cfg) {
+    return map.get(cfg, KEY_TARGET_NAME);
+}
+
+/// Set `target_name` on a compile cfg.
+fn set_target_name(cfg, target_name) {
+    map.set(cfg, KEY_TARGET_NAME, target_name);
+    return cfg;
+}
+
+/// Return `explicit_target` flag on a compile cfg.
+fn is_explicit_target(cfg) {
+    return map.get(cfg, KEY_EXPLICIT_TARGET);
+}
+
+/// Set `explicit_target` flag on a compile cfg.
+fn set_explicit_target(cfg, flag) {
+    map.set(cfg, KEY_EXPLICIT_TARGET, flag);
+    return cfg;
+}
+
+/// Return `program_only` flag on a compile cfg.
+fn is_program_only(cfg) {
+    return map.get(cfg, KEY_PROGRAM_ONLY);
+}
+
+/// Set `program_only` flag on a compile cfg.
+fn set_program_only(cfg, flag) {
+    map.set(cfg, KEY_PROGRAM_ONLY, flag);
+    return cfg;
+}
+
+/// Return `program_only_mode` ("ast" or "ir") on a compile cfg.
+fn get_program_only_mode(cfg) {
+    return map.get(cfg, KEY_PROGRAM_ONLY_MODE);
+}
+
+/// Set `program_only_mode` on a compile cfg.
+fn set_program_only_mode(cfg, mode) {
+    map.set(cfg, KEY_PROGRAM_ONLY_MODE, mode);
+    return cfg;
+}
+
+/// Return `is_library` flag on a compile cfg.
+fn is_library(cfg) {
+    return map.get(cfg, KEY_IS_LIBRARY);
+}
+
+/// Set `is_library` flag on a compile cfg.
+fn set_is_library(cfg, flag) {
+    map.set(cfg, KEY_IS_LIBRARY, flag);
+    return cfg;
+}
+
+/// Return `opt_mode` ("default", "on", or "off") on a compile cfg.
+fn get_opt_mode(cfg) {
+    return map.get(cfg, KEY_OPT_MODE);
+}
+
+/// Set `opt_mode` on a compile cfg.
+fn set_opt_mode(cfg, mode) {
+    map.set(cfg, KEY_OPT_MODE, mode);
+    return cfg;
+}
+
+/// Return `positional` arguments list on a compile cfg.
+fn get_positional(cfg) {
+    return map.get(cfg, KEY_POSITIONAL);
+}
+
+// REPL constructors & accessors
+
+/// Construct a successful REPL compilation result {ok: true, mir, code}.
+fn new_repl_compiled_ok(mir_prog, code_mod) {
+    out := map.new();
+    map.set(out, KEY_OK, true);
+    map.set(out, KEY_MIR, mir_prog);
+    map.set(out, KEY_CODE, code_mod);
+    return out;
+}
+
+/// Construct a failed REPL compilation result {ok: false, error}.
+fn new_repl_compiled_err(err) {
+    out := map.new();
+    map.set(out, KEY_OK, false);
+    map.set(out, KEY_ERROR, err);
+    return out;
+}
+
+/// Construct parsed REPL CLI options {gas, quiet}.
+fn new_repl_cfg(gas, quiet) {
+    cfg := map.new();
+    map.set(cfg, KEY_GAS, gas);
+    map.set(cfg, KEY_QUIET, quiet);
+    return cfg;
+}
+
+/// Construct a fresh REPL session state with the given gas budget.
+fn new_repl_state(gas) {
+    state := map.new();
+    map.set(state, KEY_IMPORTS, list.new());
+    map.set(state, KEY_FNS, list.new());
+    map.set(state, KEY_STMTS, list.new());
+    map.set(state, KEY_LAST_MIR, 0);
+    map.set(state, KEY_LAST_CODE, 0);
+    map.set(state, KEY_GAS, gas);
+    return state;
+}
+
+/// Reset REPL session definitions and cached MIR/bytecode artifacts.
+fn reset_repl_state(state) {
+    map.set(state, KEY_IMPORTS, list.new());
+    map.set(state, KEY_FNS, list.new());
+    map.set(state, KEY_STMTS, list.new());
+    map.set(state, KEY_LAST_MIR, 0);
+    map.set(state, KEY_LAST_CODE, 0);
+    return state;
+}
+
+/// Return whether a REPL compile result succeeded.
+fn is_ok(rec) {
+    return map.get(rec, KEY_OK) == true;
+}
+
+/// Return the error message on a failed REPL compile result.
+fn get_error(rec) {
+    return map.get(rec, KEY_ERROR);
+}
+
+/// Return the compiled MiniIR on a REPL compile result.
+fn get_mir(rec) {
+    return map.get(rec, KEY_MIR);
+}
+
+/// Return the compiled MiniCode on a REPL compile result.
+fn get_code(rec) {
+    return map.get(rec, KEY_CODE);
+}
+
+/// Return the gas budget on a REPL/runner config or REPL state.
+fn get_gas(rec) {
+    return map.get(rec, KEY_GAS);
+}
+
+/// Set the gas budget on a REPL state.
+fn set_gas(state, gas) {
+    map.set(state, KEY_GAS, gas);
+    return state;
+}
+
+/// Return whether REPL quiet mode is enabled.
+fn is_quiet(cfg) {
+    return map.get(cfg, KEY_QUIET);
+}
+
+/// Return accumulated import statements on a REPL state.
+fn get_imports(state) {
+    return map.get(state, KEY_IMPORTS);
+}
+
+/// Return accumulated function declarations on a REPL state.
+fn get_fns(state) {
+    return map.get(state, KEY_FNS);
+}
+
+/// Return accumulated stateful statements on a REPL state.
+fn get_stmts(state) {
+    return map.get(state, KEY_STMTS);
+}
+
+/// Return the last evaluated MiniIR program on a REPL state.
+fn get_last_mir(state) {
+    return map.get(state, KEY_LAST_MIR);
+}
+
+/// Set the last evaluated MiniIR program on a REPL state.
+fn set_last_mir(state, mir_prog) {
+    map.set(state, KEY_LAST_MIR, mir_prog);
+    return state;
+}
+
+/// Return the last evaluated MiniCode module on a REPL state.
+fn get_last_code(state) {
+    return map.get(state, KEY_LAST_CODE);
+}
+
+/// Set the last evaluated MiniCode module on a REPL state.
+fn set_last_code(state, code_mod) {
+    map.set(state, KEY_LAST_CODE, code_mod);
+    return state;
+}
+
+// Runner CLI constructors & accessors
+
+/// Construct parsed `mini-run` CLI options.
+fn new_run_cfg(gas, stdlib, project_dir, cli_pkg_roots, source, prog_args) {
+    parsed := map.new();
+    map.set(parsed, KEY_GAS, gas);
+    map.set(parsed, KEY_STDLIB, stdlib);
+    map.set(parsed, KEY_PROJECT_DIR, project_dir);
+    map.set(parsed, KEY_CLI_PKG_ROOTS, cli_pkg_roots);
+    map.set(parsed, KEY_SOURCE, source);
+    map.set(parsed, KEY_PROG_ARGS, prog_args);
+    return parsed;
+}
+
+/// Construct parsed `mini-run-ir` / `mini-run-vm` CLI options.
+fn new_vm_run_cfg(gas, prog_args) {
+    parsed := map.new();
+    map.set(parsed, KEY_GAS, gas);
+    map.set(parsed, KEY_PROG_ARGS, prog_args);
+    return parsed;
+}
+
+/// Return the source file path on a `mini-run` config.
+fn get_source(cfg) {
+    return map.get(cfg, KEY_SOURCE);
+}
+
+/// Return the forwarded program arguments list on a runner config.
+fn get_prog_args(cfg) {
+    return map.get(cfg, KEY_PROG_ARGS);
+}
