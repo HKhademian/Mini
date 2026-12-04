@@ -1,93 +1,167 @@
 # Getting started
 
-mini ships as a source distribution that runs on Node without installed
-packages. You need Node.js 22.18.0 or newer (`node -v`); see
-[runtime requirements](runtime.md).
+This guide takes you from zero to running, testing, formatting, and compiling
+mini programs in five minutes.
 
-## Get a distribution
+---
 
-Download `minilang-TAG.tar.gz` from a release, or build a local snapshot with
-`./bin/mini release dist/release` in a checkout. Extract it into an empty
-directory:
+## 1. Install mini
+
+You can run mini from a git checkout (Node.js 22.18.0 or newer; zero `npm`
+packages required) or from a release archive.
+
+### Option A: From a git checkout
 
 ```text
-mkdir mini
-tar -xzf minilang-TAG.tar.gz -C mini
-cd mini
+git clone <repository-url>
+cd Mini
+./bin/bootstrap
+./bin/mini --version
 ```
 
-The archive root is the distribution: `bin/`, `dist/`, `docs/`, `libs/`, and
-`tools/` sit at the top level. Do not extract over an existing checkout.
+### Option B: From a release archive
 
-## Verify the download
-
-The release places `SHA256SUMS` beside the archive. From the directory that
-contains the downloaded files:
+Download `minilang-TAG.tar.gz` and `SHA256SUMS` from a release, verify the
+checksums, and extract into an empty directory:
 
 ```text
 sha256sum -c SHA256SUMS       # Linux
 shasum -a 256 -c SHA256SUMS   # macOS
-```
 
-Every listed asset must report `OK` before you extract it.
-
-## Check the install
-
-```text
+mkdir mini && tar -xzf minilang-TAG.tar.gz -C mini
+cd mini
 ./bin/mini --version
 ./bin/mini check --docs
 ```
 
-`check --docs` validates versions, documentation, cases, and the bootstrap
-without `npm install`. It prints nothing per file and ends with
-`Repository checks and bootstrap fixed point passed.`
+`check --docs` validates versions, documentation, `mini://` links, cases, and
+the bootstrap fixed point without installing any npm packages.
 
-## First program
+### Option C: Zero-Node native C11 CLI bundle
+
+If you have a C11 compiler (`cc`, `clang`, or `gcc`), you can compile mini's
+developer toolchain into a relocatable native bundle that requires **no
+Node.js at runtime**:
+
+```text
+./bin/mini build --native --out dist/native
+./dist/native/bin/mini --version
+```
+
+Put `dist/native/bin` (or `Mini/bin`) on your `PATH` so you can run `mini` from
+any folder.
+
+---
+
+## 2. Run a single file (no manifest required)
 
 Create `hello.mini`:
 
 ```mini
+import "core/io";
+
 /// Return a greeting line.
 fn greeting(name) {
     return "hello, " + name + "\n";
 }
+
 io_write(greeting("mini"));
 ```
 
-Then check and run it:
+Check, format, and run it:
 
 ```text
-./bin/mini check hello.mini
-./bin/mini run hello.mini
+mini check hello.mini
+mini fmt --write hello.mini
+mini run hello.mini
 ```
 
-`check` prints nothing and exits 0 for valid source; `run` prints:
+Output:
 
 ```text
 hello, mini
 ```
 
-`mini run` compiles to a temporary module and executes it with Node, forwarding
-program arguments and standard streams.
+`mini run` compiles and executes `hello.mini` in-process on `MiniVM` (with full
+file, path, and process support) and accepts an optional instruction budget
+(`mini run --gas 50000 hello.mini`).
 
-## Compile it
+---
+
+## 3. Create a standalone project (`mini new`)
+
+For multi-file projects anywhere on disk, scaffold a `mini.json` workspace:
 
 ```text
-./bin/mini compile hello.mini
-node hello.mini.js
+mini new demo
+cd demo
+mini check
+mini test
+mini run
 ```
 
-`compile` writes `hello.mini.js` by default; an explicit output path overrides
-it. The result is plain JavaScript, not TypeScript. Generated `.mini.js` files
-are ignored by Git.
+`mini new demo` creates:
+
+```text
+demo/
+  mini.json           # project manifest (entry, libs, packages, target)
+  src/main.mini       # entry point
+  test/main.test.mini # runnable project test
+```
+
+---
+
+## 4. Explore interactively (`mini repl`, `mini doc`, `mini help`)
+
+- **Interactive bytecode REPL:**
+  ```text
+  mini repl
+  ```
+  Define bindings and functions across lines, or use `:ir`, `:code`, `:gas N`,
+  `:reset`, and `:quit`.
+- **Browse standard library reference docs:**
+  ```text
+  mini doc                  # list core, util, and extra modules
+  mini doc core/list        # show module doc and every declaration
+  mini doc list_join        # look up one symbol's signature and doc block
+  ```
+- **Offline topic help:**
+  ```text
+  mini help                 # list commands and docs/*.md guides
+  mini help compile         # CLI command help
+  mini help beginners-guide # doc guide overview and sections
+  ```
+
+---
+
+## 5. Compile to JavaScript, C11, or `.mico` bytecode
+
+```text
+# Readable JavaScript ES module
+mini compile hello.mini
+node hello.mini.js
+
+# Standalone native C11 executable
+mini compile --target c hello.mini hello.c
+cc -std=c11 -O3 hello.c -o hello
+./hello
+
+# Compact portable .mico bytecode executed on Tier 3 mini-run-vm
+mini compile --dump-code --binary hello.mico hello.mini
+mini run --vm < hello.mico
+```
+
+---
 
 ## Next steps
 
-- Read [why mini exists](why-mini.md) before choosing it as a foundation.
-- Browse [samples](../samples/README.md) and the [language draft](language.md).
-- To grow your own language, follow [language evolution](evolving-language.md).
-- For repository work, install the locked development dependencies and rebuild
-  the generated tools:
+- Follow the [Beginner's guide](beginners-guide.md) to learn mini's syntax,
+  data structures, modules, and error rules step by step.
+- Browse task recipes in the [How-to cookbook](how-to.md) (multi-file
+  projects, native C11 builds, multi-instance `libminivm` C embedding, LSP).
+- Explore [samples](../samples/README.md) or try mini in the browser Playground.
+- To contribute to mini itself, install locked dev dependencies and run the
+  repository suite:
 
   ```text
   npm ci
@@ -96,6 +170,5 @@ are ignored by Git.
   ./bin/mini test
   ```
 
-`dist/` and generated `bin/` commands are ignored by Git; [bin/bootstrap](../bin/bootstrap)
-is the only tracked executable under `bin/`. See [contributing](../CONTRIBUTING.md)
-and [releases](releases.md).
+See [contributing](../CONTRIBUTING.md), [tooling](tooling.md), and
+[releases](releases.md).

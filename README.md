@@ -2,15 +2,19 @@
 
 Build your own language from a working, self-hosted compiler.
 
-mini is a small language and compiler foundation for people who want to shape a
-language around their own needs. Its compiler is written in mini, compiles to
-readable JavaScript, and verifies that it can rebuild itself after changes.
+mini is a small language, compiler, and portable runtime foundation for people
+who want to shape a language around their own needs. Its compiler is written in
+mini, targets readable JavaScript, freestanding C11, and a compact stack
+bytecode VM (`MiniVM`), and verifies that it can rebuild itself cleanly across
+both JS and native `-O3` C11 fixed points.
 
 ## Try it
 
-The browser playground is published through GitHub Pages for this repository. It lets you edit and run mini programs without installing anything.
+The browser playground is published through GitHub Pages for this repository. It
+lets you edit, format, run, inspect IR/bytecode, step with breakpoints, and
+download `.mico` payloads without installing anything.
 
-To run mini locally, use Node.js 22.18.0 or newer:
+To run mini locally (Node.js 22.18.0 or newer; zero npm packages needed to run):
 
 ```text
 git clone <repository-url>
@@ -19,48 +23,72 @@ cd Mini
 ./bin/mini run samples/lists/list-join.mini
 ```
 
-The sample builds a list and prints `one | two | three`. The compiler and
-runtime use Node's built-in modules; no packages are needed to run the generated
-tools.
+Or scaffold a standalone project anywhere on disk:
+
+```text
+./bin/mini new demo
+cd demo
+../Mini/bin/mini run
+../Mini/bin/mini test
+```
+
+You can also build a **zero-Node native C11 CLI bundle** (`./bin/mini build --native --out dist/native`)
+that runs the full developer workflow with only a C compiler and no Node.js.
 
 ## What you get
 
-- A self-hosted compiler written in mini with a shared **MiniIR** and **MiniCode**
-  (`MICO` v1) bytecode pipeline targeting readable JavaScript, freestanding C11
-  (`MiniRT`), and a 3-tier portable VM (`MiniVM`).
-- A command-line tool (`./bin/mini`) to check, format, compile, inspect IR/bytecode,
-  run, and test programs.
-- A browser playground with an in-browser VFS, live Output Inspector (Tokens, AST,
-  MiniIR, MiniCode, JS, C11, C Header), canvas/audio runner, and stateless `#share=` links.
-- Dual JS and native C11 (`-O3`) fixed-point bootstrap verification.
-- A focused language with functions, control flow, text, lists, maps, and JSON.
+- **Self-hosted 3-backend compiler:** Shared typed `MiniAST`, `MiniModules`
+  (multi-root `mini.json` + early-cutoff AST cache), `MiniIR` optimizer, and
+  **MiniCode (`MICO` v2)** bytecode (optional debug line tables + 5 jump-safe
+  superinstructions) targeting readable JavaScript, freestanding C11 (`MiniRT`),
+  and a 3-tier portable VM (`mini-run`, `mini-run-ir`, `mini-run-vm`).
+- **Multi-instance zero-global C11 embedding (`libminivm`):** Freestanding
+  `--target c --library --export-fn` + single-header [embed/minivm.h](embed/minivm.h)
+  for embedding arbitrarily many isolated MiniVM contexts in game loops,
+  plugins, or `wasm32` hosts with custom C callbacks (`host_ext_call`), gas
+  preemption, and zero-leak arena reset.
+- **Unified `mini` CLI router:** `mini new`, `mini run [--ir | --vm] [--gas N]`,
+  `mini repl`, `mini check`, `mini fmt`, `mini test`, `mini compile`,
+  `mini doc`, `mini help`, `mini lsp`, and `mini build --native`.
+- **Multi-file LSP & VS Code support:** Cross-file hover, go-to-definition,
+  `import "..."` jump-to-file, `documentSymbol`, `references`, live unsaved
+  buffer VFS, and canonical formatting.
+- **Online Playground:** Client-side compiler, formatter, live Output Inspector
+  (JS, C11, MiniIR, MiniCode v2 with click-to-toggle breakpoints, source-line
+  sync, and Download `.mico`), Canvas/Audio runner, and stateless `#share=` URLs.
+- **Focused language:** Functions, control flow, pass-by-sharing collections
+  (lists and maps), Unicode scalar text, safe-integer math, JSON, and zero `null`.
 
-mini is alpha software, intended as a foundation to extend rather than a
-general-purpose application language. Read [why mini](docs/why-mini.md) for its
-goals and tradeoffs.
+mini is alpha software, intended as a clean foundation to use or extend. Read
+[why mini](docs/why-mini.md) for its goals and tradeoffs.
 
 ## Learn more
 
-- [Getting started](docs/getting-started.md): install a release and run a program.
-- [Language draft](docs/language.md): current syntax and built-in contracts.
-- [Samples](samples/README.md): small programs with expected results.
+### Start here
+- [Getting started](docs/getting-started.md): install, scaffold a project, run, compile to C11, or build a zero-Node native CLI.
+- [Beginner's guide](docs/beginners-guide.md): learn mini step by step with runnable examples.
+- [How-to cookbook](docs/how-to.md): task-focused recipes for projects, C11 builds, `libminivm` embedding, debugging, and LSP.
+- [Samples](samples/README.md): curated runnable programs and interactive canvas/audio games.
+
+### Language & tooling reference
+- [Language specification](docs/language.md): normative syntax, operators, and built-in contracts.
+- [Parameter passing](docs/parameter-passing.md): accepted call-by-sharing contract across JS, C11, and MiniVM.
+- [Common functions](docs/functions.md): standard library organization (`libs/core`, `libs/util`, `libs/extra`) and `mini doc`.
+- [Tooling guide](docs/tooling.md): complete CLI architecture, router design, `tools/` vs. `tools/dev/` inventory, formatter, `mini doc`, `mini help`, native CLI, and LSP.
+- [VS Code support](editors/vscode/README.md): syntax highlighting and language server setup.
+
+### Compiler, VM & embedding
 - [Growing a language](docs/evolving-language.md): add features while preserving self-hosting.
-- [Compiler reference](docs/compiler.md): compiler commands, flags, and backends.
-- [MiniIR and MiniCode bytecode](docs/mir-and-bytecode.md): shared IR, `MICO` v1
-  bytecode format, 23-opcode ISA, and `--dump-ir`/`--dump-code` inspection.
-- [Portable VM and C11 embedding](docs/portable-vm-and-embedding.md): freestanding
-  `MiniRT`, 3-tier VM (`MiniEval` / `MiniIR Runner` / `MiniVM`), `--library` C embedding,
-  and Lua-like scripting companions.
-- [C target and embedding design](docs/c-target-and-embedding.md): C11 target scope,
-  ownership model, and embedding boundaries.
-- [Website, linkage, and Playground](docs/website-and-linkage.md): canonical
-  `mini://` URIs, offline verification, Mini Markdown renderer, and `#share=` URLs.
-- [Benchmarks](docs/benchmarks.md): C11 vs. Node V8, 3-tier VM sizes, tooling timings,
-  and JS runtime/application suites.
-- [Bootstrap](docs/bootstrap.md): JS and native C11 fixed-point verification.
-- [Tooling](docs/tooling.md): CLI, formatter, language server, and version registry.
-- [Releases](docs/releases.md): artifacts and verification.
-- [VS Code support](editors/vscode/README.md): syntax support and language server.
+- [Compiler reference](docs/compiler.md): compiler pipeline, commands, flags, and backends.
+- [MiniIR and MiniCode bytecode](docs/mir-and-bytecode.md): structured IR, optimizer, `MICO` v2 format, debug lines, and superinstructions.
+- [Portable VM and C11 embedding](docs/portable-vm-and-embedding.md): freestanding `MiniRT`, 3-tier runners, and multi-instance `libminivm`.
+- [C target and embedding design](docs/c-target-and-embedding.md): C11 target scope, memory ownership, and freestanding layers.
+- [Website, linkage, and Playground](docs/website-and-linkage.md): canonical `mini://` URIs, offline verification, Mini Markdown renderer, and `#share=` URLs.
+
+### Verification, benchmarks & releases
+- [Bootstrap](docs/bootstrap.md): dual JS and native `-O3` C11 fixed-point verification.
+- [Benchmarks](docs/benchmarks.md): C11 vs. Node V8, MiniVM superinstructions, native CLI startup, and LSP timings.
+- [Releases](docs/releases.md): release artifacts, checksums, and verification.
 
 For repository development, see [contributing](CONTRIBUTING.md). mini is
 licensed under [Apache-2.0](LICENSE).
