@@ -92,6 +92,64 @@ fn emit_c_host_runtime_after_context_add(name, definition) {
     return 0;
 }
 
+/// Return whether a context-dependent late runtime fragment is required by used_hosts.
+fn emit_c_late_runtime_needed(name, used_hosts) {
+    if name == "list" || name == "map" {
+        return true;
+    }
+    if name == "process_spawn" {
+        return map_has(used_hosts, "process_spawn");
+    }
+    if name == "process_script_path" {
+        return map_has(used_hosts, "process_script_path") || map_has(used_hosts, "process_executable_path");
+    }
+    if name == "display" {
+        return map_has(used_hosts, "list_to_text") || map_has(used_hosts, "value_join");
+    }
+    if name == "text_scalar_extract" {
+        return map_has(used_hosts, "text_get") || map_has(used_hosts, "text_to_code")
+            || map_has(used_hosts, "text_slice") || map_has(used_hosts, "text_find")
+            || map_has(used_hosts, "text_find_from");
+    }
+    if name == "text_scalar_slice" {
+        return map_has(used_hosts, "text_get") || map_has(used_hosts, "text_slice");
+    }
+    if name == "text_find_impl" {
+        return map_has(used_hosts, "text_find") || map_has(used_hosts, "text_find_from");
+    }
+    if name == "file_path_helper" {
+        return map_has(used_hosts, "file_read") || map_has(used_hosts, "file_write")
+            || map_has(used_hosts, "file_read_bytes") || map_has(used_hosts, "file_write_bytes");
+    }
+    if name == "path_string_helper" {
+        return map_has(used_hosts, "directory_create") || map_has(used_hosts, "directory_list")
+            || map_has(used_hosts, "path_copy") || map_has(used_hosts, "path_is_directory")
+            || map_has(used_hosts, "path_is_exists") || map_has(used_hosts, "path_is_file")
+            || map_has(used_hosts, "path_remove") || map_has(used_hosts, "path_temp_directory");
+    }
+    if name == "path_dir_make" {
+        return map_has(used_hosts, "directory_create") || map_has(used_hosts, "path_copy");
+    }
+    if name == "path_join_helper" {
+        return map_has(used_hosts, "path_copy") || map_has(used_hosts, "path_remove");
+    }
+    return true;
+}
+
+/// Return registered context-dependent host runtime fragments filtered to used_hosts.
+fn emit_c_host_runtime_after_context_definitions_for(used_hosts) {
+    output := list_new();
+    position := 0;
+    while position < list_length(c_host_late_runtime_names) {
+        name := list_get(c_host_late_runtime_names, position);
+        if emit_c_late_runtime_needed(name, used_hosts) {
+            list_set(output, list_length(output), map_get(c_host_late_runtime_definitions, name));
+        }
+        position = position + 1;
+    }
+    return output;
+}
+
 /// Return registered context-dependent host runtime fragments.
 fn emit_c_host_runtime_after_context_definitions() {
     output := list_new();
@@ -132,6 +190,20 @@ fn emit_c_host_includes() {
     position := 0;
     while position < list_length(c_host_include_names) {
         list_set(output, list_length(output), "#include <" + list_get(c_host_include_names, position) + ">");
+        position = position + 1;
+    }
+    return output;
+}
+
+/// Return registered C implementation definitions filtered to used_hosts.
+fn emit_c_host_function_definitions_for(used_hosts) {
+    output := list_new();
+    position := 0;
+    while position < list_length(c_host_function_names) {
+        name := list_get(c_host_function_names, position);
+        if map_has(used_hosts, name) {
+            list_set(output, list_length(output), map_get(c_host_function_definitions, name));
+        }
         position = position + 1;
     }
     return output;

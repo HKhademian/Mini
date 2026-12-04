@@ -871,6 +871,9 @@ fn emit_c_expr(ctx, expr, dest, depth, out) {
         args := map_get(expr, "args");
         supplied := list_length(args);
         call_count := supplied;
+        if map_get(expr, "is_host") || emit_c_host_function_exists(callee) {
+            map_set(map_get(ctx, "used_hosts"), callee, true);
+        }
         if map_get(expr, "is_host") {
             host_arities := map_get(ctx, "host_arities");
             if map_has(host_arities, callee) {
@@ -1024,6 +1027,7 @@ fn emit_c_from_mir(mir_program, header_name, options) {
     map_set(ctx, "is_init", false);
     map_set(ctx, "pool_map", map_new());
     map_set(ctx, "pool_bytes", list_new());
+    map_set(ctx, "used_hosts", map_new());
 
     global_decls := list_new();
     i = 0;
@@ -1129,8 +1133,9 @@ fn emit_c_from_mir(mir_program, header_name, options) {
     emit_c_collect_lines(lines, global_decls);
     emit_c_collect_lines(lines, "};");
     list_push_back(lines, "");
-    emit_c_collect_fragments(lines, emit_c_host_runtime_after_context_definitions());
-    emit_c_collect_fragments(lines, emit_c_host_function_definitions());
+    used_hosts := map_get(ctx, "used_hosts");
+    emit_c_collect_fragments(lines, emit_c_host_runtime_after_context_definitions_for(used_hosts));
+    emit_c_collect_fragments(lines, emit_c_host_function_definitions_for(used_hosts));
     emit_c_collect_lines(lines, emit_c_string_pool_lines(map_get(ctx, "pool_bytes")));
     emit_c_collect_lines(lines, prototypes);
     list_push_back(lines, "");
@@ -1189,6 +1194,10 @@ fn emit_c_from_mir(mir_program, header_name, options) {
     emit_c_collect_lines(
         lines,
         "    (void)MINI_ID(i64_to_str); (void)MINI_ID(str_to_i64); (void)MINI_ID(str_pool); (void)mini_host_write; (void)mini_host_read; (void)mini_host_exit; (void)mini_host_mem_grow;"
+    );
+    emit_c_collect_lines(
+        lines,
+        "    (void)MINI_ID(io_write); (void)MINI_ID(io_write_error); (void)MINI_ID(text_scalar_length); (void)MINI_ID(map_new); (void)MINI_ID(map_set_value); (void)MINI_ID(map_get_value); (void)MINI_ID(map_has_value); (void)MINI_ID(map_delete_value); (void)MINI_ID(map_keys_value);"
     );
     emit_c_collect_lines(lines, init_calls);
     emit_c_collect_lines(lines, "#if !defined(MINI_FREESTANDING)");
