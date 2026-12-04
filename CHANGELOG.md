@@ -2,34 +2,13 @@
 
 ## mini 0.4.0-alpha.1 / group 0.7.0
 
-- Ship the staged self-hosted v2 compiler pipeline (`compiler 0.6.0-alpha.1`,
-  `bootstrap 0.4.0-alpha.1`, `ast 0.2.0-alpha.1`) with MiniIR lowering,
-  constant-folding and dead-code optimization passes, MiniCode (`MICO` v2)
-  bytecode with debug line tables and jump-safe superinstructions, and a
-  3-tier portable VM architecture.
-- Deliver the zero-global multi-instance freestanding C11 embedding library
-  `libminivm` (`embed/minivm.h` and `embed/libminivm.mini`) with host
-  extension calls, SSO strings, SWAR text operations, demand-driven MiniRT
-  code emission, and strict GCC/Clang `_FORTIFY_SOURCE=3` compatibility.
-- Finalize the `language 0.6.0-alpha.1` pass-by-sharing semantics contract
-  with zero pending test cases and add `#intrinsic` function declarations.
-- Expand the unified CLI (`cli 0.2.0-alpha.1`) with standalone `mini.json`
-  projects (`mini new`, `mini run`, `mini build`, `mini test`), zero-Node
-  native executable builds (`mini build --native`), unified execution
-  engines (`mini-run`, `mini-run-ir`, `mini-run-vm`), interactive `mini repl`,
-  module documentation (`mini doc`), offline help (`mini help`), and
-  `mini lsp`.
-- Upgrade the language server (`lsp 0.2.0-alpha.1`) with an early-cutoff AST
-  cache, workspace `rootUri` resolution, live virtual filesystem edits,
-  cross-file hover and go-to-definition, `import` path jumps,
-  `documentSymbol`, and `references`.
-- Improve repository tooling (`check 0.1.0-alpha.14`, `format 0.1.0-alpha.10`,
-  `test 0.1.0-alpha.11`, `verify 0.1.0-alpha.11`, `release 0.1.0-alpha.9`)
-  with in-process v2 formatting, canonical `mini://` link checks, bounded
-  heavy-test concurrency, and deduplicated release verification.
-- Overhaul documentation and web experience with a beginner's guide, task
-  how-to guide, quick reference, complete tool inventory, curated sample
-  tracks, a 5-track docs portal, and browser Playground bytecode debugging.
+- **Staged Compiler, MiniIR & Portable VM** — Self-hosted v2 pipeline (`compiler 0.6.0-alpha.1`, `bootstrap 0.4.0-alpha.1`, `ast 0.2.0-alpha.1`) with MiniIR lowering and optimization passes, `MICO` v2 bytecode with debug line tables and superinstructions, and a 3-tier execution engine (`mini-run`, `mini-run-ir`, `mini-run-vm`).
+- **Freestanding C11 Embedding (`libminivm`)** — Zero-global, multi-instance C11 VM library (`embed/minivm.h`) with custom host callbacks, SSO/SWAR text operations, demand-driven runtime emission, and strict GCC/Clang `_FORTIFY_SOURCE=3` compliance.
+- **Language & Semantics (`language 0.6.0-alpha.1`)** — Finalized pass-by-sharing semantics with zero pending cases (`606/606` passing) and added `#intrinsic` function declarations.
+- **Projects, Native Builds & Unified CLI (`cli 0.2.0-alpha.1`)** — Standalone `mini.json` projects (`mini new`, `mini run`, `mini build`, `mini test`), zero-Node native executable builds (`mini build --native`), interactive `mini repl`, `mini doc`, `mini help`, and `mini lsp`.
+- **Multi-File Language Server (`lsp 0.2.0-alpha.1`)** — Early-cutoff AST caching, workspace `rootUri` resolution, live unsaved edits, cross-file hover and go-to-definition, `import` path navigation, `documentSymbol`, and `references`.
+- **Documentation & Browser Playground** — New beginner's guide, task how-to guide, quick reference, complete tool inventory, curated sample tracks, a 5-track docs portal, and interactive Playground bytecode debugging.
+- **Bundled VS Code Extension & Release Polish** — Full `mini` distribution releases now bundle the signed-commit `mini-*.vsix` extension alongside the source tarball, with focused release notes and verified checksums.
 
 ## mini 0.3.0-alpha.57 / group 0.6.1
 

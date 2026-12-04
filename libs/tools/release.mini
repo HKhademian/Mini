@@ -179,18 +179,102 @@ fn release_vscode(directory, output, tooling) {
     return asset;
 }
 
-/// Write release notes and checksums.
-fn release_notes(output, title, label, commit, changelog) {
-    short_commit := text_slice(commit, 0, 12);
-    source := "\n\nSource commit: [**" + short_commit + "**" + text_slice(commit, 12, text_length(commit)) + "]";
-    repository := process_env("GITHUB_REPOSITORY");
-    if repository != "" {
-        source = source + "(https://github.com/" + repository + "/commit/" + commit + ")";
-    } else {
-        source = source + "(commit " + commit + ")";
+/// Extract the body of the first release section from CHANGELOG.md.
+fn release_latest_changelog(changelog) {
+    lines := text_split_lines(changelog);
+    selected := list_new();
+    in_section := false;
+    position := 0;
+    while position < list_length(lines) {
+        line := list_get(lines, position);
+        if text_starts_with(line, "## ") {
+            if in_section {
+                position = list_length(lines);
+            } else {
+                in_section = true;
+            }
+        } else {
+            if in_section {
+                list_set(selected, list_length(selected), line);
+            }
+        }
+        position = position + 1;
     }
-    notes := "# " + title + "\n\nVersion: " + label + source;
-    notes = notes + "\n\nBootstrap: verified fixed point\n\n" + changelog;
+    if !in_section {
+        return text_trim(changelog);
+    }
+    return text_trim(list_join("\n", selected));
+}
+
+/// Build a human-friendly release title.
+fn release_title(released, label) {
+    if released == 0 {
+        return label;
+    }
+    component := map_get(released, "component");
+    version := map_get(released, "version");
+    group := map_get(released, "group");
+    if component == "mini" {
+        return "Mini " + version + " (group " + group + ")";
+    }
+    return "Mini " + component + " " + version + " (group " + group + ")";
+}
+
+/// Render a collapsible component version table.
+fn release_component_table(current) {
+    order := list_of(
+        "mini",
+        "language",
+        "ast",
+        "compiler",
+        "bootstrap",
+        "cli",
+        "lsp",
+        "format",
+        "check",
+        "test",
+        "verify",
+        "bench",
+        "release",
+        "vscode",
+        "std"
+    );
+    rows := list_new();
+    position := 0;
+    while position < list_length(order) {
+        name := list_get(order, position);
+        version := map_get(current, name);
+        if value_is_text(version) {
+            list_set(rows, list_length(rows), "| `" + name + "` | `" + version + "` |");
+        }
+        position = position + 1;
+    }
+    return "<details>\n<summary>Component versions (group " + map_get(current, "group")
+        + ")</summary>\n\n| Component | Version |\n| --- | --- |\n"
+        + list_join("\n", rows) + "\n\n</details>";
+}
+
+/// Write release notes for the packaged release.
+fn release_notes(output, label, commit, current, archive, vsix, changelog) {
+    short_commit := text_slice(commit, 0, 7);
+    repository := process_env("GITHUB_REPOSITORY");
+    commit_ref := "`" + short_commit + "`";
+    history_ref := "CHANGELOG.md";
+    if repository != "" {
+        commit_ref = "[`" + short_commit + "`](https://github.com/" + repository + "/commit/" + commit + ")";
+        history_ref = "[CHANGELOG.md](https://github.com/" + repository + "/blob/" + commit + "/CHANGELOG.md)";
+    }
+    header := "> **Tag:** `" + label + "` · **Group:** `" + map_get(current, "group")
+        + "` · **Commit:** " + commit_ref + " · **Bootstrap:** verified fixed point";
+    highlights := release_latest_changelog(changelog);
+    install := "## Install & Verify\n\n```sh\nsha256sum -c SHA256SUMS\ntar -xzf "
+        + archive + "\n./bin/bootstrap && ./bin/mini check\n```";
+    if value_is_map(vsix) {
+        install = install + "\n\nInstall the bundled VS Code extension:\n\n```sh\ncode --install-extension "
+            + map_get(vsix, "file") + "\n```";
+    }
+    notes := header + "\n\n## Highlights\n\n" + highlights + "\n\n" + install
+        + "\n\n" + release_component_table(current) + "\n\nFull history: " + history_ref + "\n";
     file_write(path_join(output, "RELEASE-NOTES.md"), notes);
     return 0;
 }
@@ -281,9 +365,9 @@ fn release_prepare(directory, output, tag) {
     if tag != "" {
         label = tag;
     }
-    title := label;
+    title := release_title(released, label);
     vsix := 0;
-    if released != 0 && map_get(released, "component") == "vscode" {
+    if released != 0 && (map_get(released, "component") == "vscode" || map_get(released, "component") == "mini") {
         vsix = release_vscode(source, output, directory);
     }
     active_copy := map_new();
@@ -319,7 +403,15 @@ fn release_prepare(directory, output, tag) {
     release_check(path_join(extracted, "bin/mini-check"), extracted);
     path_copy(staged_archive, path_join(output, archive));
     file_write(path_join(output, "manifest.json"), record);
-    release_notes(output, title, label, commit, file_read(path_join(source, "CHANGELOG.md")));
+    release_notes(
+        output,
+        label,
+        commit,
+        current,
+        archive,
+        vsix,
+        file_read(path_join(source, "CHANGELOG.md"))
+    );
     release_checksums(output);
     path_remove(work);
     return 0;

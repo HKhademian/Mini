@@ -125,3 +125,30 @@ test('repository checks reject extension package and lockfile version drift', ()
     rmSync(work, { recursive: true, force: true });
   }
 });
+
+test('mini distribution releases bundle the VS Code VSIX and concise release notes', () => {
+  const { work, directory, git } = fixture();
+  try {
+    const current = versions(directory);
+    const tag = `mini-v${current.group}-v${current.mini}`;
+    const output = join(work, 'release');
+    git('tag', '-a', tag, '-m', `mini ${current.group} / ${current.mini}`);
+    const built = release(directory, output, tag);
+    assert.equal(built.status, 0, built.stderr);
+    assert.equal(built.stdout, 'Release prepared.\n');
+    const manifest = JSON.parse(readFileSync(join(output, 'manifest.json'), 'utf8'));
+    assert.equal(manifest.title, `Mini ${current.mini} (group ${current.group})`);
+    assert.ok(manifest.vsix, 'mini distribution release should bundle VSIX');
+    const vsixFile = `mini-${current.group}-v${current.vscode}.vsix`;
+    assert.equal(manifest.vsix.file, vsixFile);
+    assert.equal(manifest.vsix.sha256, sha256(readFileSync(join(output, vsixFile))));
+    const notes = readFileSync(join(output, 'RELEASE-NOTES.md'), 'utf8');
+    assert.match(notes, /## Highlights/);
+    assert.match(notes, /## Install & Verify/);
+    assert.ok(notes.includes(`code --install-extension ${vsixFile}`), 'notes include VSIX install command');
+    assert.ok(!notes.includes('## mini 0.3.0-alpha.57'), 'notes must not dump historical changelog sections');
+    assert.ok(notes.length < 8000, `notes should stay concise, got ${notes.length} chars`);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});

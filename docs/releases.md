@@ -61,6 +61,9 @@ RELEASE-NOTES.md
 SHA256SUMS
 ```
 
+Full `mini-v*` distribution releases and standalone `vscode-v*` releases also
+package and checksum `mini-GROUP-vVSCODE.vsix`.
+
 VS Code releases additionally include:
 
 ```text
