@@ -256,18 +256,13 @@ fn minivm_call_host(name, args) {
     return 0;
 }
 
-/// Execute one MiniCode function frame recursively on the MiniVM.
-fn minivm_exec_fn(vm, fn_idx, call_args) {
+/// Allocate one call frame for function fn_idx with call_args.
+fn minivm_make_frame(vm, fn_idx, call_args) {
     fns := map_get(vm, "functions");
     f := list_get(fns, fn_idx);
     code := map_get(f, "code");
     param_count := map_get(f, "param_count");
     local_count := map_get(f, "local_count");
-    consts := map_get(vm, "constants");
-    hosts := map_get(vm, "host_names");
-    globals := map_get(vm, "globals");
-    global_inits := map_get(vm, "global_inits");
-
     locals := list_new();
     i := 0;
     while i < local_count {
@@ -278,193 +273,65 @@ fn minivm_exec_fn(vm, fn_idx, call_args) {
         }
         i = i + 1;
     }
-
-    stack := list_new();
-    pc := 0;
-    code_len := list_length(code);
-    while pc < code_len {
-        op := list_get(code, pc);
-        pc = pc + 1;
-        if op == OP_PUSH_CONST {
-            cidx := list_get(code, pc);
-            pc = pc + 1;
-            list_push_back(stack, map_get(list_get(consts, cidx), "value"));
-        } else {
-            if op == OP_LOAD_LOCAL {
-                slot := list_get(code, pc);
-                pc = pc + 1;
-                list_push_back(stack, list_get(locals, slot));
-            } else {
-                if op == OP_STORE_LOCAL {
-                    slot := list_get(code, pc);
-                    pc = pc + 1;
-                    val := list_pop_back(stack);
-                    list_set(locals, slot, val);
-                } else {
-                    if op == OP_LOAD_GLOBAL {
-                        gid := list_get(code, pc);
-                        pc = pc + 1;
-                        list_push_back(stack, list_get(globals, gid));
-                    } else {
-                        if op == OP_LOAD_GLOBAL_CHECKED {
-                            gid := list_get(code, pc);
-                            pc = pc + 1;
-                            if list_get(global_inits, gid) != true {
-                                process_panic("MiniVM: read uninitialized global #" + number_to_text(gid));
-                            }
-                            list_push_back(stack, list_get(globals, gid));
-                        } else {
-                            if op == OP_STORE_GLOBAL {
-                                gid := list_get(code, pc);
-                                pc = pc + 1;
-                                val := list_pop_back(stack);
-                                list_set(globals, gid, val);
-                                list_set(global_inits, gid, true);
-                            } else {
-                                if op == OP_ADD {
-                                    b := list_pop_back(stack);
-                                    a := list_pop_back(stack);
-                                    list_push_back(stack, a + b);
-                                } else {
-                                    if op == OP_SUB {
-                                        b := list_pop_back(stack);
-                                        a := list_pop_back(stack);
-                                        list_push_back(stack, a - b);
-                                    } else {
-                                        if op == OP_EQ {
-                                            b := list_pop_back(stack);
-                                            a := list_pop_back(stack);
-                                            list_push_back(stack, a == b);
-                                        } else {
-                                            if op == OP_NEQ {
-                                                b := list_pop_back(stack);
-                                                a := list_pop_back(stack);
-                                                list_push_back(stack, a != b);
-                                            } else {
-                                                if op == OP_LT {
-                                                    b := list_pop_back(stack);
-                                                    a := list_pop_back(stack);
-                                                    list_push_back(stack, a < b);
-                                                } else {
-                                                    if op == OP_LTE {
-                                                        b := list_pop_back(stack);
-                                                        a := list_pop_back(stack);
-                                                        list_push_back(stack, a <= b);
-                                                    } else {
-                                                        if op == OP_GT {
-                                                            b := list_pop_back(stack);
-                                                            a := list_pop_back(stack);
-                                                            list_push_back(stack, a > b);
-                                                        } else {
-                                                            if op == OP_GTE {
-                                                                b := list_pop_back(stack);
-                                                                a := list_pop_back(stack);
-                                                                list_push_back(stack, a >= b);
-                                                            } else {
-                                                                if op == OP_NOT {
-                                                                    a := list_pop_back(stack);
-                                                                    if !value_is_boolean(a) {
-                                                                        process_panic("condition must be boolean");
-                                                                    }
-                                                                    list_push_back(stack, !a);
-                                                                } else {
-                                                                    if op == OP_CHECK_BOOL {
-                                                                        a := list_pop_back(stack);
-                                                                        if !value_is_boolean(a) {
-                                                                            process_panic("condition must be boolean");
-                                                                        }
-                                                                        list_push_back(stack, a);
-                                                                    } else {
-                                                                        if op == OP_JUMP {
-                                                                            pc = list_get(code, pc);
-                                                                        } else {
-                                                                            if op == OP_JUMP_IF_FALSE {
-                                                                                target := list_get(code, pc);
-                                                                                pc = pc + 1;
-                                                                                cond := list_pop_back(stack);
-                                                                                if !value_is_boolean(cond) {
-                                                                                    process_panic("condition must be boolean");
-                                                                                }
-                                                                                if !cond {
-                                                                                    pc = target;
-                                                                                }
-                                                                            } else {
-                                                                                if op == OP_CALL || op == OP_CALL_HOST {
-                                                                                    target := list_get(code, pc);
-                                                                                    argc := list_get(code, pc + 1);
-                                                                                    pc = pc + 2;
-                                                                                    argv := list_new();
-                                                                                    k := 0;
-                                                                                    while k < argc {
-                                                                                        list_push_front(
-                                                                                            argv,
-                                                                                            list_pop_back(stack)
-                                                                                        );
-                                                                                        k = k + 1;
-                                                                                    }
-                                                                                    if op == OP_CALL_HOST {
-                                                                                        res := minivm_call_host(
-                                                                                            list_get(
-                                                                                                hosts,
-                                                                                                target
-                                                                                            ),
-                                                                                            argv
-                                                                                        );
-                                                                                        list_push_back(stack, res);
-                                                                                    } else {
-                                                                                        res := minivm_exec_fn(
-                                                                                            vm,
-                                                                                            target,
-                                                                                            argv
-                                                                                        );
-                                                                                        list_push_back(stack, res);
-                                                                                    }
-                                                                                } else {
-                                                                                    if op == OP_FN_ARGS {
-                                                                                        list_push_back(stack, list_copy(call_args));
-                                                                                    } else {
-                                                                                        if op == OP_RETURN {
-                                                                                            if list_length(stack) > 0 {
-                                                                                                return list_pop_back(stack);
-                                                                                            }
-                                                                                            return 0;
-                                                                                        } else {
-                                                                                            if op == OP_POP {
-                                                                                                if list_length(stack) > 0 {
-                                                                                                    list_pop_back(stack);
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    return 0;
+    frame := map_new();
+    map_set(frame, "fn_idx", fn_idx);
+    map_set(frame, "code", code);
+    map_set(frame, "code_len", list_length(code));
+    map_set(frame, "locals", locals);
+    map_set(frame, "stack", list_new());
+    map_set(frame, "call_args", call_args);
+    map_set(frame, "pc", 0);
+    return frame;
 }
 
-/// Run a compiled or decoded MiniCode module with program_args.
-fn minivm_run(mod, program_args) {
+/// Fail or trap a VM runtime error depending on trap_errors mode.
+fn minivm_fail(vm, message) {
+    if map_get(vm, "trap_errors") == true {
+        map_set(vm, "status", "error");
+        map_set(vm, "error", message);
+        return false;
+    }
+    process_panic(message);
+    return false;
+}
+
+/// Complete the current top frame with ret_val, advancing init_order when top-level returns.
+fn minivm_finish_frame(vm, ret_val) {
+    frames := map_get(vm, "frames");
+    list_pop_back(frames);
+    depth := list_length(frames);
+    if depth > 0 {
+        caller := list_get(frames, depth - 1);
+        list_push_back(map_get(caller, "stack"), ret_val);
+        return true;
+    }
+    inits := map_get(vm, "init_order");
+    next_init := map_get(vm, "init_pos") + 1;
+    map_set(vm, "init_pos", next_init);
+    if next_init < list_length(inits) {
+        list_push_back(
+            frames,
+            minivm_make_frame(vm, list_get(inits, next_init), map_get(vm, "program_args"))
+        );
+        return true;
+    }
+    map_set(vm, "result", ret_val);
+    map_set(vm, "status", "halted");
+    return false;
+}
+
+/// Create a resumable MiniVM state positioned at the first init function.
+/// options (optional map): "gas" (integer >= 0, or -1 unlimited), "breakpoints" (map of "fn:pc" -> true),
+/// "trap_errors" (boolean).
+fn minivm_init(mod, program_args, options) {
     vm := map_new();
     map_set(vm, "constants", map_get(mod, "constants"));
     map_set(vm, "host_names", map_get(mod, "host_names"));
     map_set(vm, "functions", map_get(mod, "functions"));
+    inits := map_get(mod, "init_order");
+    map_set(vm, "init_order", inits);
+    map_set(vm, "init_pos", 0);
+    map_set(vm, "program_args", program_args);
 
     gcount := map_get(mod, "global_count");
     globals := list_new();
@@ -478,14 +345,335 @@ fn minivm_run(mod, program_args) {
     map_set(vm, "globals", globals);
     map_set(vm, "global_inits", global_inits);
 
-    inits := map_get(mod, "init_order");
-    i = 0;
-    while i < list_length(inits) {
-        minivm_exec_fn(vm, list_get(inits, i), program_args);
-        i = i + 1;
+    gas_limit := -1;
+    breakpoints := map_new();
+    trap_errors := false;
+    if value_is_map(options) {
+        if map_has(options, "gas") {
+            gas_limit = map_get(options, "gas");
+        }
+        if map_has(options, "breakpoints") && value_is_map(map_get(options, "breakpoints")) {
+            breakpoints = map_get(options, "breakpoints");
+        }
+        if map_has(options, "trap_errors") {
+            trap_errors = map_get(options, "trap_errors") == true;
+        }
     }
+    map_set(vm, "gas_limit", gas_limit);
+    map_set(vm, "breakpoints", breakpoints);
+    map_set(vm, "has_breakpoints", list_length(map_keys(breakpoints)) > 0);
+    map_set(vm, "trap_errors", trap_errors);
+    map_set(vm, "steps", 0);
+    map_set(vm, "result", 0);
+    map_set(vm, "error", "");
+
+    frames := list_new();
+    map_set(vm, "frames", frames);
+    if list_length(inits) > 0 {
+        list_push_back(frames, minivm_make_frame(vm, list_get(inits, 0), program_args));
+        map_set(vm, "status", "running");
+    } else {
+        map_set(vm, "status", "halted");
+    }
+    return vm;
+}
+
+/// Build an inspectable debugger snapshot of the current MiniVM state.
+fn minivm_snapshot(vm) {
     out := map_new();
-    map_set(out, "ok", true);
-    map_set(out, "status", 0);
+    status := map_get(vm, "status");
+    steps := map_get(vm, "steps");
+    gas_limit := map_get(vm, "gas_limit");
+    frames := map_get(vm, "frames");
+    depth := list_length(frames);
+    map_set(out, "status", status);
+    map_set(out, "ok", status != "error" && status != "out_of_gas");
+    map_set(out, "steps", steps);
+    map_set(out, "gas_limit", gas_limit);
+    if gas_limit >= 0 {
+        rem := gas_limit - steps;
+        if rem < 0 {
+            rem = 0;
+        }
+        map_set(out, "gas_left", rem);
+    } else {
+        map_set(out, "gas_left", -1);
+    }
+    map_set(out, "depth", depth);
+    map_set(out, "result", map_get(vm, "result"));
+    map_set(out, "error", map_get(vm, "error"));
+    if depth > 0 {
+        frame := list_get(frames, depth - 1);
+        fn_idx := map_get(frame, "fn_idx");
+        pc := map_get(frame, "pc");
+        code := map_get(frame, "code");
+        code_len := map_get(frame, "code_len");
+        f := list_get(map_get(vm, "functions"), fn_idx);
+        map_set(out, "fn_idx", fn_idx);
+        map_set(out, "fn_name", map_get(f, "name"));
+        map_set(out, "pc", pc);
+        if pc < code_len {
+            map_set(out, "op", list_get(code, pc));
+            map_set(out, "op_name", minicode_op_name(list_get(code, pc)));
+        } else {
+            map_set(out, "op", -1);
+            map_set(out, "op_name", "END");
+        }
+        map_set(out, "stack", list_copy(map_get(frame, "stack")));
+        map_set(out, "locals", list_copy(map_get(frame, "locals")));
+    } else {
+        map_set(out, "fn_idx", -1);
+        map_set(out, "fn_name", "");
+        map_set(out, "pc", 0);
+        map_set(out, "op", -1);
+        map_set(out, "op_name", "HALT");
+        map_set(out, "stack", list_new());
+        map_set(out, "locals", list_new());
+    }
     return out;
+}
+
+/// Execute exactly one MiniCode opcode in-place. Returns true if VM stays "running".
+fn minivm_step_once(vm) {
+    status := map_get(vm, "status");
+    if status != "running" {
+        return false;
+    }
+    frames := map_get(vm, "frames");
+    depth := list_length(frames);
+    if depth == 0 {
+        map_set(vm, "status", "halted");
+        return false;
+    }
+    steps := map_get(vm, "steps");
+    gas_limit := map_get(vm, "gas_limit");
+    if gas_limit >= 0 && steps >= gas_limit {
+        map_set(vm, "status", "out_of_gas");
+        map_set(vm, "error", "MiniVM: gas limit exceeded (" + number_to_text(gas_limit) + ")");
+        return false;
+    }
+
+    frame := list_get(frames, depth - 1);
+    code := map_get(frame, "code");
+    code_len := map_get(frame, "code_len");
+    pc := map_get(frame, "pc");
+    if pc >= code_len {
+        return minivm_finish_frame(vm, 0);
+    }
+
+    stack := map_get(frame, "stack");
+    locals := map_get(frame, "locals");
+    consts := map_get(vm, "constants");
+    hosts := map_get(vm, "host_names");
+    globals := map_get(vm, "globals");
+    global_inits := map_get(vm, "global_inits");
+
+    op := list_get(code, pc);
+    pc = pc + 1;
+    map_set(vm, "steps", steps + 1);
+
+    if op == OP_PUSH_CONST {
+        cidx := list_get(code, pc);
+        pc = pc + 1;
+        list_push_back(stack, map_get(list_get(consts, cidx), "value"));
+        map_set(frame, "pc", pc);
+    } else if op == OP_LOAD_LOCAL {
+        slot := list_get(code, pc);
+        pc = pc + 1;
+        list_push_back(stack, list_get(locals, slot));
+        map_set(frame, "pc", pc);
+    } else if op == OP_STORE_LOCAL {
+        slot := list_get(code, pc);
+        pc = pc + 1;
+        val := list_pop_back(stack);
+        list_set(locals, slot, val);
+        map_set(frame, "pc", pc);
+    } else if op == OP_LOAD_GLOBAL {
+        gid := list_get(code, pc);
+        pc = pc + 1;
+        list_push_back(stack, list_get(globals, gid));
+        map_set(frame, "pc", pc);
+    } else if op == OP_LOAD_GLOBAL_CHECKED {
+        gid := list_get(code, pc);
+        pc = pc + 1;
+        if list_get(global_inits, gid) != true {
+            return minivm_fail(vm, "MiniVM: read uninitialized global #" + number_to_text(gid));
+        }
+        list_push_back(stack, list_get(globals, gid));
+        map_set(frame, "pc", pc);
+    } else if op == OP_STORE_GLOBAL {
+        gid := list_get(code, pc);
+        pc = pc + 1;
+        val := list_pop_back(stack);
+        list_set(globals, gid, val);
+        list_set(global_inits, gid, true);
+        map_set(frame, "pc", pc);
+    } else if op == OP_ADD {
+        b := list_pop_back(stack);
+        a := list_pop_back(stack);
+        list_push_back(stack, a + b);
+        map_set(frame, "pc", pc);
+    } else if op == OP_SUB {
+        b := list_pop_back(stack);
+        a := list_pop_back(stack);
+        list_push_back(stack, a - b);
+        map_set(frame, "pc", pc);
+    } else if op == OP_EQ {
+        b := list_pop_back(stack);
+        a := list_pop_back(stack);
+        list_push_back(stack, a == b);
+        map_set(frame, "pc", pc);
+    } else if op == OP_NEQ {
+        b := list_pop_back(stack);
+        a := list_pop_back(stack);
+        list_push_back(stack, a != b);
+        map_set(frame, "pc", pc);
+    } else if op == OP_LT {
+        b := list_pop_back(stack);
+        a := list_pop_back(stack);
+        list_push_back(stack, a < b);
+        map_set(frame, "pc", pc);
+    } else if op == OP_LTE {
+        b := list_pop_back(stack);
+        a := list_pop_back(stack);
+        list_push_back(stack, a <= b);
+        map_set(frame, "pc", pc);
+    } else if op == OP_GT {
+        b := list_pop_back(stack);
+        a := list_pop_back(stack);
+        list_push_back(stack, a > b);
+        map_set(frame, "pc", pc);
+    } else if op == OP_GTE {
+        b := list_pop_back(stack);
+        a := list_pop_back(stack);
+        list_push_back(stack, a >= b);
+        map_set(frame, "pc", pc);
+    } else if op == OP_NOT {
+        a := list_pop_back(stack);
+        if !value_is_boolean(a) {
+            return minivm_fail(vm, "condition must be boolean");
+        }
+        list_push_back(stack, !a);
+        map_set(frame, "pc", pc);
+    } else if op == OP_CHECK_BOOL {
+        a := list_pop_back(stack);
+        if !value_is_boolean(a) {
+            return minivm_fail(vm, "condition must be boolean");
+        }
+        list_push_back(stack, a);
+        map_set(frame, "pc", pc);
+    } else if op == OP_JUMP {
+        map_set(frame, "pc", list_get(code, pc));
+    } else if op == OP_JUMP_IF_FALSE {
+        target := list_get(code, pc);
+        pc = pc + 1;
+        cond := list_pop_back(stack);
+        if !value_is_boolean(cond) {
+            return minivm_fail(vm, "condition must be boolean");
+        }
+        if !cond {
+            pc = target;
+        }
+        map_set(frame, "pc", pc);
+    } else if op == OP_CALL || op == OP_CALL_HOST {
+        target := list_get(code, pc);
+        argc := list_get(code, pc + 1);
+        pc = pc + 2;
+        map_set(frame, "pc", pc);
+        argv := list_new();
+        k := 0;
+        while k < argc {
+            list_push_front(argv, list_pop_back(stack));
+            k = k + 1;
+        }
+        if op == OP_CALL_HOST {
+            res := minivm_call_host(list_get(hosts, target), argv);
+            list_push_back(stack, res);
+        } else {
+            list_push_back(frames, minivm_make_frame(vm, target, argv));
+        }
+    } else if op == OP_FN_ARGS {
+        list_push_back(stack, list_copy(map_get(frame, "call_args")));
+        map_set(frame, "pc", pc);
+    } else if op == OP_RETURN {
+        ret_val := 0;
+        if list_length(stack) > 0 {
+            ret_val = list_pop_back(stack);
+        }
+        if !minivm_finish_frame(vm, ret_val) {
+            return false;
+        }
+    } else if op == OP_POP {
+        if list_length(stack) > 0 {
+            list_pop_back(stack);
+        }
+        map_set(frame, "pc", pc);
+    } else {
+        return minivm_fail(vm, "MiniVM: unknown opcode " + number_to_text(op));
+    }
+
+    if map_get(vm, "has_breakpoints") == true && list_length(frames) > 0 {
+        bps := map_get(vm, "breakpoints");
+        top := list_get(frames, list_length(frames) - 1);
+        bp_key := number_to_text(map_get(top, "fn_idx")) + ":" + number_to_text(map_get(top, "pc"));
+        if map_has(bps, bp_key) && map_get(bps, bp_key) == true {
+            map_set(vm, "status", "paused");
+            return false;
+        }
+    }
+    return true;
+}
+
+/// Step one MiniCode opcode (resuming from "paused" if needed) and return a debugger snapshot.
+fn minivm_step(vm) {
+    if map_get(vm, "status") == "paused" {
+        map_set(vm, "status", "running");
+    }
+    minivm_step_once(vm);
+    return minivm_snapshot(vm);
+}
+
+/// Run a resumable MiniVM state until halt, breakpoint pause, gas exhaustion, or error.
+fn minivm_run_budgeted(vm, gas_limit, breakpoints) {
+    if value_is_number(gas_limit) && gas_limit >= 0 {
+        map_set(vm, "gas_limit", gas_limit);
+    }
+    if value_is_map(breakpoints) {
+        map_set(vm, "breakpoints", breakpoints);
+        map_set(vm, "has_breakpoints", list_length(map_keys(breakpoints)) > 0);
+    }
+    if map_get(vm, "status") == "paused" {
+        map_set(vm, "status", "running");
+    }
+    while minivm_step_once(vm) {
+    }
+    return minivm_snapshot(vm);
+}
+
+/// Run a compiled or decoded MiniCode module with options ("gas", "breakpoints", "trap_errors").
+fn minivm_run_with_options(mod, program_args, options) {
+    vm := minivm_init(mod, program_args, options);
+    while minivm_step_once(vm) {
+    }
+    status := map_get(vm, "status");
+    out := map_new();
+    if status == "halted" {
+        map_set(out, "ok", true);
+        map_set(out, "status", 0);
+        map_set(out, "reason", "halted");
+        map_set(out, "result", map_get(vm, "result"));
+        map_set(out, "steps", map_get(vm, "steps"));
+        return out;
+    }
+    map_set(out, "ok", false);
+    map_set(out, "status", 1);
+    map_set(out, "reason", status);
+    map_set(out, "error", map_get(vm, "error"));
+    map_set(out, "steps", map_get(vm, "steps"));
+    return out;
+}
+
+/// Run a compiled or decoded MiniCode module with program_args (unlimited gas).
+fn minivm_run(mod, program_args) {
+    return minivm_run_with_options(mod, program_args, 0);
 }
