@@ -7,6 +7,7 @@ map := import "core/map";
 number := import "core/number";
 str := import "core/text";
 links := import "./links";
+links_type := import "./type/links";
 
 SNIPPET_ATTR_PREFIX := "snippet=";
 ID_ATTR_PREFIX := "id=";
@@ -164,10 +165,7 @@ fn docs_parse_fence_info(info) {
         }
         i = i + 1;
     }
-    out := map.new();
-    map.set(out, "lang", lang);
-    map.set(out, "snippet_id", snippet_id);
-    return out;
+    return links_type.new_fence_info(lang, snippet_id);
 }
 
 /// Parse a fenced code block starting at line index i; return next line index.
@@ -196,13 +194,16 @@ fn render_code_fence(lines, i, trimmed, blocks, fences) {
         i = i + 1;
     }
     fence_idx := list.length(fences);
-    fence := map.new();
-    map.set(fence, "index", fence_idx);
-    map.set(fence, "lang", map.get(info, "lang"));
-    map.set(fence, "snippet_id", map.get(info, "snippet_id"));
-    map.set(fence, "line", start_line);
-    map.set(fence, "code", list.join("\n", code_lines));
-    list.push_back(fences, fence);
+    list.push_back(
+        fences,
+        links_type.new_rendered_fence(
+            fence_idx,
+            links_type.get_lang(info),
+            links_type.get_snippet_id(info),
+            start_line,
+            list.join("\n", code_lines)
+        )
+    );
     list.push_back(blocks, "<!--MINI_FENCE_" + number.to_text(fence_idx) + "-->");
     return i;
 }
@@ -308,7 +309,7 @@ fn docs_render_markdown(markdown) {
     h_i := 0;
     while h_i < list.length(headings) {
         h := list.get(headings, h_i);
-        map.set(heading_by_line, number.to_text(map.get(h, "line")), h);
+        map.set(heading_by_line, number.to_text(links_type.get_line(h)), h);
         h_i = h_i + 1;
     }
 
@@ -327,11 +328,11 @@ fn docs_render_markdown(markdown) {
             i = render_code_fence(lines, i, trimmed, blocks, fences);
         } else if map.has(heading_by_line, line_key) {
             h := map.get(heading_by_line, line_key);
-            lvl := number.to_text(map.get(h, "level"));
+            lvl := number.to_text(links_type.get_level(h));
             list.push_back(
                 blocks,
-                "<h" + lvl + " id=\"" + docs_escape_html(map.get(h, "slug")) + "\">"
-                + docs_render_inline(map.get(h, "text")) + "</h" + lvl + ">"
+                "<h" + lvl + " id=\"" + docs_escape_html(links_type.get_slug(h)) + "\">"
+                + docs_render_inline(links_type.get_text(h)) + "</h" + lvl + ">"
             );
             i = i + 1;
         } else if str.starts_with(trimmed, ">") {
@@ -347,9 +348,5 @@ fn docs_render_markdown(markdown) {
         }
     }
 
-    out := map.new();
-    map.set(out, "html", list.join("\n", blocks));
-    map.set(out, "headings", headings);
-    map.set(out, "fences", fences);
-    return out;
+    return links_type.new_rendered_markdown(list.join("\n", blocks), headings, fences);
 }

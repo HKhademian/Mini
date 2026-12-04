@@ -1,0 +1,249 @@
+/// Typed record accessors and field keys for the Mini source formatter.
+
+list := import "core/list";
+map := import "core/map";
+
+// Formatter state & result field keys
+KEY_TOKENS := "tokens";
+KEY_LINES := "lines";
+KEY_STASHED := "stashed";
+KEY_CURRENT := "current";
+KEY_LINE_HAS_TOKENS := "line_has_tokens";
+KEY_INDENTATION := "indentation";
+KEY_PENDING_BREAK := "pending_break";
+KEY_STATEMENT_START := "statement_start";
+KEY_HAS_PREVIOUS := "has_previous";
+KEY_HAS_PREVIOUS_CODE := "has_previous_code";
+KEY_PREVIOUS := "previous";
+KEY_PREVIOUS_CODE := "previous_code";
+KEY_PREVIOUS_UNARY := "previous_unary";
+KEY_CONTINUATION_EXTRA := "continuation_extra";
+KEY_VERTICAL_CALLS := "vertical_calls";
+KEY_VERTICAL_PARENS := "vertical_parens";
+KEY_PAREN_DEPTH := "paren_depth";
+KEY_SHEBANG := "shebang";
+KEY_OK := "ok";
+KEY_TEXT := "text";
+KEY_DIAGNOSTICS := "diagnostics";
+
+/// Construct a fresh formatter state record for `tokens`.
+fn new_state(tokens, vertical_calls, shebang) {
+    state := map.new();
+    map.set(state, KEY_TOKENS, tokens);
+    map.set(state, KEY_LINES, list.new());
+    map.set(state, KEY_STASHED, list.new());
+    map.set(state, KEY_CURRENT, "");
+    map.set(state, KEY_LINE_HAS_TOKENS, false);
+    map.set(state, KEY_INDENTATION, 0);
+    map.set(state, KEY_PENDING_BREAK, false);
+    map.set(state, KEY_STATEMENT_START, true);
+    map.set(state, KEY_HAS_PREVIOUS, false);
+    map.set(state, KEY_HAS_PREVIOUS_CODE, false);
+    map.set(state, KEY_PREVIOUS, 0);
+    map.set(state, KEY_PREVIOUS_CODE, 0);
+    map.set(state, KEY_PREVIOUS_UNARY, false);
+    map.set(state, KEY_CONTINUATION_EXTRA, -1);
+    map.set(state, KEY_VERTICAL_CALLS, vertical_calls);
+    map.set(state, KEY_VERTICAL_PARENS, map.new());
+    map.set(state, KEY_PAREN_DEPTH, 0);
+    map.set(state, KEY_SHEBANG, shebang);
+    return state;
+}
+
+/// Construct a format_source result record {ok, text, diagnostics}.
+fn new_result(ok, formatted_text, diagnostics) {
+    res := map.new();
+    map.set(res, KEY_OK, ok);
+    map.set(res, KEY_TEXT, formatted_text);
+    map.set(res, KEY_DIAGNOSTICS, diagnostics);
+    return res;
+}
+
+/// Return the token stream on a formatter state.
+fn get_tokens(state) {
+    return map.get(state, KEY_TOKENS);
+}
+
+/// Return the completed output lines list on a formatter state.
+fn get_lines(state) {
+    return map.get(state, KEY_LINES);
+}
+
+/// Return the stashed comments list on a formatter state.
+fn get_stashed(state) {
+    return map.get(state, KEY_STASHED);
+}
+
+/// Replace the stashed comments list on a formatter state.
+fn set_stashed(state, stashed) {
+    map.set(state, KEY_STASHED, stashed);
+    return state;
+}
+
+/// Return the current unfinished output line on a formatter state.
+fn get_current(state) {
+    return map.get(state, KEY_CURRENT);
+}
+
+/// Set the current unfinished output line on a formatter state.
+fn set_current(state, line) {
+    map.set(state, KEY_CURRENT, line);
+    return state;
+}
+
+/// Append a fragment to the current unfinished output line.
+fn append_current(state, suffix) {
+    map.set(state, KEY_CURRENT, map.get(state, KEY_CURRENT) + suffix);
+    return state;
+}
+
+/// Return whether the current line already contains code tokens.
+fn line_has_tokens(state) {
+    return map.get(state, KEY_LINE_HAS_TOKENS);
+}
+
+/// Set whether the current line already contains code tokens.
+fn set_line_has_tokens(state, flag) {
+    map.set(state, KEY_LINE_HAS_TOKENS, flag);
+    return state;
+}
+
+/// Return the current indentation level on a formatter state.
+fn get_indentation(state) {
+    return map.get(state, KEY_INDENTATION);
+}
+
+/// Set the current indentation level on a formatter state.
+fn set_indentation(state, level) {
+    map.set(state, KEY_INDENTATION, level);
+    return state;
+}
+
+/// Return whether a line break is pending before the next token.
+fn is_pending_break(state) {
+    return map.get(state, KEY_PENDING_BREAK);
+}
+
+/// Set whether a line break is pending before the next token.
+fn set_pending_break(state, flag) {
+    map.set(state, KEY_PENDING_BREAK, flag);
+    return state;
+}
+
+/// Return whether the formatter is at the start of a statement.
+fn is_statement_start(state) {
+    return map.get(state, KEY_STATEMENT_START);
+}
+
+/// Set whether the formatter is at the start of a statement.
+fn set_statement_start(state, flag) {
+    map.set(state, KEY_STATEMENT_START, flag);
+    return state;
+}
+
+/// Return whether any previous token has been emitted.
+fn has_previous(state) {
+    return map.get(state, KEY_HAS_PREVIOUS);
+}
+
+/// Set whether any previous token has been emitted.
+fn set_has_previous(state, flag) {
+    map.set(state, KEY_HAS_PREVIOUS, flag);
+    return state;
+}
+
+/// Return whether any previous non-comment code token has been emitted.
+fn has_previous_code(state) {
+    return map.get(state, KEY_HAS_PREVIOUS_CODE);
+}
+
+/// Set whether any previous non-comment code token has been emitted.
+fn set_has_previous_code(state, flag) {
+    map.set(state, KEY_HAS_PREVIOUS_CODE, flag);
+    return state;
+}
+
+/// Return the previous emitted token.
+fn get_previous(state) {
+    return map.get(state, KEY_PREVIOUS);
+}
+
+/// Set the previous emitted token.
+fn set_previous(state, tok) {
+    map.set(state, KEY_PREVIOUS, tok);
+    return state;
+}
+
+/// Return the previous emitted non-comment code token.
+fn get_previous_code(state) {
+    return map.get(state, KEY_PREVIOUS_CODE);
+}
+
+/// Set the previous emitted non-comment code token.
+fn set_previous_code(state, tok) {
+    map.set(state, KEY_PREVIOUS_CODE, tok);
+    return state;
+}
+
+/// Return whether the previous emitted token was a unary operator.
+fn is_previous_unary(state) {
+    return map.get(state, KEY_PREVIOUS_UNARY);
+}
+
+/// Set whether the previous emitted token was a unary operator.
+fn set_previous_unary(state, flag) {
+    map.set(state, KEY_PREVIOUS_UNARY, flag);
+    return state;
+}
+
+/// Return the extra continuation indentation spaces (-1 when none).
+fn get_continuation_extra(state) {
+    return map.get(state, KEY_CONTINUATION_EXTRA);
+}
+
+/// Set the extra continuation indentation spaces.
+fn set_continuation_extra(state, extra) {
+    map.set(state, KEY_CONTINUATION_EXTRA, extra);
+    return state;
+}
+
+/// Return the map of token indices whose call arguments format vertically.
+fn get_vertical_calls(state) {
+    return map.get(state, KEY_VERTICAL_CALLS);
+}
+
+/// Return the active vertical parenthesis depth map.
+fn get_vertical_parens(state) {
+    return map.get(state, KEY_VERTICAL_PARENS);
+}
+
+/// Return the current parenthesis nesting depth.
+fn get_paren_depth(state) {
+    return map.get(state, KEY_PAREN_DEPTH);
+}
+
+/// Set the current parenthesis nesting depth.
+fn set_paren_depth(state, depth) {
+    map.set(state, KEY_PAREN_DEPTH, depth);
+    return state;
+}
+
+/// Return the preserved shebang line (or empty text).
+fn get_shebang(state) {
+    return map.get(state, KEY_SHEBANG);
+}
+
+/// Return whether format_source succeeded without syntax errors.
+fn is_ok(res) {
+    return map.get(res, KEY_OK);
+}
+
+/// Return the formatted text from a format_source result.
+fn get_text(res) {
+    return map.get(res, KEY_TEXT);
+}
+
+/// Return the diagnostics list from a format_source result.
+fn get_diagnostics(res) {
+    return map.get(res, KEY_DIAGNOSTICS);
+}

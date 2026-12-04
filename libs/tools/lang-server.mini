@@ -12,36 +12,31 @@ str := import "core/text";
 process := import "core/process";
 project := import "util/project";
 file := import "core/file";
-diag := import "compiler/diagnostic";
 lexer := import "compiler/lexer";
 modules := import "compiler/modules";
 project_config := import "compiler/project-config";
 check := import "compiler/check";
 ctext := import "compiler/text";
+ast_type := import "compiler/type/ast";
+check_type := import "compiler/type/check";
+config_type := import "compiler/type/config";
+diag_type := import "compiler/type/diagnostic";
+lexer_type := import "compiler/type/lexer";
+module_type := import "compiler/type/module";
+symbols := import "compiler/type/symbols";
+token_type := import "compiler/type/token";
 res := import "util/result";
 format := import "./format";
 links := import "./links";
+fmt_type := import "./type/format";
+lsp_type := import "./type/lsp";
 fpath := import "core/path";
 
 DECIMAL_BASE := 10;
 DECIMAL_DIGITS := "0123456789";
 UTF16_BMP_MAX := 65535;
 FILE_URI_PREFIX := "file://";
-DOC_COMMENT_PREFIX := "///";
 CONTENT_LENGTH_HEADER := "Content-Length:";
-
-JSONRPC_INVALID_REQUEST := -32600;
-JSONRPC_METHOD_NOT_FOUND := -32601;
-
-LSP_SYNC_FULL := 1;
-LSP_SEVERITY_ERROR := 1;
-LSP_SEVERITY_WARNING := 2;
-LSP_COMPLETION_FUNCTION := 3;
-LSP_COMPLETION_VARIABLE := 6;
-LSP_COMPLETION_MODULE := 9;
-LSP_COMPLETION_KEYWORD := 14;
-LSP_SYMBOL_FUNCTION := 12;
-LSP_SYMBOL_VARIABLE := 13;
 
 /// Write one server log line.
 fn lsp_log(message) {
@@ -69,7 +64,7 @@ fn lsp_offset_at(text, position) {
     line := 0;
     offset := 0;
     total := str.length(text);
-    target := map.get(position, "line");
+    target := lsp_type.get_line(position);
     while line < target {
         newline := str.find_from(text, "\n", offset);
         if newline < 0 {
@@ -78,7 +73,7 @@ fn lsp_offset_at(text, position) {
         offset = newline + 1;
         line = line + 1;
     }
-    target_character := map.get(position, "character");
+    target_character := lsp_type.get_character(position);
     character := 0;
     while offset < total && character < target_character {
         value := str.get(text, offset);
@@ -116,40 +111,29 @@ fn lsp_position_at(text, offset) {
         }
         position = position + 1;
     }
-    result := map.new();
-    map.set(result, "line", line);
-    map.set(result, "character", character);
-    return result;
+    return lsp_type.new_position(line, character);
 }
 
 /// Return an LSP range for a token.
 fn lsp_range_of(token) {
-    start := map.new();
-    map.set(start, "line", map.get(token, "line") - 1);
-    map.set(start, "character", map.get(token, "column") - 1);
-    finish := map.new();
-    map.set(finish, "line", map.get(token, "line") - 1);
-    map.set(finish, "character", map.get(token, "column") - 1 + str.length(map.get(token, "text")));
-    range := map.new();
-    map.set(range, "start", start);
-    map.set(range, "end", finish);
-    return range;
+    line := token_type.get_line(token) - 1;
+    col := token_type.get_column(token) - 1;
+    return lsp_type.new_range(
+        lsp_type.new_position(line, col),
+        lsp_type.new_position(line, col + str.length(token_type.get_text(token)))
+    );
 }
 
 /// Return an LSP range for a diagnostic.
 fn lsp_diagnostic_range(text, diagnostic) {
-    start := lsp_position_at(text, map.get(diagnostic, "start"));
-    finish := lsp_position_at(text, map.get(diagnostic, "end"));
-    if map.get(diagnostic, "end") == map.get(diagnostic, "start") {
-        same := map.new();
-        map.set(same, "line", map.get(start, "line"));
-        map.set(same, "character", map.get(start, "character") + 1);
-        finish = same;
+    d_start := diag_type.get_start(diagnostic);
+    d_end := diag_type.get_end(diagnostic);
+    start := lsp_position_at(text, d_start);
+    finish := lsp_position_at(text, d_end);
+    if d_end == d_start {
+        finish = lsp_type.new_position(lsp_type.get_line(start), lsp_type.get_character(start) + 1);
     }
-    range := map.new();
-    map.set(range, "start", start);
-    map.set(range, "end", finish);
-    return range;
+    return lsp_type.new_range(start, finish);
 }
 
 /// Convert a file:// URI to a local path when possible.
@@ -166,21 +150,21 @@ LSP_DOC_EPOCH := 0;
 
 /// Convert a local filesystem path into a file:// URI.
 fn lsp_path_to_uri(path) {
-    if str.starts_with(path, "file://") {
+    if str.starts_with(path, FILE_URI_PREFIX) {
         return path;
     }
     clean := fpath.normalize(path);
-    if str.starts_with(clean, "/") {
-        return "file://" + clean;
+    if str.starts_with(clean, symbols.SYM_SLASH) {
+        return FILE_URI_PREFIX + clean;
     }
-    return "file:///" + clean;
+    return FILE_URI_PREFIX + symbols.SYM_SLASH + clean;
 }
 
 /// Analyze one document completely in-process using the compiler frontend (zero subprocesses).
 /// Uses `LSP_MODULE_CACHE` for early-cutoff AST reuse and overlays all open unsaved buffers.
 fn lsp_analyze(documents, text, name) {
     lexed := lexer.lex_tokenize_opts(text, name, true, false);
-    tokens := map.get(lexed, "tokens");
+    tokens := lexer_type.get_tokens(lexed);
     sources := map.new();
     if val.is_map(documents) {
         uris := map.keys(documents);
@@ -188,9 +172,9 @@ fn lsp_analyze(documents, text, name) {
         while ui < list.length(uris) {
             u := list.get(uris, ui);
             d := map.get(documents, u);
-            if val.is_map(d) && map.has(d, "text") {
+            if val.is_map(d) && lsp_type.has_text(d) {
                 p := lsp_uri_to_path(u);
-                t := map.get(d, "text");
+                t := lsp_type.get_text(d);
                 map.set(sources, p, t);
                 map.set(sources, fpath.normalize(p), t);
             }
@@ -206,62 +190,47 @@ fn lsp_analyze(documents, text, name) {
     }
     mf := project_config.project_load_manifest(disc);
     opts := map.new();
-    map.set(opts, "read_disk", true);
-    map.set(opts, "libs_root", project_config.project_resolve_stdlib(""));
-    map.set(opts, "extra_libs", map.get(mf, "libs"));
-    map.set(opts, "pkg_roots", map.get(mf, "packages"));
-    map.set(opts, "module_cache", LSP_MODULE_CACHE);
-    map.set(opts, "display_name", name);
+    map.set(opts, module_type.KEY_READ_DISK, true);
+    map.set(opts, module_type.KEY_LIBS_ROOT, project_config.project_resolve_stdlib(""));
+    map.set(opts, module_type.KEY_EXTRA_LIBS, config_type.get_libs(mf));
+    map.set(opts, module_type.KEY_PKG_ROOTS, config_type.get_packages(mf));
+    map.set(opts, module_type.KEY_MODULE_CACHE, LSP_MODULE_CACHE);
+    map.set(opts, module_type.KEY_DISPLAY_NAME, name);
     loaded := modules.modules_load(entry, sources, opts);
-    program := map.get(loaded, "program");
-    diagnostics := list.copy(map.get(loaded, "diagnostics"));
+    program := module_type.get_program(loaded);
+    diagnostics := list.copy(module_type.get_diagnostics(loaded));
     checked_val := 0;
-    if map.get(loaded, "ok") {
-        check_opts := map.new();
-        map.set(check_opts, "warn", true);
+    if module_type.is_ok(loaded) {
+        check_opts := config_type.new_lint_config();
+        config_type.set_warn(check_opts, true);
         project_config.project_apply_lint_opts(
             check_opts,
-            map.get(mf, "lint"),
+            config_type.get_lint(mf),
             0,
             check.DEFAULT_LINT_MAX_FN_LINES,
             check.DEFAULT_LINT_MAX_FN_SYMBOLS
         );
         checked := check.check_program(program, check_opts);
-        checked_val = map.get(checked, "checked");
-        c_diags := map.get(checked, "diagnostics");
+        checked_val = check_type.get_checked(checked);
+        c_diags := check_type.get_diagnostics(checked);
         i := 0;
         while i < list.length(c_diags) {
             list.push_back(diagnostics, list.get(c_diags, i));
             i = i + 1;
         }
     }
-    result := map.new();
-    map.set(result, "tokens", tokens);
-    map.set(result, "diagnostics", diagnostics);
-    map.set(result, "program", program);
-    map.set(result, "checked", checked_val);
-    map.set(result, "entry", fpath.normalize(entry));
-    return result;
+    return lsp_type.new_analysis(tokens, diagnostics, program, checked_val, fpath.normalize(entry));
 }
 
 /// Return cached analysis outcome for an open document when neither it nor any open buffer changed.
 fn lsp_analyze_document(documents, document, uri) {
-    text := map.get(document, "text");
-    if map.has(document, "cached_text") && map.get(document, "cached_text") == text
-        && map.has(document, "cached_epoch") && map.get(document, "cached_epoch") == LSP_DOC_EPOCH
-        && map.has(document, "cached_outcome") {
-        return map.get(document, "cached_outcome");
+    text := lsp_type.get_text(document);
+    if lsp_type.has_cached_outcome(document, text, LSP_DOC_EPOCH) {
+        return lsp_type.get_cached_outcome(document);
     }
     outcome := lsp_analyze(documents, text, uri);
-    map.set(document, "cached_text", text);
-    map.set(document, "cached_epoch", LSP_DOC_EPOCH);
-    map.set(document, "cached_outcome", outcome);
+    lsp_type.set_cached_outcome(document, text, LSP_DOC_EPOCH, outcome);
     return outcome;
-}
-
-/// Return whether a token is a comment.
-fn lsp_is_comment(token) {
-    return map.get(token, "kind") == "comment";
 }
 
 /// Return the token covering an offset.
@@ -269,7 +238,7 @@ fn lsp_token_at(tokens, offset) {
     position := 0;
     while position < list.length(tokens) {
         token := list.get(tokens, position);
-        if map.get(token, "kind") != "eof" && map.get(token, "start") <= offset && offset < map.get(token, "end") {
+        if !token_type.is_eof(token) && token_type.get_start(token) <= offset && offset < token_type.get_end(token) {
             return token;
         }
         position = position + 1;
@@ -284,16 +253,11 @@ fn lsp_doc_above(tokens, index) {
     done := false;
     while cursor >= 0 && !done {
         token := list.get(tokens, cursor);
-        if !lsp_is_comment(token) || !str.starts_with(map.get(token, "text"), DOC_COMMENT_PREFIX) {
+        if !token_type.is_comment(token) || !str.starts_with(token_type.get_text(token), symbols.DOC_COMMENT_PREFIX) {
             done = true;
         } else {
-            comment := str.trim(
-                str.slice(
-                    map.get(token, "text"),
-                    str.length(DOC_COMMENT_PREFIX),
-                    str.length(map.get(token, "text"))
-                )
-            );
+            raw := token_type.get_text(token);
+            comment := str.trim(str.slice(raw, str.length(symbols.DOC_COMMENT_PREFIX), str.length(raw)));
             list.set(lines, list.length(lines), comment);
             cursor = cursor - 1;
         }
@@ -307,46 +271,51 @@ fn lsp_declarations(tokens) {
     position := 0;
     while position < list.length(tokens) {
         token := list.get(tokens, position);
-        text := map.get(token, "text");
-        if map.get(token, "kind") == "keyword" && text == "fn" {
+        text := token_type.get_text(token);
+        if token_type.is_kind(token, token_type.KIND_KEYWORD) && text == symbols.KW_FN {
             name := list.get(tokens, position + 1);
-            if map.get(name, "kind") == "identifier" {
+            if token_type.is_identifier(name) {
                 doc_index := position;
-                if doc_index > 0 && map.get(list.get(tokens, doc_index - 1), "text") == "#intrinsic" {
+                if doc_index > 0 && token_type.has_text(list.get(tokens, doc_index - 1), symbols.KW_INTRINSIC) {
                     doc_index = doc_index - 1;
                 }
-                declaration := map.new();
-                map.set(declaration, "name", map.get(name, "text"));
-                map.set(declaration, "token", name);
-                map.set(declaration, "doc", lsp_doc_above(tokens, doc_index));
                 parameters := list.new();
                 cursor := position + 2;
-                while cursor < list.length(tokens) && map.get(list.get(tokens, cursor), "text") != ")" {
-                    if map.get(list.get(tokens, cursor), "kind") == "identifier" {
-                        list.set(parameters, list.length(parameters), map.get(list.get(tokens, cursor), "text"));
+                while cursor < list.length(tokens) && !token_type.has_text(list.get(tokens, cursor), symbols.SYM_RPAREN) {
+                    if token_type.is_identifier(list.get(tokens, cursor)) {
+                        list.set(parameters, list.length(parameters), token_type.get_text(list.get(tokens, cursor)));
                     }
                     cursor = cursor + 1;
                 }
-                map.set(declaration, "kind", "function");
-                map.set(
-                    declaration,
-                    "signature",
-                    "fn " + map.get(name, "text") + "(" + list.join(", ", parameters) + ")"
+                fname := token_type.get_text(name);
+                list.set(
+                    result,
+                    list.length(result),
+                    lsp_type.new_local_decl(
+                        fname,
+                        name,
+                        lsp_doc_above(tokens, doc_index),
+                        symbols.DECL_FUNCTION,
+                        "fn " + fname + "(" + list.join(", ", parameters) + ")"
+                    )
                 );
-                list.set(result, list.length(result), declaration);
             }
         }
-        if map.get(token, "kind") == "identifier" && map.get(list.get(tokens, position + 1), "text") == ":=" {
+        if token_type.is_identifier(token) && token_type.has_text(list.get(tokens, position + 1), symbols.OP_DECLARE) {
             is_import_alias := position + 2 < list.length(tokens)
-                && map.get(list.get(tokens, position + 2), "text") == "import";
+                && token_type.has_text(list.get(tokens, position + 2), symbols.KW_IMPORT);
             if !is_import_alias {
-                declaration := map.new();
-                map.set(declaration, "name", text);
-                map.set(declaration, "token", token);
-                map.set(declaration, "doc", lsp_doc_above(tokens, position));
-                map.set(declaration, "kind", "variable");
-                map.set(declaration, "signature", text + " :=");
-                list.set(result, list.length(result), declaration);
+                list.set(
+                    result,
+                    list.length(result),
+                    lsp_type.new_local_decl(
+                        text,
+                        token,
+                        lsp_doc_above(tokens, position),
+                        symbols.DECL_VARIABLE,
+                        text + " :="
+                    )
+                );
             }
         }
         position = position + 1;
@@ -357,19 +326,19 @@ fn lsp_declarations(tokens) {
 /// Return a map of alias -> import AST node for the entry module.
 fn lsp_entry_imports(program, entry) {
     out := map.new();
-    if !val.is_map(program) || !map.has(program, "modules") {
+    if !val.is_map(program) || !module_type.has_modules(program) {
         return out;
     }
-    mods := map.get(program, "modules");
+    mods := module_type.get_modules(program);
     if !val.is_map(mods) || !map.has(mods, entry) {
         return out;
     }
-    imports := map.get(map.get(map.get(mods, entry), "ast"), "imports");
+    imports := ast_type.get_imports(module_type.get_ast(map.get(mods, entry)));
     i := 0;
     while i < list.length(imports) {
         imp := list.get(imports, i);
-        if map.has(imp, "alias") && map.get(imp, "alias") != "" {
-            map.set(out, map.get(imp, "alias"), imp);
+        if ast_type.has_alias(imp) && ast_type.get_alias(imp) != "" {
+            map.set(out, ast_type.get_alias(imp), imp);
         }
         i = i + 1;
     }
@@ -380,9 +349,11 @@ fn lsp_entry_imports(program, entry) {
 fn lsp_dot_qualifier(tokens, token) {
     idx := -1;
     i := 0;
+    t_start := token_type.get_start(token);
+    t_end := token_type.get_end(token);
     while i < list.length(tokens) {
         t := list.get(tokens, i);
-        if map.get(t, "start") == map.get(token, "start") && map.get(t, "end") == map.get(token, "end") {
+        if token_type.get_start(t) == t_start && token_type.get_end(t) == t_end {
             idx = i;
             i = list.length(tokens);
         } else {
@@ -393,20 +364,20 @@ fn lsp_dot_qualifier(tokens, token) {
         return "";
     }
     p := idx - 1;
-    while p >= 0 && lsp_is_comment(list.get(tokens, p)) {
+    while p >= 0 && token_type.is_comment(list.get(tokens, p)) {
         p = p - 1;
     }
-    if p < 1 || map.get(list.get(tokens, p), "text") != "." {
+    if p < 1 || !token_type.has_text(list.get(tokens, p), symbols.SYM_DOT) {
         return "";
     }
     q := p - 1;
-    while q >= 0 && lsp_is_comment(list.get(tokens, q)) {
+    while q >= 0 && token_type.is_comment(list.get(tokens, q)) {
         q = q - 1;
     }
-    if q < 0 || map.get(list.get(tokens, q), "kind") != "identifier" {
+    if q < 0 || !token_type.is_identifier(list.get(tokens, q)) {
         return "";
     }
-    return map.get(list.get(tokens, q), "text");
+    return token_type.get_text(list.get(tokens, q));
 }
 
 /// Look up an exported function or global member of an imported module alias.
@@ -419,24 +390,24 @@ fn lsp_lookup_module_member(program, entry, alias, member) {
         return 0;
     }
     imp := map.get(imports, alias);
-    if !map.has(imp, "resolved_path") {
+    if !ast_type.has_resolved_path(imp) {
         return 0;
     }
-    target := map.get(imp, "resolved_path");
-    decl_index := map.get(program, "decl_index");
-    if !val.is_map(decl_index) || !map.has(decl_index, "module_exports") {
+    target := ast_type.get_resolved_path(imp);
+    decl_index := module_type.get_decl_index(program);
+    if !val.is_map(decl_index) || !module_type.has_module_exports(decl_index) {
         return 0;
     }
-    exports := map.get(decl_index, "module_exports");
+    exports := module_type.get_module_exports(decl_index);
     if !map.has(exports, target) {
         return 0;
     }
     mod_exp := map.get(exports, target);
-    fns := map.get(mod_exp, "functions");
+    fns := module_type.get_export_functions(mod_exp);
     if map.has(fns, member) {
         return map.get(fns, member);
     }
-    globals := map.get(mod_exp, "globals");
+    globals := module_type.get_export_globals(mod_exp);
     if map.has(globals, member) {
         return map.get(globals, member);
     }
@@ -445,26 +416,20 @@ fn lsp_lookup_module_member(program, entry, alias, member) {
 
 /// Build an LSP hover map for a compile-time module import alias.
 fn lsp_hover_from_import(program, imp, token) {
-    alias := map.get(imp, "alias");
-    spec := map.get(imp, "path");
+    alias := ast_type.get_alias(imp);
+    spec := ast_type.get_path(imp);
     doc_lines := list.new();
-    if val.is_map(program) && map.has(imp, "resolved_path") {
-        mods := map.get(program, "modules");
-        target := map.get(imp, "resolved_path");
+    if val.is_map(program) && ast_type.has_resolved_path(imp) {
+        mods := module_type.get_modules(program);
+        target := ast_type.get_resolved_path(imp);
         if val.is_map(mods) && map.has(mods, target) {
-            mod_doc := map.get(map.get(mods, target), "doc");
+            mod_doc := module_type.get_doc(map.get(mods, target));
             if val.is_list(mod_doc) {
                 doc_lines = mod_doc;
             }
         }
     }
-    content := map.new();
-    map.set(content, "kind", "markdown");
-    map.set(content, "value", lsp_markdown(alias + " := import \"" + spec + "\"", doc_lines));
-    hover := map.new();
-    map.set(hover, "contents", content);
-    map.set(hover, "range", lsp_range_of(token));
-    return hover;
+    return lsp_type.new_hover(lsp_markdown(alias + " := import \"" + spec + "\"", doc_lines), lsp_range_of(token));
 }
 
 /// Cache the shared mini:// resource index for hover link rewriting.
@@ -498,7 +463,7 @@ fn lsp_find_declaration(tokens, name) {
     declarations := lsp_declarations(tokens);
     position := 0;
     while position < list.length(declarations) {
-        if map.get(list.get(declarations, position), "name") == name {
+        if lsp_type.get_name(list.get(declarations, position)) == name {
             found = list.get(declarations, position);
         }
         position = position + 1;
@@ -509,18 +474,15 @@ fn lsp_find_declaration(tokens, name) {
 /// Return hover content at an offset for local declarations.
 fn lsp_hover(tokens, offset) {
     token := lsp_token_at(tokens, offset);
-    if token == 0 || map.get(token, "kind") != "identifier" {
+    if token == 0 || !token_type.is_identifier(token) {
         return 0;
     }
-    found := lsp_find_declaration(tokens, map.get(token, "text"));
+    found := lsp_find_declaration(tokens, token_type.get_text(token));
     if found != 0 {
-        content := map.new();
-        map.set(content, "kind", "markdown");
-        map.set(content, "value", lsp_markdown(map.get(found, "signature"), map.get(found, "doc")));
-        hover := map.new();
-        map.set(hover, "contents", content);
-        map.set(hover, "range", lsp_range_of(token));
-        return hover;
+        return lsp_type.new_hover(
+            lsp_markdown(lsp_type.get_signature(found), lsp_type.get_doc(found)),
+            lsp_range_of(token)
+        );
     }
     return 0;
 }
@@ -528,28 +490,19 @@ fn lsp_hover(tokens, offset) {
 /// Return the declaration at an offset.
 fn lsp_definition(tokens, offset) {
     token := lsp_token_at(tokens, offset);
-    if token == 0 || map.get(token, "kind") != "identifier" {
+    if token == 0 || !token_type.is_identifier(token) {
         return 0;
     }
-    return lsp_find_declaration(tokens, map.get(token, "text"));
+    return lsp_find_declaration(tokens, token_type.get_text(token));
 }
 
 /// Construct one LSP CompletionItem map with optional markdown documentation.
 fn make_completion_item(label, kind, detail, doc_lines) {
-    item := map.new();
-    map.set(item, "label", label);
-    map.set(item, "kind", kind);
-    if detail != "" {
-        map.set(item, "detail", detail);
-    }
-    map.set(item, "insertText", label);
+    doc_text := "";
     if val.is_list(doc_lines) && list.length(doc_lines) > 0 {
-        documentation := map.new();
-        map.set(documentation, "kind", "markdown");
-        map.set(documentation, "value", list.join("\n", doc_lines));
-        map.set(item, "documentation", documentation);
+        doc_text = list.join("\n", doc_lines);
     }
-    return item;
+    return lsp_type.new_completion_item(label, kind, detail, doc_text);
 }
 
 /// Append completion items for exported declarations in `decls_map` matching `prefix`.
@@ -563,9 +516,9 @@ fn append_export_completions(items, seen, decls_map, prefix, kind, include_doc) 
             decl := map.get(decls_map, name);
             doc_lines := 0;
             if include_doc {
-                doc_lines = map.get(decl, "doc");
+                doc_lines = module_type.get_decl_doc(decl);
             }
-            list.push_back(items, make_completion_item(name, kind, map.get(decl, "signature"), doc_lines));
+            list.push_back(items, make_completion_item(name, kind, module_type.get_decl_signature(decl), doc_lines));
         }
         i = i + 1;
     }
@@ -583,12 +536,12 @@ fn complete_dot_members(text, dot_pos, prefix, program, entry, items, seen) {
     if alias == "" || !map.has(imports, alias) || !val.is_map(program) {
         return items;
     }
-    target := map.get(map.get(imports, alias), "resolved_path");
-    decl_index := map.get(program, "decl_index");
-    if !val.is_map(decl_index) || !map.has(decl_index, "module_exports") {
+    target := ast_type.get_resolved_path(map.get(imports, alias));
+    decl_index := module_type.get_decl_index(program);
+    if !val.is_map(decl_index) || !module_type.has_module_exports(decl_index) {
         return items;
     }
-    exports := map.get(decl_index, "module_exports");
+    exports := module_type.get_module_exports(decl_index);
     if !map.has(exports, target) {
         return items;
     }
@@ -596,17 +549,17 @@ fn complete_dot_members(text, dot_pos, prefix, program, entry, items, seen) {
     append_export_completions(
         items,
         seen,
-        map.get(mod_exp, "functions"),
+        module_type.get_export_functions(mod_exp),
         prefix,
-        LSP_COMPLETION_FUNCTION,
+        lsp_type.COMPLETION_FUNCTION,
         true
     );
     append_export_completions(
         items,
         seen,
-        map.get(mod_exp, "globals"),
+        module_type.get_export_globals(mod_exp),
         prefix,
-        LSP_COMPLETION_VARIABLE,
+        lsp_type.COMPLETION_VARIABLE,
         false
     );
     return items;
@@ -616,7 +569,7 @@ fn complete_dot_members(text, dot_pos, prefix, program, entry, items, seen) {
 fn lsp_completions(tokens, text, offset, program, entry) {
     items := list.new();
     token := lsp_token_at(tokens, offset);
-    if token != 0 && (map.get(token, "kind") == "comment" || map.get(token, "kind") == "text") {
+    if token != 0 && (token_type.is_comment(token) || token_type.is_kind(token, token_type.KIND_TEXT)) {
         return items;
     }
     start := offset;
@@ -626,7 +579,7 @@ fn lsp_completions(tokens, text, offset, program, entry) {
     prefix := str.slice(text, start, offset);
     seen := map.new();
 
-    if start > 0 && str.get(text, start - 1) == "." {
+    if start > 0 && str.get(text, start - 1) == symbols.SYM_DOT {
         return complete_dot_members(text, start - 1, prefix, program, entry, items, seen);
     }
 
@@ -634,16 +587,21 @@ fn lsp_completions(tokens, text, offset, program, entry) {
     position := 0;
     while position < list.length(declarations) {
         declaration := list.get(declarations, position);
-        name := map.get(declaration, "name");
+        name := lsp_type.get_name(declaration);
         if !map.has(seen, name) && str.starts_with(name, prefix) {
             map.set(seen, name, true);
-            kind := LSP_COMPLETION_VARIABLE;
-            if map.get(declaration, "kind") == "function" {
-                kind = LSP_COMPLETION_FUNCTION;
+            kind := lsp_type.COMPLETION_VARIABLE;
+            if lsp_type.get_kind(declaration) == symbols.DECL_FUNCTION {
+                kind = lsp_type.COMPLETION_FUNCTION;
             }
             list.push_back(
                 items,
-                make_completion_item(name, kind, map.get(declaration, "signature"), map.get(declaration, "doc"))
+                make_completion_item(
+                    name,
+                    kind,
+                    lsp_type.get_signature(declaration),
+                    lsp_type.get_doc(declaration)
+                )
             );
         }
         position = position + 1;
@@ -657,19 +615,29 @@ fn lsp_completions(tokens, text, offset, program, entry) {
         if !map.has(seen, alias) && str.starts_with(alias, prefix) {
             map.set(seen, alias, true);
             imp := map.get(imports, alias);
-            detail := alias + " := import \"" + map.get(imp, "path") + "\"";
-            list.push_back(items, make_completion_item(alias, LSP_COMPLETION_MODULE, detail, 0));
+            detail := alias + " := import \"" + ast_type.get_path(imp) + "\"";
+            list.push_back(items, make_completion_item(alias, lsp_type.COMPLETION_MODULE, detail, 0));
         }
         ai = ai + 1;
     }
 
-    keywords := list.of("import", "#intrinsic", "fn", "return", "if", "else", "while", "true", "false");
+    keywords := list.of(
+        symbols.KW_IMPORT,
+        symbols.KW_INTRINSIC,
+        symbols.KW_FN,
+        symbols.KW_RETURN,
+        symbols.KW_IF,
+        symbols.KW_ELSE,
+        symbols.KW_WHILE,
+        symbols.KW_TRUE,
+        symbols.KW_FALSE
+    );
     position = 0;
     while position < list.length(keywords) {
         keyword := list.get(keywords, position);
         if !map.has(seen, keyword) && str.starts_with(keyword, prefix) {
             map.set(seen, keyword, true);
-            list.push_back(items, make_completion_item(keyword, LSP_COMPLETION_KEYWORD, "", 0));
+            list.push_back(items, make_completion_item(keyword, lsp_type.COMPLETION_KEYWORD, "", 0));
         }
         position = position + 1;
     }
@@ -699,12 +667,7 @@ fn lsp_reply_error(id, code, message) {
 
 /// Publish diagnostics for a document.
 fn lsp_publish(uri, version, diagnostics) {
-    params := map.new();
-    map.set(params, "uri", uri);
-    if version >= 0 {
-        map.set(params, "version", version);
-    }
-    map.set(params, "diagnostics", diagnostics);
+    params := lsp_type.new_publish_params(uri, version, diagnostics);
     lsp_send(
         "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":" + json.text(params) + "}"
     );
@@ -714,8 +677,8 @@ fn lsp_publish(uri, version, diagnostics) {
 /// Return formatter output for valid text in-process, or 0.
 fn lsp_format_text(text) {
     formatted := format.format_source(text, "<lsp>");
-    if map.get(formatted, "ok") {
-        return map.get(formatted, "text");
+    if fmt_type.is_ok(formatted) {
+        return fmt_type.get_text(formatted);
     }
     return 0;
 }
@@ -723,28 +686,31 @@ fn lsp_format_text(text) {
 /// Replace or update one open document and publish diagnostics.
 fn lsp_diagnose(documents, uri, text, version) {
     document := map.get(documents, uri);
-    if !val.is_map(document) || map.get(document, "version") != version {
+    if !val.is_map(document) || lsp_type.get_version(document) != version {
         return 0;
     }
     outcome := lsp_analyze_document(documents, document, uri);
-    if map.get(map.get(documents, uri), "version") != version {
+    if lsp_type.get_version(map.get(documents, uri)) != version {
         return 0;
     }
     diagnostics := list.new();
-    source := map.get(outcome, "diagnostics");
+    source := lsp_type.get_diagnostics(outcome);
     position := 0;
     while position < list.length(source) {
         diagnostic := list.get(source, position);
-        entry := map.new();
-        severity := LSP_SEVERITY_ERROR;
-        if map.has(diagnostic, "severity") && map.get(diagnostic, "severity") == diag.DIAG_WARNING {
-            severity = LSP_SEVERITY_WARNING;
+        severity := lsp_type.SEVERITY_ERROR;
+        if diag_type.is_warning(diagnostic) {
+            severity = lsp_type.SEVERITY_WARNING;
         }
-        map.set(entry, "range", lsp_diagnostic_range(text, diagnostic));
-        map.set(entry, "severity", severity);
-        map.set(entry, "source", "mini");
-        map.set(entry, "message", map.get(diagnostic, "message"));
-        list.set(diagnostics, list.length(diagnostics), entry);
+        list.set(
+            diagnostics,
+            list.length(diagnostics),
+            lsp_type.new_diagnostic(
+                lsp_diagnostic_range(text, diagnostic),
+                severity,
+                diag_type.get_message(diagnostic)
+            )
+        );
         position = position + 1;
     }
     lsp_publish(uri, version, diagnostics);
@@ -753,108 +719,88 @@ fn lsp_diagnose(documents, uri, text, version) {
 
 /// Handle a document formatting request.
 fn lsp_formatting(documents, params) {
-    uri := map.get(map.get(params, "textDocument"), "uri");
+    uri := lsp_type.get_uri(lsp_type.get_text_document(params));
     document := map.get(documents, uri);
     if !val.is_map(document) {
         return "null";
     }
-    text := map.get(document, "text");
+    text := lsp_type.get_text(document);
     outcome := lsp_analyze_document(documents, document, uri);
-    if list.length(map.get(outcome, "diagnostics")) > 0 {
+    if list.length(lsp_type.get_diagnostics(outcome)) > 0 {
         return "null";
     }
     formatted := lsp_format_text(text);
     if !val.is_text(formatted) || formatted == text {
         return "null";
     }
-    range := map.new();
-    start := map.new();
-    map.set(start, "line", 0);
-    map.set(start, "character", 0);
-    map.set(range, "start", start);
-    map.set(range, "end", lsp_position_at(text, str.length(text)));
-    edit := map.new();
-    map.set(edit, "range", range);
-    map.set(edit, "newText", formatted);
-    edits := list.new();
-    list.set(edits, 0, edit);
+    range := lsp_type.new_range(lsp_type.new_position(0, 0), lsp_position_at(text, str.length(text)));
+    edits := list.of(lsp_type.new_text_edit(range, formatted));
     return json.text(edits);
 }
 
 /// Build an LSP range from a DeclIndex info entry.
 fn lsp_decl_info_range(info) {
-    if map.has(info, "name_token") && val.is_map(map.get(info, "name_token")) {
-        return lsp_range_of(map.get(info, "name_token"));
+    if module_type.has_decl_name_token(info) && val.is_map(module_type.get_decl_name_token(info)) {
+        return lsp_range_of(module_type.get_decl_name_token(info));
     }
-    line := map.get(info, "line") - 1;
+    line := module_type.get_decl_line(info) - 1;
     if line < 0 {
         line = 0;
     }
-    col := map.get(info, "column") - 1;
+    col := module_type.get_decl_column(info) - 1;
     if col < 0 {
         col = 0;
     }
-    start := map.new();
-    map.set(start, "line", line);
-    map.set(start, "character", col);
-    finish := map.new();
-    map.set(finish, "line", line);
-    map.set(finish, "character", col + str.length(map.get(info, "name")));
-    range := map.new();
-    map.set(range, "start", start);
-    map.set(range, "end", finish);
-    return range;
+    return lsp_type.new_range(
+        lsp_type.new_position(line, col),
+        lsp_type.new_position(line, col + str.length(module_type.get_decl_name(info)))
+    );
 }
 
 /// Build an LSP hover map from a DeclIndex entry (supporting list or text doc fields).
 fn lsp_hover_from_decl_info(info, token) {
-    doc_raw := map.get(info, "doc");
+    doc_raw := module_type.get_decl_doc(info);
     doc_lines := list.new();
     if val.is_list(doc_raw) {
         doc_lines = doc_raw;
     } else if val.is_text(doc_raw) && doc_raw != "" {
         doc_lines = str.split(doc_raw, "\n");
     }
-    content := map.new();
-    map.set(content, "kind", "markdown");
-    map.set(content, "value", lsp_markdown(map.get(info, "signature"), doc_lines));
-    hover := map.new();
-    map.set(hover, "contents", content);
-    map.set(hover, "range", lsp_range_of(token));
-    return hover;
+    return lsp_type.new_hover(lsp_markdown(module_type.get_decl_signature(info), doc_lines), lsp_range_of(token));
 }
 
 /// Handle a hover request (local declarations, module aliases, and dot-qualified members).
 fn lsp_hover_reply(documents, params) {
-    text_document := map.get(params, "textDocument");
-    position := map.get(params, "position");
+    text_document := lsp_type.get_text_document(params);
+    position := lsp_type.get_position(params);
     if !val.is_map(text_document) || !val.is_map(position) {
         return "null";
     }
-    uri := map.get(text_document, "uri");
+    uri := lsp_type.get_uri(text_document);
     document := map.get(documents, uri);
     if !val.is_map(document) {
         return "null";
     }
-    text := map.get(document, "text");
+    text := lsp_type.get_text(document);
     outcome := lsp_analyze_document(documents, document, uri);
-    tokens := map.get(outcome, "tokens");
-    program := map.get(outcome, "program");
-    entry := map.get(outcome, "entry");
+    tokens := lsp_type.get_tokens(outcome);
+    program := lsp_type.get_program(outcome);
+    entry := lsp_type.get_entry(outcome);
     offset := lsp_offset_at(text, position);
     token := lsp_token_at(tokens, offset);
-    if token != 0 && map.get(token, "kind") == "identifier" {
+    if token != 0 && token_type.is_identifier(token) {
         qual := lsp_dot_qualifier(tokens, token);
         if qual != "" {
-            member_info := lsp_lookup_module_member(program, entry, qual, map.get(token, "text"));
+            member_info := lsp_lookup_module_member(program, entry, qual, token_type.get_text(token));
             if member_info != 0 {
                 return json.text(lsp_hover_from_decl_info(member_info, token));
             }
             return "null";
         }
         imports := lsp_entry_imports(program, entry);
-        if map.has(imports, map.get(token, "text")) {
-            return json.text(lsp_hover_from_import(program, map.get(imports, map.get(token, "text")), token));
+        tname := token_type.get_text(token);
+        if map.has(imports, tname) {
+            return json.text(lsp_hover_from_import(program, map.get(imports, tname), token));
         }
     }
     hover := lsp_hover(tokens, offset);
@@ -866,100 +812,90 @@ fn lsp_hover_reply(documents, params) {
 
 /// Handle a completion request.
 fn lsp_completion_reply(documents, params) {
-    text_document := map.get(params, "textDocument");
-    position := map.get(params, "position");
+    text_document := lsp_type.get_text_document(params);
+    position := lsp_type.get_position(params);
     if !val.is_map(text_document) || !val.is_map(position) {
         return "{\"isIncomplete\":false,\"items\":[]}";
     }
-    uri := map.get(text_document, "uri");
+    uri := lsp_type.get_uri(text_document);
     document := map.get(documents, uri);
     if !val.is_map(document) {
         return "{\"isIncomplete\":false,\"items\":[]}";
     }
-    text := map.get(document, "text");
+    text := lsp_type.get_text(document);
     outcome := lsp_analyze_document(documents, document, uri);
-    reply := map.new();
-    map.set(reply, "isIncomplete", false);
-    map.set(
-        reply,
-        "items",
-        lsp_completions(
-            map.get(outcome, "tokens"),
-            text,
-            lsp_offset_at(text, position),
-            map.get(outcome, "program"),
-            map.get(outcome, "entry")
-        )
+    items := lsp_completions(
+        lsp_type.get_tokens(outcome),
+        text,
+        lsp_offset_at(text, position),
+        lsp_type.get_program(outcome),
+        lsp_type.get_entry(outcome)
     );
-    return json.text(reply);
+    return json.text(lsp_type.new_completion_list(false, items));
 }
 
 /// Build a JSON Location pointing to line 0, character 0 of resolved_path.
 fn file_start_location_json(resolved_path) {
-    z := map.new();
-    map.set(z, "line", 0);
-    map.set(z, "character", 0);
-    r := map.new();
-    map.set(r, "start", z);
-    map.set(r, "end", z);
-    reply := map.new();
-    map.set(reply, "uri", lsp_path_to_uri(resolved_path));
-    map.set(reply, "range", r);
-    return json.text(reply);
+    z := lsp_type.new_position(0, 0);
+    return json.text(lsp_type.new_location(lsp_path_to_uri(resolved_path), lsp_type.new_range(z, z)));
 }
 
 /// Handle a definition request (local declarations, module aliases, dot-qualified members, and import strings).
 fn lsp_definition_reply(documents, params) {
-    text_document := map.get(params, "textDocument");
-    position := map.get(params, "position");
+    text_document := lsp_type.get_text_document(params);
+    position := lsp_type.get_position(params);
     if !val.is_map(text_document) || !val.is_map(position) {
         return "null";
     }
-    uri := map.get(text_document, "uri");
+    uri := lsp_type.get_uri(text_document);
     document := map.get(documents, uri);
     if !val.is_map(document) {
         return "null";
     }
-    text := map.get(document, "text");
+    text := lsp_type.get_text(document);
     outcome := lsp_analyze_document(documents, document, uri);
-    tokens := map.get(outcome, "tokens");
+    tokens := lsp_type.get_tokens(outcome);
     offset := lsp_offset_at(text, position);
     token := lsp_token_at(tokens, offset);
-    program := map.get(outcome, "program");
-    entry := map.get(outcome, "entry");
+    program := lsp_type.get_program(outcome);
+    entry := lsp_type.get_entry(outcome);
 
-    if token != 0 && map.get(token, "kind") == "text" && val.is_map(program) {
-        mods := map.get(program, "modules");
+    if token != 0 && token_type.is_kind(token, token_type.KIND_TEXT) && val.is_map(program) {
+        mods := module_type.get_modules(program);
         if val.is_map(mods) && map.has(mods, entry) {
-            imports := map.get(map.get(map.get(mods, entry), "ast"), "imports");
+            imports := ast_type.get_imports(module_type.get_ast(map.get(mods, entry)));
             ii := 0;
             while ii < list.length(imports) {
                 imp := list.get(imports, ii);
-                if map.get(imp, "start") <= offset && offset <= map.get(imp, "end") && map.has(imp, "resolved_path") {
-                    return file_start_location_json(map.get(imp, "resolved_path"));
+                if ast_type.get_start(imp) <= offset && offset <= ast_type.get_end(imp)
+                    && ast_type.has_resolved_path(imp) {
+                    return file_start_location_json(ast_type.get_resolved_path(imp));
                 }
                 ii = ii + 1;
             }
         }
     }
 
-    if token != 0 && map.get(token, "kind") == "identifier" {
+    if token != 0 && token_type.is_identifier(token) {
         qual := lsp_dot_qualifier(tokens, token);
         if qual != "" {
-            cross := lsp_lookup_module_member(program, entry, qual, map.get(token, "text"));
+            cross := lsp_lookup_module_member(program, entry, qual, token_type.get_text(token));
             if cross != 0 {
-                reply := map.new();
-                map.set(reply, "uri", lsp_path_to_uri(map.get(cross, "canonical_module")));
-                map.set(reply, "range", lsp_decl_info_range(cross));
-                return json.text(reply);
+                return json.text(
+                    lsp_type.new_location(
+                        lsp_path_to_uri(module_type.get_decl_canonical_module(cross)),
+                        lsp_decl_info_range(cross)
+                    )
+                );
             }
             return "null";
         }
         imports := lsp_entry_imports(program, entry);
-        if map.has(imports, map.get(token, "text")) {
-            imp := map.get(imports, map.get(token, "text"));
-            if map.has(imp, "resolved_path") {
-                return file_start_location_json(map.get(imp, "resolved_path"));
+        tname := token_type.get_text(token);
+        if map.has(imports, tname) {
+            imp := map.get(imports, tname);
+            if ast_type.has_resolved_path(imp) {
+                return file_start_location_json(ast_type.get_resolved_path(imp));
             }
             return "null";
         }
@@ -967,95 +903,86 @@ fn lsp_definition_reply(documents, params) {
 
     declaration := lsp_definition(tokens, offset);
     if declaration != 0 {
-        reply := map.new();
-        map.set(reply, "uri", uri);
-        map.set(reply, "range", lsp_range_of(map.get(declaration, "token")));
-        return json.text(reply);
+        return json.text(lsp_type.new_location(uri, lsp_range_of(lsp_type.get_token(declaration))));
     }
     return "null";
 }
 
 /// Handle a textDocument/documentSymbol request returning top-level functions and bindings.
 fn lsp_document_symbol_reply(documents, params) {
-    text_document := map.get(params, "textDocument");
+    text_document := lsp_type.get_text_document(params);
     if !val.is_map(text_document) {
         return "[]";
     }
-    uri := map.get(text_document, "uri");
+    uri := lsp_type.get_uri(text_document);
     document := map.get(documents, uri);
     if !val.is_map(document) {
         return "[]";
     }
     outcome := lsp_analyze_document(documents, document, uri);
-    decls := lsp_declarations(map.get(outcome, "tokens"));
-    symbols := list.new();
+    decls := lsp_declarations(lsp_type.get_tokens(outcome));
+    out_symbols := list.new();
     i := 0;
     while i < list.length(decls) {
         d := list.get(decls, i);
-        sym := map.new();
-        map.set(sym, "name", map.get(d, "name"));
-        if map.get(d, "kind") == "function" {
-            map.set(sym, "kind", LSP_SYMBOL_FUNCTION);
-        } else {
-            map.set(sym, "kind", LSP_SYMBOL_VARIABLE);
+        sym_kind := lsp_type.SYMBOL_VARIABLE;
+        if lsp_type.get_kind(d) == symbols.DECL_FUNCTION {
+            sym_kind = lsp_type.SYMBOL_FUNCTION;
         }
-        r := lsp_range_of(map.get(d, "token"));
-        map.set(sym, "range", r);
-        map.set(sym, "selectionRange", r);
-        list.push_back(symbols, sym);
+        list.push_back(
+            out_symbols,
+            lsp_type.new_document_symbol(lsp_type.get_name(d), sym_kind, lsp_range_of(lsp_type.get_token(d)))
+        );
         i = i + 1;
     }
-    return json.text(symbols);
+    return json.text(out_symbols);
 }
 
 /// Handle a textDocument/references request across all loaded project modules.
 fn lsp_references_reply(documents, params) {
-    text_document := map.get(params, "textDocument");
-    position := map.get(params, "position");
+    text_document := lsp_type.get_text_document(params);
+    position := lsp_type.get_position(params);
     if !val.is_map(text_document) || !val.is_map(position) {
         return "[]";
     }
-    uri := map.get(text_document, "uri");
+    uri := lsp_type.get_uri(text_document);
     document := map.get(documents, uri);
     if !val.is_map(document) {
         return "[]";
     }
-    text := map.get(document, "text");
+    text := lsp_type.get_text(document);
     outcome := lsp_analyze_document(documents, document, uri);
-    tokens := map.get(outcome, "tokens");
+    tokens := lsp_type.get_tokens(outcome);
     token := lsp_token_at(tokens, lsp_offset_at(text, position));
-    if token == 0 || map.get(token, "kind") != "identifier" {
+    if token == 0 || !token_type.is_identifier(token) {
         return "[]";
     }
-    target_name := map.get(token, "text");
+    target_name := token_type.get_text(token);
     stdlib_dir := fpath.normalize(project_config.project_resolve_stdlib(""));
-    entry := map.get(outcome, "entry");
+    entry := lsp_type.get_entry(outcome);
     in_stdlib := stdlib_dir != "" && str.starts_with(entry, stdlib_dir);
 
     refs := list.new();
-    program := map.get(outcome, "program");
-    if val.is_map(program) && map.has(program, "modules") {
-        order := map.get(program, "order");
-        mods := map.get(program, "modules");
+    program := lsp_type.get_program(outcome);
+    if val.is_map(program) && module_type.has_modules(program) {
+        order := module_type.get_order(program);
+        mods := module_type.get_modules(program);
         mi := 0;
         while mi < list.length(order) {
             mod_path := list.get(order, mi);
             if in_stdlib || stdlib_dir == "" || !str.starts_with(mod_path, stdlib_dir) {
                 rec := map.get(mods, mod_path);
-                mod_src := map.get(rec, "source");
-                mod_tokens := map.get(lexer.lex_tokenize_opts(mod_src, mod_path, false, false), "tokens");
+                mod_src := module_type.get_source(rec);
+                mod_tokens := lexer_type.get_tokens(lexer.lex_tokenize_opts(mod_src, mod_path, false, false));
                 ti := 0;
                 while ti < list.length(mod_tokens) {
                     tok := list.get(mod_tokens, ti);
-                    if map.get(tok, "kind") == "identifier" && map.get(tok, "text") == target_name {
-                        loc := map.new();
+                    if token_type.is_identifier(tok) && token_type.has_text(tok, target_name) {
+                        loc_uri := lsp_path_to_uri(mod_path);
                         if mod_path == entry {
-                            map.set(loc, "uri", uri);
-                        } else {
-                            map.set(loc, "uri", lsp_path_to_uri(mod_path));
+                            loc_uri = uri;
                         }
-                        map.set(loc, "range", lsp_range_of(tok));
-                        list.push_back(refs, loc);
+                        list.push_back(refs, lsp_type.new_location(loc_uri, lsp_range_of(tok)));
                     }
                     ti = ti + 1;
                 }
@@ -1068,47 +995,48 @@ fn lsp_references_reply(documents, params) {
 
 /// Handle a notification.
 fn lsp_notification(documents, shutting_down, method, params) {
-    if method == "initialized" {
+    if method == lsp_type.METHOD_INITIALIZED {
         return 0;
     }
-    if method == "exit" {
+    if method == lsp_type.METHOD_EXIT {
         if shutting_down {
             process.exit(0);
         }
         process.exit(1);
     }
-    if method == "textDocument/didOpen" {
-        text_document := map.get(params, "textDocument");
-        uri := map.get(text_document, "uri");
-        document := map.new();
-        map.set(document, "text", map.get(text_document, "text"));
-        map.set(document, "version", map.get(text_document, "version"));
-        map.set(documents, uri, document);
+    if method == lsp_type.METHOD_DID_OPEN {
+        text_document := lsp_type.get_text_document(params);
+        uri := lsp_type.get_uri(text_document);
+        doc_text := lsp_type.get_text(text_document);
+        doc_version := lsp_type.get_version(text_document);
+        map.set(documents, uri, lsp_type.new_document(doc_text, doc_version));
         LSP_DOC_EPOCH = LSP_DOC_EPOCH + 1;
-        lsp_diagnose(documents, uri, map.get(document, "text"), map.get(document, "version"));
+        lsp_diagnose(documents, uri, doc_text, doc_version);
         return 0;
     }
-    if method == "textDocument/didChange" {
-        changed := map.get(params, "textDocument");
-        uri := map.get(changed, "uri");
+    if method == lsp_type.METHOD_DID_CHANGE {
+        changed := lsp_type.get_text_document(params);
+        uri := lsp_type.get_uri(changed);
         document := map.get(documents, uri);
         if !val.is_map(document) {
             return 0;
         }
-        changes := map.get(params, "contentChanges");
+        changes := lsp_type.get_content_changes(params);
         if list.length(changes) == 0 {
             return 0;
         }
         change := list.get(changes, list.length(changes) - 1);
-        map.set(document, "text", map.get(change, "text"));
-        map.set(document, "version", map.get(changed, "version"));
+        new_text := lsp_type.get_text(change);
+        new_version := lsp_type.get_version(changed);
+        lsp_type.set_text(document, new_text);
+        lsp_type.set_version(document, new_version);
         map.set(documents, uri, document);
         LSP_DOC_EPOCH = LSP_DOC_EPOCH + 1;
-        lsp_diagnose(documents, uri, map.get(document, "text"), map.get(document, "version"));
+        lsp_diagnose(documents, uri, new_text, new_version);
         return 0;
     }
-    if method == "textDocument/didClose" {
-        closed := map.get(map.get(params, "textDocument"), "uri");
+    if method == lsp_type.METHOD_DID_CLOSE {
+        closed := lsp_type.get_uri(lsp_type.get_text_document(params));
         map.set(documents, closed, 0);
         LSP_DOC_EPOCH = LSP_DOC_EPOCH + 1;
         lsp_publish(closed, -1, list.new());
@@ -1120,72 +1048,54 @@ fn lsp_notification(documents, shutting_down, method, params) {
 /// Handle one request message.
 fn lsp_request(documents, shutting_down, id, method, params) {
     if shutting_down {
-        lsp_reply_error(id, JSONRPC_INVALID_REQUEST, "server is shutting down");
+        lsp_reply_error(id, lsp_type.JSONRPC_INVALID_REQUEST, "server is shutting down");
         return 0;
     }
-    if method == "initialize" {
+    if method == lsp_type.METHOD_INITIALIZE {
         if val.is_map(params) {
-            if map.has(params, "rootUri") && val.is_text(map.get(params, "rootUri"))
-                && map.get(params, "rootUri") != "" {
-                LSP_WORKSPACE_ROOT = lsp_uri_to_path(map.get(params, "rootUri"));
-            } else if map.has(params, "workspaceFolders") && val.is_list(map.get(params, "workspaceFolders"))
-                && list.length(map.get(params, "workspaceFolders")) > 0 {
-                wf := list.get(map.get(params, "workspaceFolders"), 0);
-                if val.is_map(wf) && map.has(wf, "uri") && val.is_text(map.get(wf, "uri")) {
-                    LSP_WORKSPACE_ROOT = lsp_uri_to_path(map.get(wf, "uri"));
+            if lsp_type.has_root_uri(params) && val.is_text(lsp_type.get_root_uri(params))
+                && lsp_type.get_root_uri(params) != "" {
+                LSP_WORKSPACE_ROOT = lsp_uri_to_path(lsp_type.get_root_uri(params));
+            } else if lsp_type.has_workspace_folders(params) && val.is_list(lsp_type.get_workspace_folders(params))
+                && list.length(lsp_type.get_workspace_folders(params)) > 0 {
+                wf := list.get(lsp_type.get_workspace_folders(params), 0);
+                if val.is_map(wf) && lsp_type.has_uri(wf) && val.is_text(lsp_type.get_uri(wf)) {
+                    LSP_WORKSPACE_ROOT = lsp_uri_to_path(lsp_type.get_uri(wf));
                 }
             }
         }
-        capabilities := map.new();
-        map.set(capabilities, "textDocumentSync", LSP_SYNC_FULL);
-        map.set(capabilities, "documentFormattingProvider", true);
-        map.set(capabilities, "hoverProvider", true);
-        completion := map.new();
-        map.set(completion, "resolveProvider", false);
-        map.set(completion, "triggerCharacters", list.of("."));
-        map.set(capabilities, "completionProvider", completion);
-        map.set(capabilities, "definitionProvider", true);
-        map.set(capabilities, "documentSymbolProvider", true);
-        map.set(capabilities, "referencesProvider", true);
-        versions := map.get(json.value(file.read(fpath.join(project.root(), "config/versions.json"))), "value");
-        server_info := map.new();
-        map.set(server_info, "name", "mini-lang-server");
-        map.set(server_info, "version", "lsp-v" + map.get(versions, "group") + "-v" + map.get(versions, "lsp"));
-        result := map.new();
-        map.set(result, "capabilities", capabilities);
-        map.set(result, "serverInfo", server_info);
-        lsp_reply(id, json.text(result));
+        lsp_reply(id, json.text(lsp_type.new_initialize_result("mini-lang-server", lsp_version())));
         return 0;
     }
-    if method == "shutdown" {
+    if method == lsp_type.METHOD_SHUTDOWN {
         lsp_reply(id, "null");
         return 1;
     }
-    if method == "textDocument/formatting" {
+    if method == lsp_type.METHOD_FORMATTING {
         lsp_reply(id, lsp_formatting(documents, params));
         return 0;
     }
-    if method == "textDocument/hover" {
+    if method == lsp_type.METHOD_HOVER {
         lsp_reply(id, lsp_hover_reply(documents, params));
         return 0;
     }
-    if method == "textDocument/completion" {
+    if method == lsp_type.METHOD_COMPLETION {
         lsp_reply(id, lsp_completion_reply(documents, params));
         return 0;
     }
-    if method == "textDocument/definition" {
+    if method == lsp_type.METHOD_DEFINITION {
         lsp_reply(id, lsp_definition_reply(documents, params));
         return 0;
     }
-    if method == "textDocument/documentSymbol" {
+    if method == lsp_type.METHOD_DOCUMENT_SYMBOL {
         lsp_reply(id, lsp_document_symbol_reply(documents, params));
         return 0;
     }
-    if method == "textDocument/references" {
+    if method == lsp_type.METHOD_REFERENCES {
         lsp_reply(id, lsp_references_reply(documents, params));
         return 0;
     }
-    lsp_reply_error(id, JSONRPC_METHOD_NOT_FOUND, "method not found: " + method);
+    lsp_reply_error(id, lsp_type.JSONRPC_METHOD_NOT_FOUND, "method not found: " + method);
     return 0;
 }
 
@@ -1215,7 +1125,7 @@ fn lsp_read_message() {
 
 /// Return the language-server version label.
 fn lsp_version() {
-    versions := map.get(json.value(file.read(fpath.join(project.root(), "config/versions.json"))), "value");
+    versions := res.get_value(json.value(file.read(fpath.join(project.root(), "config/versions.json"))));
     return "lsp-v" + map.get(versions, "group") + "-v" + map.get(versions, "lsp");
 }
 
@@ -1228,18 +1138,16 @@ fn lsp_serve() {
         message := lsp_read_message();
         if message == 0 {
             running = false;
-        } else {
-            if map.has(message, "method") {
-                method := map.get(message, "method");
-                params := map.get(message, "params");
-                if map.has(message, "id") {
-                    shutdown := lsp_request(documents, shutting_down, map.get(message, "id"), method, params);
-                    if method == "shutdown" {
-                        shutting_down = true;
-                    }
-                } else {
-                    lsp_notification(documents, shutting_down, method, params);
+        } else if lsp_type.has_method(message) {
+            method := lsp_type.get_method(message);
+            params := lsp_type.get_params(message);
+            if lsp_type.has_id(message) {
+                lsp_request(documents, shutting_down, lsp_type.get_id(message), method, params);
+                if method == lsp_type.METHOD_SHUTDOWN {
+                    shutting_down = true;
                 }
+            } else {
+                lsp_notification(documents, shutting_down, method, params);
             }
         }
     }

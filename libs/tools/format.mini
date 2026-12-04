@@ -11,6 +11,11 @@ list := import "core/list";
 diag := import "compiler/diagnostic";
 lexer := import "compiler/lexer";
 parser := import "compiler/parser";
+lexer_type := import "compiler/type/lexer";
+parser_type := import "compiler/type/parser";
+symbols := import "compiler/type/symbols";
+token_type := import "compiler/type/token";
+fmt_type := import "./type/format";
 
 MAX_LINE_WIDTH := 120;
 INDENT_WIDTH := 4;
@@ -25,76 +30,76 @@ fn format_body(lines) {
     return list.join("\n", lines);
 }
 
-/// Return whether text is a word-like token for spacing.
+/// Return whether token is a word-like token for spacing.
 fn format_is_word(token) {
-    kind := map.get(token, "kind");
-    return kind == "identifier" || kind == "keyword" || kind == "number" || kind == "text";
+    kind := token_type.get_kind(token);
+    return kind == token_type.KIND_IDENTIFIER || kind == token_type.KIND_KEYWORD
+        || kind == token_type.KIND_NUMBER || kind == token_type.KIND_TEXT;
 }
 
 /// Return whether text is a binary operator.
 fn format_is_binary(text) {
-    return text == "=" || text == ":=" || text == "+" || text == "-" || text == "==" || text == "!=" || text == "<"
-        || text == "<=" || text == ">" || text == ">=" || text == "&&" || text == "||";
+    return text == symbols.OP_ASSIGN || text == symbols.OP_DECLARE || symbols.is_additive_op(text)
+        || symbols.is_equality_op(text) || symbols.is_comparison_op(text) || symbols.is_logical_op(text);
 }
 
 /// Return whether text precedes a unary minus.
 fn format_unary_minus_context(text) {
-    return text == "(" || text == "," || text == "=" || text == ":=" || text == "+" || text == "-" || text == "=="
-        || text == "!=" || text == "<" || text == "<=" || text == ">" || text == ">=" || text == "&&" || text == "||"
-        || text == "!" || text == "return" || text == "{" || text == ";";
+    return text == symbols.SYM_LPAREN || text == symbols.SYM_COMMA || format_is_binary(text)
+        || text == symbols.OP_NOT || text == symbols.KW_RETURN || text == symbols.SYM_LBRACE
+        || text == symbols.SYM_SEMI;
 }
 
 /// Return whether a unary operator needs a leading space.
 fn format_unary_space_context(text) {
-    return text == "if" || text == "while" || text == "return" || text == "," || text == "=" || text == ":="
-        || text == "+" || text == "==" || text == "!=" || text == "<" || text == "<=" || text == ">" || text == ">="
-        || text == "&&" || text == "||";
+    return text == symbols.KW_IF || text == symbols.KW_WHILE || text == symbols.KW_RETURN
+        || text == symbols.SYM_COMMA || text == symbols.OP_ASSIGN || text == symbols.OP_DECLARE
+        || text == symbols.OP_ADD || symbols.is_equality_op(text) || symbols.is_comparison_op(text)
+        || symbols.is_logical_op(text);
 }
 
 /// Return whether an opening parenthesis follows a call-like keyword.
 fn format_paren_context(text) {
-    return text == "if" || text == "while" || text == "return" || text == "," || text == "=" || text == ":=" || text == "+"
-        || text == "==" || text == "!=" || text == "<" || text == "<=" || text == ">" || text == ">=" || text == "&&" || text
-        == "||";
+    return format_unary_space_context(text);
 }
 
 /// Append the current line to the completed lines and clear it.
 fn format_newline(state) {
-    if map.get(state, "current") != "" {
-        lines := map.get(state, "lines");
-        list.set(lines, list.length(lines), map.get(state, "current"));
-        map.set(state, "current", "");
+    if fmt_type.get_current(state) != "" {
+        lines := fmt_type.get_lines(state);
+        list.set(lines, list.length(lines), fmt_type.get_current(state));
+        fmt_type.set_current(state, "");
     }
-    map.set(state, "line_has_tokens", false);
+    fmt_type.set_line_has_tokens(state, false);
     return 0;
 }
 
 /// Start a line with the current indentation when it is empty.
 fn format_start_line(state) {
-    if map.get(state, "current") == "" {
-        indentation := str.repeat(INDENT_UNIT, map.get(state, "indentation"));
-        extra := map.get(state, "continuation_extra");
+    if fmt_type.get_current(state) == "" {
+        indentation := str.repeat(INDENT_UNIT, fmt_type.get_indentation(state));
+        extra := fmt_type.get_continuation_extra(state);
         if extra > 0 {
             indentation = indentation + str.repeat(" ", extra);
         }
-        map.set(state, "continuation_extra", -1);
-        map.set(state, "current", indentation);
+        fmt_type.set_continuation_extra(state, -1);
+        fmt_type.set_current(state, indentation);
     }
     return 0;
 }
 
 /// Preserve at most one blank line before a construct.
 fn format_maybe_blank(state, token) {
-    if !map.get(state, "has_previous") || map.get(state, "current") != "" || !map.get(state, "statement_start") {
+    if !fmt_type.has_previous(state) || fmt_type.get_current(state) != "" || !fmt_type.is_statement_start(state) {
         return 0;
     }
-    text := map.get(token, "text");
-    if text == "}" || text == "else" {
+    text := token_type.get_text(token);
+    if text == symbols.SYM_RBRACE || text == symbols.KW_ELSE {
         return 0;
     }
-    previous := map.get(state, "previous");
-    if map.get(token, "line") > map.get(previous, "line") + 1 {
-        lines := map.get(state, "lines");
+    previous := fmt_type.get_previous(state);
+    if token_type.get_line(token) > token_type.get_line(previous) + 1 {
+        lines := fmt_type.get_lines(state);
         length := list.length(lines);
         if length > 0 && list.get(lines, length - 1) != "" {
             list.set(lines, length, "");
@@ -105,12 +110,11 @@ fn format_maybe_blank(state, token) {
 
 /// Return the next non-comment, non-end token after index, or 0.
 fn format_next_code(state, index) {
-    tokens := map.get(state, "tokens");
+    tokens := fmt_type.get_tokens(state);
     cursor := index + 1;
     while cursor < list.length(tokens) {
         token := list.get(tokens, cursor);
-        kind := map.get(token, "kind");
-        if kind != "comment" && kind != "eof" {
+        if !token_type.is_comment(token) && !token_type.is_eof(token) {
             return token;
         }
         cursor = cursor + 1;
@@ -124,117 +128,118 @@ fn format_stash_comment(state, index) {
     if next == 0 {
         return false;
     }
-    next_text := map.get(next, "text");
-    if next_text == "else" {
-        return map.get(map.get(state, "previous_code"), "text") == "}";
+    next_text := token_type.get_text(next);
+    if next_text == symbols.KW_ELSE {
+        return token_type.get_text(fmt_type.get_previous_code(state)) == symbols.SYM_RBRACE;
     }
-    if next_text == "{" {
-        previous := map.get(map.get(state, "previous_code"), "text");
-        return previous == "}" || previous == ")" || previous == "else";
+    if next_text == symbols.SYM_LBRACE {
+        previous := token_type.get_text(fmt_type.get_previous_code(state));
+        return previous == symbols.SYM_RBRACE || previous == symbols.SYM_RPAREN || previous == symbols.KW_ELSE;
     }
     return false;
 }
 
 /// Emit one comment at the current position.
 fn format_emit_comment(state, token) {
-    text := str.trim_end(map.get(token, "text"));
-    if map.get(state, "has_previous") && map.get(token, "line") == map.get(map.get(state, "previous"), "line") && map.get(
-        state,
-        "current"
-    ) != "" {
-        map.set(state, "current", map.get(state, "current") + " " + text);
+    text := str.trim_end(token_type.get_text(token));
+    if fmt_type.has_previous(state)
+        && token_type.get_line(token) == token_type.get_line(fmt_type.get_previous(state))
+        && fmt_type.get_current(state) != "" {
+        fmt_type.append_current(state, " " + text);
         format_newline(state);
-        map.set(state, "pending_break", false);
-        map.set(state, "previous", token);
-        map.set(state, "has_previous", true);
+        fmt_type.set_pending_break(state, false);
+        fmt_type.set_previous(state, token);
+        fmt_type.set_has_previous(state, true);
         return 0;
     }
-    if map.get(state, "pending_break") {
+    if fmt_type.is_pending_break(state) {
         format_newline(state);
-        map.set(state, "pending_break", false);
+        fmt_type.set_pending_break(state, false);
     }
     format_maybe_blank(state, token);
     format_start_line(state);
-    map.set(state, "current", map.get(state, "current") + text);
+    fmt_type.append_current(state, text);
     format_newline(state);
-    map.set(state, "previous", token);
-    map.set(state, "has_previous", true);
+    fmt_type.set_previous(state, token);
+    fmt_type.set_has_previous(state, true);
     return 0;
 }
 
 /// Emit comments held between a block opening and its first token.
 fn format_flush_stashed(state) {
-    stashed := map.get(state, "stashed");
+    stashed := fmt_type.get_stashed(state);
     index := 0;
     while index < list.length(stashed) {
         comment := list.get(stashed, index);
-        text := str.trim_end(map.get(comment, "text"));
+        text := str.trim_end(token_type.get_text(comment));
         if index == 0 {
-            map.set(state, "current", map.get(state, "current") + " " + text);
+            fmt_type.append_current(state, " " + text);
         } else {
             format_start_line(state);
-            map.set(state, "current", map.get(state, "current") + text);
+            fmt_type.append_current(state, text);
         }
         format_newline(state);
-        map.set(state, "previous", comment);
-        map.set(state, "has_previous", true);
+        fmt_type.set_previous(state, comment);
+        fmt_type.set_has_previous(state, true);
         index = index + 1;
     }
-    map.set(state, "stashed", list.new());
-    map.set(state, "pending_break", false);
+    fmt_type.set_stashed(state, list.new());
+    fmt_type.set_pending_break(state, false);
     return 0;
 }
 
 /// Return whether a unary minus starts an expression.
 fn format_unary_minus(state) {
-    if !map.get(state, "has_previous_code") {
+    if !fmt_type.has_previous_code(state) {
         return true;
     }
-    return format_unary_minus_context(map.get(map.get(state, "previous_code"), "text"));
+    return format_unary_minus_context(token_type.get_text(fmt_type.get_previous_code(state)));
 }
 
 /// Return whether a unary operator needs a leading space.
 fn format_unary_space(state) {
-    if !map.get(state, "has_previous_code") {
+    if !fmt_type.has_previous_code(state) {
         return false;
     }
-    previous := map.get(map.get(state, "previous_code"), "text");
-    if previous == "-" {
-        return !map.get(state, "previous_unary");
+    previous := token_type.get_text(fmt_type.get_previous_code(state));
+    if previous == symbols.OP_SUB {
+        return !fmt_type.is_previous_unary(state);
     }
     return format_unary_space_context(previous);
 }
 
 /// Return whether a space is required before token.
 fn format_needs_space(state, token, unary) {
-    if !map.get(state, "line_has_tokens") || !map.get(state, "has_previous_code") {
+    if !fmt_type.line_has_tokens(state) || !fmt_type.has_previous_code(state) {
         return false;
     }
-    if map.get(state, "previous_unary") {
+    if fmt_type.is_previous_unary(state) {
         return false;
     }
-    text := map.get(token, "text");
-    if text == "!" || (text == "-" && unary) {
+    text := token_type.get_text(token);
+    if text == symbols.OP_NOT || (text == symbols.OP_SUB && unary) {
         return format_unary_space(state);
     }
-    previous := map.get(map.get(state, "previous_code"), "text");
-    if text == "(" {
-        if previous == "-" {
-            return !map.get(state, "previous_unary");
+    previous := token_type.get_text(fmt_type.get_previous_code(state));
+    if text == symbols.SYM_LPAREN {
+        if previous == symbols.OP_SUB {
+            return !fmt_type.is_previous_unary(state);
         }
         return format_paren_context(previous);
     }
-    if text == "{" || text == "else" {
+    if text == symbols.SYM_LBRACE || text == symbols.KW_ELSE {
         return true;
     }
-    if text == ")" || text == "," || text == ";" || text == "}" || text == "." {
+    if text == symbols.SYM_RPAREN || text == symbols.SYM_COMMA || text == symbols.SYM_SEMI
+        || text == symbols.SYM_RBRACE || text == symbols.SYM_DOT {
         return false;
     }
-    if previous == "." {
+    if previous == symbols.SYM_DOT {
         return false;
     }
     if format_is_word(token) {
-        return format_is_word(map.get(state, "previous_code")) || previous == "," || format_is_binary(previous);
+        return format_is_word(fmt_type.get_previous_code(state)) || previous == symbols.SYM_COMMA
+            || format_is_binary(previous);
     }
     return format_is_binary(text);
 }
@@ -245,31 +250,32 @@ fn format_vertical_calls(tokens) {
     index := 0;
     while index < list.length(tokens) {
         token := list.get(tokens, index);
-        if map.get(token, "text") == "(" {
+        if token_type.has_text(token, symbols.SYM_LPAREN) {
             previous_index := index - 1;
-            while previous_index >= 0 && map.get(list.get(tokens, previous_index), "kind") == "comment" {
+            while previous_index >= 0 && token_type.is_comment(list.get(tokens, previous_index)) {
                 previous_index = previous_index - 1;
             }
-            if previous_index >= 0 && map.get(list.get(tokens, previous_index), "kind") == "identifier" {
+            if previous_index >= 0 && token_type.is_identifier(list.get(tokens, previous_index)) {
                 cursor := previous_index;
                 depth := 0;
                 flat_length := 0;
                 finished := false;
                 source_break := false;
-                previous_line := map.get(list.get(tokens, previous_index), "line");
+                previous_line := token_type.get_line(list.get(tokens, previous_index));
                 while cursor < list.length(tokens) && !finished {
                     current := list.get(tokens, cursor);
-                    if map.get(current, "kind") != "comment" && map.get(current, "kind") != "eof" {
-                        flat_length = flat_length + str.length(map.get(current, "text")) + 1;
-                        if map.get(current, "line") > previous_line {
+                    if !token_type.is_comment(current) && !token_type.is_eof(current) {
+                        ctext := token_type.get_text(current);
+                        cline := token_type.get_line(current);
+                        flat_length = flat_length + str.length(ctext) + 1;
+                        if cline > previous_line {
                             source_break = true;
                         }
-                        previous_line = map.get(current, "line");
-                        text := map.get(current, "text");
-                        if text == "(" {
+                        previous_line = cline;
+                        if ctext == symbols.SYM_LPAREN {
                             depth = depth + 1;
                         }
-                        if text == ")" {
+                        if ctext == symbols.SYM_RPAREN {
                             depth = depth - 1;
                             finished = depth == 0;
                         }
@@ -288,95 +294,71 @@ fn format_vertical_calls(tokens) {
 
 /// Return a fresh formatter state for a token list.
 fn format_state(tokens) {
-    state := map.new();
-    map.set(state, "tokens", tokens);
-    map.set(state, "lines", list.new());
-    map.set(state, "stashed", list.new());
-    map.set(state, "current", "");
-    map.set(state, "line_has_tokens", false);
-    map.set(state, "indentation", 0);
-    map.set(state, "pending_break", false);
-    map.set(state, "statement_start", true);
-    map.set(state, "has_previous", false);
-    map.set(state, "has_previous_code", false);
-    map.set(state, "previous", 0);
-    map.set(state, "previous_code", 0);
-    map.set(state, "previous_unary", false);
-    map.set(state, "continuation_extra", -1);
-    map.set(state, "vertical_calls", format_vertical_calls(tokens));
-    map.set(state, "vertical_parens", map.new());
-    map.set(state, "paren_depth", 0);
-    map.set(state, "shebang", "");
+    shebang := "";
     first := list.get(tokens, 0);
-    if map.get(first, "kind") == "shebang" {
-        map.set(state, "shebang", map.get(first, "text"));
+    if token_type.is_kind(first, token_type.KIND_SHEBANG) {
+        shebang = token_type.get_text(first);
     }
-    return state;
+    return fmt_type.new_state(tokens, format_vertical_calls(tokens), shebang);
 }
 
 /// Remember the last emitted token.
 fn format_previous(state, token, is_code, unary) {
-    map.set(state, "previous", token);
-    map.set(state, "has_previous", true);
+    fmt_type.set_previous(state, token);
+    fmt_type.set_has_previous(state, true);
     if is_code {
-        map.set(state, "previous_code", token);
-        map.set(state, "has_previous_code", true);
+        fmt_type.set_previous_code(state, token);
+        fmt_type.set_has_previous_code(state, true);
     }
-    map.set(state, "previous_unary", unary);
+    fmt_type.set_previous_unary(state, unary);
     return 0;
 }
 
 /// Emit one regular token.
 fn format_token(state, token) {
-    if map.get(state, "current") == "" {
+    if fmt_type.get_current(state) == "" {
         format_maybe_blank(state, token);
         format_start_line(state);
     }
-    text := map.get(token, "text");
-    unary := text == "!" || (text == "-" && format_unary_minus(state));
+    text := token_type.get_text(token);
+    unary := text == symbols.OP_NOT || (text == symbols.OP_SUB && format_unary_minus(state));
     needs_space := format_needs_space(state, token, unary);
-    projected_length := str.length(map.get(state, "current")) + str.length(text);
+    projected_length := str.length(fmt_type.get_current(state)) + str.length(text);
     if needs_space {
         projected_length = projected_length + 1;
     }
     previous := "";
-    if map.get(state, "has_previous_code") {
-        previous = map.get(map.get(state, "previous_code"), "text");
+    if fmt_type.has_previous_code(state) {
+        previous = token_type.get_text(fmt_type.get_previous_code(state));
     }
-    source_break := map.get(state, "has_previous_code") && map.get(token, "line") > map.get(
-        map.get(
-            state,
-            "previous_code"
-        ),
-        "line"
-    ) && (format_is_binary(text) || format_is_binary(previous));
-    if map.get(state, "line_has_tokens")
-        && (source_break || (projected_length > MAX_LINE_WIDTH && (previous == "," || format_is_binary(text)))) {
+    source_break := fmt_type.has_previous_code(state)
+        && token_type.get_line(token) > token_type.get_line(fmt_type.get_previous_code(state))
+        && (format_is_binary(text) || format_is_binary(previous));
+    if fmt_type.line_has_tokens(state)
+        && (source_break || (projected_length > MAX_LINE_WIDTH && (previous == symbols.SYM_COMMA || format_is_binary(text)))) {
         format_newline(state);
-        map.set(state, "continuation_extra", INDENT_WIDTH);
+        fmt_type.set_continuation_extra(state, INDENT_WIDTH);
         format_start_line(state);
         needs_space = false;
     }
     if needs_space {
-        map.set(state, "current", map.get(state, "current") + " ");
+        fmt_type.append_current(state, " ");
     }
-    map.set(state, "current", map.get(state, "current") + text);
-    map.set(state, "line_has_tokens", true);
-    if text == "{" {
-        map.set(state, "indentation", map.get(state, "indentation") + 1);
-        if list.length(map.get(state, "stashed")) > 0 {
+    fmt_type.append_current(state, text);
+    fmt_type.set_line_has_tokens(state, true);
+    if text == symbols.SYM_LBRACE {
+        fmt_type.set_indentation(state, fmt_type.get_indentation(state) + 1);
+        if list.length(fmt_type.get_stashed(state)) > 0 {
             format_flush_stashed(state);
         } else {
-            map.set(state, "pending_break", true);
+            fmt_type.set_pending_break(state, true);
         }
+    } else if text == symbols.SYM_SEMI {
+        fmt_type.set_pending_break(state, true);
+        fmt_type.set_statement_start(state, true);
     } else {
-        if text == ";" {
-            map.set(state, "pending_break", true);
-            map.set(state, "statement_start", true);
-        } else {
-            map.set(state, "pending_break", false);
-            map.set(state, "statement_start", false);
-        }
+        fmt_type.set_pending_break(state, false);
+        fmt_type.set_statement_start(state, false);
     }
     format_previous(state, token, true, unary);
     return 0;
@@ -388,46 +370,46 @@ fn format_continuation_spaces(levels) {
 }
 
 fn format_vertical_token(state, token, index) {
-    text := map.get(token, "text");
-    depth := map.get(state, "paren_depth");
+    text := token_type.get_text(token);
+    depth := fmt_type.get_paren_depth(state);
     key := number.to_text(depth);
-    vertical := map.get(state, "vertical_parens");
-    if text == "(" {
-        calls := map.get(state, "vertical_calls");
+    vertical := fmt_type.get_vertical_parens(state);
+    if text == symbols.SYM_LPAREN {
+        calls := fmt_type.get_vertical_calls(state);
         is_vertical := map.has(calls, number.to_text(index));
         if is_vertical {
             map.set(vertical, key, true);
         }
         format_token(state, token);
-        map.set(state, "paren_depth", depth + 1);
+        fmt_type.set_paren_depth(state, depth + 1);
         if is_vertical {
             format_newline(state);
-            map.set(state, "continuation_extra", format_continuation_spaces(depth + 1));
+            fmt_type.set_continuation_extra(state, format_continuation_spaces(depth + 1));
         }
         return 0;
     }
-    if text == "," && depth > 0 && map.get(vertical, number.to_text(depth - 1)) == true {
+    if text == symbols.SYM_COMMA && depth > 0 && map.get(vertical, number.to_text(depth - 1)) == true {
         format_token(state, token);
         format_newline(state);
-        map.set(state, "continuation_extra", format_continuation_spaces(depth));
+        fmt_type.set_continuation_extra(state, format_continuation_spaces(depth));
         return 0;
     }
-    if text == ")" && depth > 0 && map.get(vertical, number.to_text(depth - 1)) == true {
+    if text == symbols.SYM_RPAREN && depth > 0 && map.get(vertical, number.to_text(depth - 1)) == true {
         format_newline(state);
-        map.set(state, "continuation_extra", format_continuation_spaces(depth - 1));
+        fmt_type.set_continuation_extra(state, format_continuation_spaces(depth - 1));
         format_token(state, token);
         map.set(vertical, number.to_text(depth - 1), false);
-        map.set(state, "paren_depth", depth - 1);
+        fmt_type.set_paren_depth(state, depth - 1);
         return 0;
     }
     format_token(state, token);
-    if text == "(" {
+    if text == symbols.SYM_LPAREN {
         depth = depth + 1;
     }
-    if text == ")" {
+    if text == symbols.SYM_RPAREN {
         depth = depth - 1;
     }
-    map.set(state, "paren_depth", depth);
+    fmt_type.set_paren_depth(state, depth);
     return 0;
 }
 
@@ -437,56 +419,54 @@ fn format_tokens(tokens) {
     index := 0;
     while index < list.length(tokens) {
         token := list.get(tokens, index);
-        kind := map.get(token, "kind");
-        text := map.get(token, "text");
-        if kind == "eof" || kind == "shebang" {
-        } else {
-            if kind == "comment" {
-                if format_stash_comment(state, index) {
-                    stashed := map.get(state, "stashed");
-                    list.set(stashed, list.length(stashed), token);
-                } else {
-                    format_emit_comment(state, token);
-                }
+        kind := token_type.get_kind(token);
+        text := token_type.get_text(token);
+        if kind == token_type.KIND_EOF || kind == token_type.KIND_SHEBANG {
+        } else if kind == token_type.KIND_COMMENT {
+            if format_stash_comment(state, index) {
+                stashed := fmt_type.get_stashed(state);
+                list.set(stashed, list.length(stashed), token);
             } else {
-                if text == "else" && map.get(map.get(state, "previous_code"), "text") == "}" {
-                    map.set(state, "pending_break", false);
-                    map.set(state, "current", map.get(state, "current") + " else");
-                    map.set(state, "line_has_tokens", true);
-                    format_previous(state, token, true, false);
-                    map.set(state, "statement_start", false);
-                } else {
-                    if map.get(state, "pending_break") {
-                        format_newline(state);
-                        map.set(state, "pending_break", false);
-                    }
-                    if text == "}" {
-                        if map.get(state, "current") != "" {
-                            format_newline(state);
-                        }
-                        map.set(state, "indentation", map.get(state, "indentation") - 1);
-                        if map.get(state, "indentation") < 0 {
-                            map.set(state, "indentation", 0);
-                        }
-                        format_start_line(state);
-                        map.set(state, "current", map.get(state, "current") + "}");
-                        map.set(state, "line_has_tokens", true);
-                        format_previous(state, token, true, false);
-                        map.set(state, "pending_break", true);
-                        map.set(state, "statement_start", true);
-                    } else {
-                        format_vertical_token(state, token, index);
-                    }
+                format_emit_comment(state, token);
+            }
+        } else if text == symbols.KW_ELSE
+            && token_type.get_text(fmt_type.get_previous_code(state)) == symbols.SYM_RBRACE {
+            fmt_type.set_pending_break(state, false);
+            fmt_type.append_current(state, " " + symbols.KW_ELSE);
+            fmt_type.set_line_has_tokens(state, true);
+            format_previous(state, token, true, false);
+            fmt_type.set_statement_start(state, false);
+        } else {
+            if fmt_type.is_pending_break(state) {
+                format_newline(state);
+                fmt_type.set_pending_break(state, false);
+            }
+            if text == symbols.SYM_RBRACE {
+                if fmt_type.get_current(state) != "" {
+                    format_newline(state);
                 }
+                next_indent := fmt_type.get_indentation(state) - 1;
+                if next_indent < 0 {
+                    next_indent = 0;
+                }
+                fmt_type.set_indentation(state, next_indent);
+                format_start_line(state);
+                fmt_type.append_current(state, symbols.SYM_RBRACE);
+                fmt_type.set_line_has_tokens(state, true);
+                format_previous(state, token, true, false);
+                fmt_type.set_pending_break(state, true);
+                fmt_type.set_statement_start(state, true);
+            } else {
+                format_vertical_token(state, token, index);
             }
         }
         index = index + 1;
     }
-    if map.get(state, "current") != "" {
+    if fmt_type.get_current(state) != "" {
         format_newline(state);
     }
-    body := format_body(map.get(state, "lines"));
-    shebang := map.get(state, "shebang");
+    body := format_body(fmt_type.get_lines(state));
+    shebang := fmt_type.get_shebang(state);
     if shebang == "" {
         return body;
     }
@@ -497,26 +477,19 @@ fn format_tokens(tokens) {
 /// Returns {ok, text, diagnostics} without reading imports or calling process_exit.
 fn format_source(source, name) {
     lexed := lexer.lex_tokenize_opts(source, name, true, false);
-    all_diags := list.copy(map.get(lexed, "diagnostics"));
-    tokens := map.get(lexed, "tokens");
-    if map.get(lexed, "ok") {
+    all_diags := list.copy(lexer_type.get_diagnostics(lexed));
+    tokens := lexer_type.get_tokens(lexed);
+    if lexer_type.is_ok(lexed) {
         parsed := parser.parser_parse_file(tokens, name);
-        p_diags := map.get(parsed, "diagnostics");
+        p_diags := parser_type.get_diagnostics(parsed);
         i := 0;
         while i < list.length(p_diags) {
             list.push_back(all_diags, list.get(p_diags, i));
             i = i + 1;
         }
     }
-    result := map.new();
     if diag.diag_has_errors(all_diags) {
-        map.set(result, "ok", false);
-        map.set(result, "text", "");
-        map.set(result, "diagnostics", all_diags);
-        return result;
+        return fmt_type.new_result(false, "", all_diags);
     }
-    map.set(result, "ok", true);
-    map.set(result, "text", format_tokens(tokens));
-    map.set(result, "diagnostics", all_diags);
-    return result;
+    return fmt_type.new_result(true, format_tokens(tokens), all_diags);
 }

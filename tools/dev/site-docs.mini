@@ -16,6 +16,7 @@ process := import "core/process";
 project := import "util/project";
 links := import "tools/links";
 docs := import "tools/docs";
+links_type := import "tools/type/links";
 path := import "core/path";
 
 /// Print an error and exit with status 1.
@@ -63,12 +64,16 @@ fn main(args) {
         }
         index := links.links_build_index(root);
         resolved := links.links_resolve(index, uri);
-        if map.get(resolved, "ok") && from_route != "" {
-            href := links.links_relative_url(from_route, map.get(resolved, "route"), map.get(resolved, "fragment"));
-            map.set(resolved, "href", href);
+        if links_type.is_ok(resolved) && from_route != "" {
+            href := links.links_relative_url(
+                from_route,
+                links_type.get_route(resolved),
+                links_type.get_fragment(resolved)
+            );
+            links_type.set_href(resolved, href);
         }
         io.write_line(json.text(resolved));
-        if !map.get(resolved, "ok") {
+        if !links_type.is_ok(resolved) {
             process.exit(1);
         }
         return 0;
@@ -88,8 +93,8 @@ fn main(args) {
             while i < list.length(errors) {
                 err := list.get(errors, i);
                 io.write_error(
-                    map.get(err, "file") + ":" + number.to_text(map.get(err, "line")) + ": " + map.get(err, "target")
-                    + " (" + map.get(err, "error") + ")\n"
+                    links_type.get_file(err) + ":" + number.to_text(links_type.get_line(err)) + ": "
+                    + links_type.get_target(err) + " (" + links_type.get_error(err) + ")\n"
                 );
                 i = i + 1;
             }

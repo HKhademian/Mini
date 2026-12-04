@@ -13,6 +13,7 @@ text := import "core/text";
 value := import "core/value";
 modules := import "compiler/modules";
 doc := import "tools/doc";
+links_type := import "tools/type/links";
 
 MAX_SUGGESTIONS := 5;
 
@@ -88,15 +89,21 @@ fn main(args) {
     }
 
     sym_hit := doc.doc_find_symbol(exported, target);
-    if map.get(sym_hit, "found") {
+    if links_type.is_found(sym_hit) {
+        hit_mod := links_type.get_hit_module(sym_hit);
+        hit_decl := links_type.get_hit_decl(sym_hit);
         if as_json {
-            sym_out := map.new();
-            map.set(sym_out, "module", map.get(map.get(sym_hit, "module"), "logical_path"));
-            map.set(sym_out, "source_path", map.get(map.get(sym_hit, "module"), "source_path"));
-            map.set(sym_out, "declaration", map.get(sym_hit, "decl"));
-            io.write_line(json.text(sym_out));
+            io.write_line(
+                json.text(
+                    links_type.new_symbol_json(
+                        links_type.get_logical_path(hit_mod),
+                        links_type.get_source_path(hit_mod),
+                        hit_decl
+                    )
+                )
+            );
         } else {
-            io.write(doc.doc_render_symbol(map.get(sym_hit, "module"), map.get(sym_hit, "decl")));
+            io.write(doc.doc_render_symbol(hit_mod, hit_decl));
         }
         return 0;
     }

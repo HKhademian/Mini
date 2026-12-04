@@ -1,0 +1,653 @@
+/// Typed record accessors, field keys, and enums for mini:// links, Markdown rendering, and `mini doc`.
+
+list := import "core/list";
+map := import "core/map";
+
+// mini:// URI namespace enum
+NS_DOCS := "docs";
+NS_PLAY := "play";
+NS_TOOL := "tool";
+NS_BRAND := "brand";
+NS_REPO := "repo";
+NS_MODULE := "module";
+
+// Resolved URI target kind enum
+KIND_DOCS := "docs";
+KIND_DOCS_INDEX := "docs-index";
+KIND_DOCS_HEADING := "docs-heading";
+KIND_PLAY_INDEX := "play-index";
+KIND_PLAY_SHARE := "play-share";
+KIND_PLAY_SNIPPET := "play-snippet";
+KIND_PLAY_SAMPLE := "play-sample";
+KIND_BRAND_DOC := "brand-doc";
+KIND_BRAND_HEADING := "brand-heading";
+KIND_BRAND_ASSET := "brand-asset";
+KIND_MODULE := "module";
+KIND_MODULE_INDEX := "module-index";
+KIND_MODULE_SYMBOL := "module-symbol";
+KIND_TOOL := "tool";
+KIND_REPO := "repo";
+
+// Common & links record keys
+KEY_OK := "ok";
+KEY_ERROR := "error";
+KEY_CANONICAL := "canonical";
+KEY_NAMESPACE := "namespace";
+KEY_PATH := "path";
+KEY_SEGMENTS := "segments";
+KEY_FRAGMENT := "fragment";
+KEY_KIND := "kind";
+KEY_SOURCE_PATH := "source_path";
+KEY_ROUTE := "route";
+KEY_LINE := "line";
+KEY_COLUMN := "column";
+KEY_TITLE := "title";
+KEY_HREF := "href";
+
+// Fence & heading keys
+KEY_IN_FENCE := "in_fence";
+KEY_FENCE_CHAR := "fence_char";
+KEY_FENCE_LEN := "fence_len";
+KEY_LEVEL := "level";
+KEY_TEXT := "text";
+KEY_SLUG := "slug";
+KEY_HEADINGS := "headings";
+KEY_HEADING_MAP := "heading_map";
+
+// Index & resource entry keys
+KEY_ROOT := "root";
+KEY_DOCS := "docs";
+KEY_DOC_ORDER := "doc_order";
+KEY_SAMPLES := "samples";
+KEY_SAMPLE_ORDER := "sample_order";
+KEY_BRAND_DOCS := "brand_docs";
+KEY_BRAND_ASSETS := "brand_assets";
+KEY_BRAND_ORDER := "brand_order";
+KEY_SNIPPETS := "snippets";
+KEY_MODULES := "modules";
+KEY_MODULE_ORDER := "module_order";
+KEY_TOOLS := "tools";
+KEY_ID := "id";
+KEY_GROUP := "group";
+KEY_LABEL := "label";
+KEY_FILE := "file";
+KEY_STATUS := "status";
+KEY_NAME := "name";
+KEY_LOGICAL_PATH := "logical_path";
+KEY_SYMBOLS := "symbols";
+KEY_TARGET := "target";
+
+// Markdown renderer keys
+KEY_LANG := "lang";
+KEY_SNIPPET_ID := "snippet_id";
+KEY_INDEX := "index";
+KEY_CODE := "code";
+KEY_HTML := "html";
+KEY_FENCES := "fences";
+
+// `mini doc` keys
+KEY_PARAMETERS := "parameters";
+KEY_INTRINSIC_KIND := "intrinsic_kind";
+KEY_SIGNATURE := "signature";
+KEY_DOC := "doc";
+KEY_IMPORTS := "imports";
+KEY_DECLARATIONS := "declarations";
+KEY_FOUND := "found";
+KEY_MODULE := "module";
+KEY_DECL := "decl";
+KEY_DECLARATION := "declaration";
+
+/// Construct a Markdown code-fence tracking state.
+fn new_fence_state() {
+    fence := map.new();
+    map.set(fence, KEY_IN_FENCE, false);
+    map.set(fence, KEY_FENCE_CHAR, "");
+    map.set(fence, KEY_FENCE_LEN, 0);
+    return fence;
+}
+
+/// Construct an extracted Markdown ATX heading record.
+fn new_heading(level, heading_text, slug, line) {
+    item := map.new();
+    map.set(item, KEY_LEVEL, level);
+    map.set(item, KEY_TEXT, heading_text);
+    map.set(item, KEY_SLUG, slug);
+    map.set(item, KEY_LINE, line);
+    return item;
+}
+
+/// Construct a failure result {ok: false, error}.
+fn new_fail(message) {
+    res := map.new();
+    map.set(res, KEY_OK, false);
+    map.set(res, KEY_ERROR, message);
+    return res;
+}
+
+/// Construct a parsed mini:// URI record.
+fn new_parsed_uri(canonical, namespace, res_path, segments, fragment) {
+    parsed := map.new();
+    map.set(parsed, KEY_OK, true);
+    map.set(parsed, KEY_CANONICAL, canonical);
+    map.set(parsed, KEY_NAMESPACE, namespace);
+    map.set(parsed, KEY_PATH, res_path);
+    map.set(parsed, KEY_SEGMENTS, segments);
+    map.set(parsed, KEY_FRAGMENT, fragment);
+    return parsed;
+}
+
+/// Construct a resolved mini:// URI record.
+fn new_resolved(canonical, kind, source_path, route, fragment, line, title) {
+    resolved := map.new();
+    map.set(resolved, KEY_OK, true);
+    map.set(resolved, KEY_CANONICAL, canonical);
+    map.set(resolved, KEY_KIND, kind);
+    map.set(resolved, KEY_SOURCE_PATH, source_path);
+    map.set(resolved, KEY_ROUTE, route);
+    map.set(resolved, KEY_FRAGMENT, fragment);
+    map.set(resolved, KEY_LINE, line);
+    map.set(resolved, KEY_TITLE, title);
+    return resolved;
+}
+
+/// Construct an indexed Markdown doc record.
+fn new_doc_record(slug, source_path, route, title, headings, heading_map) {
+    doc := map.new();
+    map.set(doc, KEY_SLUG, slug);
+    map.set(doc, KEY_SOURCE_PATH, source_path);
+    map.set(doc, KEY_ROUTE, route);
+    map.set(doc, KEY_TITLE, title);
+    map.set(doc, KEY_HEADINGS, headings);
+    map.set(doc, KEY_HEADING_MAP, heading_map);
+    return doc;
+}
+
+/// Construct an exportable doc summary record (without internal heading_map).
+fn new_doc_summary(slug, source_path, route, title, headings) {
+    entry := map.new();
+    map.set(entry, KEY_SLUG, slug);
+    map.set(entry, KEY_SOURCE_PATH, source_path);
+    map.set(entry, KEY_ROUTE, route);
+    map.set(entry, KEY_TITLE, title);
+    map.set(entry, KEY_HEADINGS, headings);
+    return entry;
+}
+
+/// Construct a docs index pair {docs, doc_order}.
+fn new_docs_bundle(docs, doc_order) {
+    out := map.new();
+    map.set(out, KEY_DOCS, docs);
+    map.set(out, KEY_DOC_ORDER, doc_order);
+    return out;
+}
+
+/// Construct an indexed playground sample record.
+fn new_sample(id, group, label, file_path, status, route) {
+    sample := map.new();
+    map.set(sample, KEY_ID, id);
+    map.set(sample, KEY_GROUP, group);
+    map.set(sample, KEY_LABEL, label);
+    map.set(sample, KEY_FILE, file_path);
+    map.set(sample, KEY_STATUS, status);
+    map.set(sample, KEY_ROUTE, route);
+    return sample;
+}
+
+/// Construct a samples index pair {samples, sample_order}.
+fn new_samples_bundle(samples, sample_order) {
+    out := map.new();
+    map.set(out, KEY_SAMPLES, samples);
+    map.set(out, KEY_SAMPLE_ORDER, sample_order);
+    return out;
+}
+
+/// Construct a static brand asset record.
+fn new_brand_asset(name, source_path, route) {
+    asset := map.new();
+    map.set(asset, KEY_NAME, name);
+    map.set(asset, KEY_SOURCE_PATH, source_path);
+    map.set(asset, KEY_ROUTE, route);
+    return asset;
+}
+
+/// Construct a brand index bundle {brand_docs, brand_assets, brand_order}.
+fn new_brand_bundle(brand_docs, brand_assets, brand_order) {
+    out := map.new();
+    map.set(out, KEY_BRAND_DOCS, brand_docs);
+    map.set(out, KEY_BRAND_ASSETS, brand_assets);
+    map.set(out, KEY_BRAND_ORDER, brand_order);
+    return out;
+}
+
+/// Construct a published docs snippet record.
+fn new_snippet(id, source_path, line, route) {
+    snip := map.new();
+    map.set(snip, KEY_ID, id);
+    map.set(snip, KEY_SOURCE_PATH, source_path);
+    map.set(snip, KEY_LINE, line);
+    map.set(snip, KEY_ROUTE, route);
+    return snip;
+}
+
+/// Construct an indexed module symbol record.
+fn new_module_symbol(name, kind, line) {
+    sym := map.new();
+    map.set(sym, KEY_NAME, name);
+    map.set(sym, KEY_KIND, kind);
+    map.set(sym, KEY_LINE, line);
+    return sym;
+}
+
+/// Construct an indexed stdlib module record.
+fn new_module_record(logical, group, source_path, route, syms) {
+    mod_rec := map.new();
+    map.set(mod_rec, KEY_LOGICAL_PATH, logical);
+    map.set(mod_rec, KEY_GROUP, group);
+    map.set(mod_rec, KEY_SOURCE_PATH, source_path);
+    map.set(mod_rec, KEY_ROUTE, route);
+    map.set(mod_rec, KEY_SYMBOLS, syms);
+    return mod_rec;
+}
+
+/// Construct a modules index pair {modules, module_order}.
+fn new_modules_bundle(modules, module_order) {
+    out := map.new();
+    map.set(out, KEY_MODULES, modules);
+    map.set(out, KEY_MODULE_ORDER, module_order);
+    return out;
+}
+
+/// Construct a CLI tool registry entry.
+fn new_tool_entry(name, source_path, route, fragment, title) {
+    item := map.new();
+    map.set(item, KEY_NAME, name);
+    map.set(item, KEY_SOURCE_PATH, source_path);
+    map.set(item, KEY_ROUTE, route);
+    map.set(item, KEY_FRAGMENT, fragment);
+    map.set(item, KEY_TITLE, title);
+    return item;
+}
+
+/// Construct the full resource index map.
+fn new_resource_index(
+    root,
+    docs,
+    doc_order,
+    samples,
+    sample_order,
+    brand_docs,
+    brand_assets,
+    brand_order,
+    snippets,
+    modules,
+    module_order,
+    tools
+) {
+    index_map := map.new();
+    map.set(index_map, KEY_ROOT, root);
+    map.set(index_map, KEY_DOCS, docs);
+    map.set(index_map, KEY_DOC_ORDER, doc_order);
+    map.set(index_map, KEY_SAMPLES, samples);
+    map.set(index_map, KEY_SAMPLE_ORDER, sample_order);
+    map.set(index_map, KEY_BRAND_DOCS, brand_docs);
+    map.set(index_map, KEY_BRAND_ASSETS, brand_assets);
+    map.set(index_map, KEY_BRAND_ORDER, brand_order);
+    map.set(index_map, KEY_SNIPPETS, snippets);
+    map.set(index_map, KEY_MODULES, modules);
+    map.set(index_map, KEY_MODULE_ORDER, module_order);
+    map.set(index_map, KEY_TOOLS, tools);
+    return index_map;
+}
+
+/// Construct the serializable exported resource index.
+fn new_exported_index(docs_list, samples_list, brand_docs_list, brand_assets, tools_list, snippets_list) {
+    out := map.new();
+    map.set(out, KEY_DOCS, docs_list);
+    map.set(out, KEY_SAMPLES, samples_list);
+    map.set(out, KEY_BRAND_DOCS, brand_docs_list);
+    map.set(out, KEY_BRAND_ASSETS, brand_assets);
+    map.set(out, KEY_TOOLS, tools_list);
+    map.set(out, KEY_SNIPPETS, snippets_list);
+    return out;
+}
+
+/// Construct a broken mini: link error record.
+fn new_link_error(file_path, line_num, target, err_msg) {
+    err := map.new();
+    map.set(err, KEY_FILE, file_path);
+    map.set(err, KEY_LINE, line_num);
+    map.set(err, KEY_TARGET, target);
+    map.set(err, KEY_ERROR, err_msg);
+    return err;
+}
+
+/// Construct a parsed code-fence info record {lang, snippet_id}.
+fn new_fence_info(lang, snippet_id) {
+    out := map.new();
+    map.set(out, KEY_LANG, lang);
+    map.set(out, KEY_SNIPPET_ID, snippet_id);
+    return out;
+}
+
+/// Construct a rendered fenced code block record.
+fn new_rendered_fence(idx, lang, snippet_id, start_line, code) {
+    fence := map.new();
+    map.set(fence, KEY_INDEX, idx);
+    map.set(fence, KEY_LANG, lang);
+    map.set(fence, KEY_SNIPPET_ID, snippet_id);
+    map.set(fence, KEY_LINE, start_line);
+    map.set(fence, KEY_CODE, code);
+    return fence;
+}
+
+/// Construct a rendered Markdown result {html, headings, fences}.
+fn new_rendered_markdown(html, headings, fences) {
+    out := map.new();
+    map.set(out, KEY_HTML, html);
+    map.set(out, KEY_HEADINGS, headings);
+    map.set(out, KEY_FENCES, fences);
+    return out;
+}
+
+/// Construct a `mini doc` declaration record.
+fn new_doc_decl(kind, name, params, intrinsic_kind, signature, doc_lines, line, column) {
+    decl := map.new();
+    map.set(decl, KEY_KIND, kind);
+    map.set(decl, KEY_NAME, name);
+    map.set(decl, KEY_PARAMETERS, params);
+    map.set(decl, KEY_INTRINSIC_KIND, intrinsic_kind);
+    map.set(decl, KEY_SIGNATURE, signature);
+    map.set(decl, KEY_DOC, doc_lines);
+    map.set(decl, KEY_LINE, line);
+    map.set(decl, KEY_COLUMN, column);
+    return decl;
+}
+
+/// Construct a `mini doc` module record.
+fn new_doc_module(logical_path, group, source_path, doc_lines, imports, declarations) {
+    mod_out := map.new();
+    map.set(mod_out, KEY_LOGICAL_PATH, logical_path);
+    map.set(mod_out, KEY_GROUP, group);
+    map.set(mod_out, KEY_SOURCE_PATH, source_path);
+    map.set(mod_out, KEY_DOC, doc_lines);
+    map.set(mod_out, KEY_IMPORTS, imports);
+    map.set(mod_out, KEY_DECLARATIONS, declarations);
+    return mod_out;
+}
+
+/// Construct a `doc_find_symbol` lookup result.
+fn new_symbol_hit(found, mod_info, decl) {
+    out := map.new();
+    map.set(out, KEY_FOUND, found);
+    if found {
+        map.set(out, KEY_MODULE, mod_info);
+        map.set(out, KEY_DECL, decl);
+    }
+    return out;
+}
+
+/// Construct the JSON payload for `mini doc --json <symbol>`.
+fn new_symbol_json(logical_path, source_path, decl) {
+    out := map.new();
+    map.set(out, KEY_MODULE, logical_path);
+    map.set(out, KEY_SOURCE_PATH, source_path);
+    map.set(out, KEY_DECLARATION, decl);
+    return out;
+}
+
+// Accessors
+
+/// Return whether a fence state is currently inside a code fence.
+fn is_in_fence(state) {
+    return map.get(state, KEY_IN_FENCE);
+}
+
+/// Set the in_fence flag on a fence state.
+fn set_in_fence(state, flag) {
+    map.set(state, KEY_IN_FENCE, flag);
+    return state;
+}
+
+/// Return the opening fence character (` or ~) on a fence state.
+fn get_fence_char(state) {
+    return map.get(state, KEY_FENCE_CHAR);
+}
+
+/// Set the opening fence character and run length on a fence state.
+fn open_fence(state, marker, run) {
+    map.set(state, KEY_IN_FENCE, true);
+    map.set(state, KEY_FENCE_CHAR, marker);
+    map.set(state, KEY_FENCE_LEN, run);
+    return state;
+}
+
+/// Return the opening fence marker run length.
+fn get_fence_len(state) {
+    return map.get(state, KEY_FENCE_LEN);
+}
+
+/// Return whether a parse/resolve result succeeded.
+fn is_ok(rec) {
+    return map.get(rec, KEY_OK);
+}
+
+/// Return the error message on a failed result or link error.
+fn get_error(rec) {
+    return map.get(rec, KEY_ERROR);
+}
+
+/// Return the canonical URI string on a parsed/resolved URI.
+fn get_canonical(rec) {
+    return map.get(rec, KEY_CANONICAL);
+}
+
+/// Return the namespace on a parsed URI.
+fn get_namespace(parsed) {
+    return map.get(parsed, KEY_NAMESPACE);
+}
+
+/// Return the resource path on a parsed URI.
+fn get_path(parsed) {
+    return map.get(parsed, KEY_PATH);
+}
+
+/// Return the fragment on a parsed/resolved URI or tool entry.
+fn get_fragment(rec) {
+    return map.get(rec, KEY_FRAGMENT);
+}
+
+/// Return the source_path on a doc, snippet, brand asset, module, tool, or resolved URI.
+fn get_source_path(rec) {
+    return map.get(rec, KEY_SOURCE_PATH);
+}
+
+/// Return the site route on a doc, sample, snippet, asset, module, tool, or resolved URI.
+fn get_route(rec) {
+    return map.get(rec, KEY_ROUTE);
+}
+
+/// Return the 1-based line number on a heading, snippet, symbol, decl, error, or resolved URI.
+fn get_line(rec) {
+    return map.get(rec, KEY_LINE);
+}
+
+/// Return the title on a doc, tool, or resolved URI.
+fn get_title(rec) {
+    return map.get(rec, KEY_TITLE);
+}
+
+/// Attach a relative href onto a resolved URI record.
+fn set_href(resolved, href) {
+    map.set(resolved, KEY_HREF, href);
+    return resolved;
+}
+
+/// Return the heading level (1..6).
+fn get_level(h) {
+    return map.get(h, KEY_LEVEL);
+}
+
+/// Return the heading text.
+fn get_text(h) {
+    return map.get(h, KEY_TEXT);
+}
+
+/// Return the slug on a heading or doc record.
+fn get_slug(rec) {
+    return map.get(rec, KEY_SLUG);
+}
+
+/// Return the headings list on a doc record or rendered Markdown.
+fn get_headings(rec) {
+    return map.get(rec, KEY_HEADINGS);
+}
+
+/// Return the slug -> heading map on a doc record.
+fn get_heading_map(doc) {
+    return map.get(doc, KEY_HEADING_MAP);
+}
+
+/// Return the repository root on a resource index.
+fn get_root(index) {
+    return map.get(index, KEY_ROOT);
+}
+
+/// Return the docs map on a resource index or bundle.
+fn get_docs(rec) {
+    return map.get(rec, KEY_DOCS);
+}
+
+/// Return the doc_order list on a resource index or bundle.
+fn get_doc_order(rec) {
+    return map.get(rec, KEY_DOC_ORDER);
+}
+
+/// Return the samples map on a resource index or bundle.
+fn get_samples(rec) {
+    return map.get(rec, KEY_SAMPLES);
+}
+
+/// Return the sample_order list on a resource index or bundle.
+fn get_sample_order(rec) {
+    return map.get(rec, KEY_SAMPLE_ORDER);
+}
+
+/// Return the brand_docs map on a resource index or bundle.
+fn get_brand_docs(rec) {
+    return map.get(rec, KEY_BRAND_DOCS);
+}
+
+/// Return the brand_assets map on a resource index or bundle.
+fn get_brand_assets(rec) {
+    return map.get(rec, KEY_BRAND_ASSETS);
+}
+
+/// Return the brand_order list on a resource index or bundle.
+fn get_brand_order(rec) {
+    return map.get(rec, KEY_BRAND_ORDER);
+}
+
+/// Return the snippets map on a resource index.
+fn get_snippets(index) {
+    return map.get(index, KEY_SNIPPETS);
+}
+
+/// Return the modules map or list on a resource index, bundle, or exported library docs.
+fn get_modules(rec) {
+    return map.get(rec, KEY_MODULES);
+}
+
+/// Return the module_order list on a resource index or bundle.
+fn get_module_order(rec) {
+    return map.get(rec, KEY_MODULE_ORDER);
+}
+
+/// Return the tools map on a resource index.
+fn get_tools(index) {
+    return map.get(index, KEY_TOOLS);
+}
+
+/// Return the status string on a sample record.
+fn get_status(sample) {
+    return map.get(sample, KEY_STATUS);
+}
+
+/// Return the file path on a sample record or link error.
+fn get_file(rec) {
+    return map.get(rec, KEY_FILE);
+}
+
+/// Return the label on a sample record.
+fn get_label(sample) {
+    return map.get(sample, KEY_LABEL);
+}
+
+/// Return the symbols map on an indexed module record.
+fn get_symbols(mod_rec) {
+    return map.get(mod_rec, KEY_SYMBOLS);
+}
+
+/// Return the target URI string on a link error.
+fn get_target(err) {
+    return map.get(err, KEY_TARGET);
+}
+
+/// Return the fence language on a FenceInfo or RenderedFence.
+fn get_lang(rec) {
+    return map.get(rec, KEY_LANG);
+}
+
+/// Return the optional snippet id on a FenceInfo or RenderedFence.
+fn get_snippet_id(rec) {
+    return map.get(rec, KEY_SNIPPET_ID);
+}
+
+/// Return the logical_path on a doc module record.
+fn get_logical_path(mod_info) {
+    return map.get(mod_info, KEY_LOGICAL_PATH);
+}
+
+/// Return the group on a doc module record.
+fn get_group(mod_info) {
+    return map.get(mod_info, KEY_GROUP);
+}
+
+/// Return the doc comment lines on a doc module or decl record.
+fn get_doc(rec) {
+    return map.get(rec, KEY_DOC);
+}
+
+/// Return the imports list on a doc module record.
+fn get_imports(mod_info) {
+    return map.get(mod_info, KEY_IMPORTS);
+}
+
+/// Return the declarations list on a doc module record.
+fn get_declarations(mod_info) {
+    return map.get(mod_info, KEY_DECLARATIONS);
+}
+
+/// Return the name on a doc declaration.
+fn get_name(rec) {
+    return map.get(rec, KEY_NAME);
+}
+
+/// Return the signature string on a doc declaration.
+fn get_signature(decl) {
+    return map.get(decl, KEY_SIGNATURE);
+}
+
+/// Return whether a symbol lookup hit a declaration.
+fn is_found(hit) {
+    return map.get(hit, KEY_FOUND);
+}
+
+/// Return the matched module on a symbol lookup hit.
+fn get_hit_module(hit) {
+    return map.get(hit, KEY_MODULE);
+}
+
+/// Return the matched declaration on a symbol lookup hit.
+fn get_hit_decl(hit) {
+    return map.get(hit, KEY_DECL);
+}

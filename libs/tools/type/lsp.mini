@@ -1,0 +1,424 @@
+/// Typed record accessors, field keys, and protocol enums for the Mini LSP 3.17 server.
+
+list := import "core/list";
+map := import "core/map";
+
+// JSON-RPC error codes
+JSONRPC_INVALID_REQUEST := -32600;
+JSONRPC_METHOD_NOT_FOUND := -32601;
+
+// LSP protocol enums
+SYNC_FULL := 1;
+SEVERITY_ERROR := 1;
+SEVERITY_WARNING := 2;
+COMPLETION_FUNCTION := 3;
+COMPLETION_VARIABLE := 6;
+COMPLETION_MODULE := 9;
+COMPLETION_KEYWORD := 14;
+SYMBOL_FUNCTION := 12;
+SYMBOL_VARIABLE := 13;
+MARKUP_MARKDOWN := "markdown";
+DIAG_SOURCE := "mini";
+
+// LSP method names
+METHOD_INITIALIZE := "initialize";
+METHOD_INITIALIZED := "initialized";
+METHOD_SHUTDOWN := "shutdown";
+METHOD_EXIT := "exit";
+METHOD_DID_OPEN := "textDocument/didOpen";
+METHOD_DID_CHANGE := "textDocument/didChange";
+METHOD_DID_CLOSE := "textDocument/didClose";
+METHOD_FORMATTING := "textDocument/formatting";
+METHOD_HOVER := "textDocument/hover";
+METHOD_COMPLETION := "textDocument/completion";
+METHOD_DEFINITION := "textDocument/definition";
+METHOD_DOCUMENT_SYMBOL := "textDocument/documentSymbol";
+METHOD_REFERENCES := "textDocument/references";
+
+// LSP wire & internal state field keys
+KEY_LINE := "line";
+KEY_CHARACTER := "character";
+KEY_START := "start";
+KEY_END := "end";
+KEY_URI := "uri";
+KEY_VERSION := "version";
+KEY_TEXT := "text";
+KEY_RANGE := "range";
+KEY_SELECTION_RANGE := "selectionRange";
+KEY_NEW_TEXT := "newText";
+KEY_SEVERITY := "severity";
+KEY_SOURCE := "source";
+KEY_MESSAGE := "message";
+KEY_DIAGNOSTICS := "diagnostics";
+KEY_KIND := "kind";
+KEY_VALUE := "value";
+KEY_CONTENTS := "contents";
+KEY_LABEL := "label";
+KEY_DETAIL := "detail";
+KEY_INSERT_TEXT := "insertText";
+KEY_DOCUMENTATION := "documentation";
+KEY_IS_INCOMPLETE := "isIncomplete";
+KEY_ITEMS := "items";
+KEY_NAME := "name";
+KEY_TEXT_DOCUMENT := "textDocument";
+KEY_POSITION := "position";
+KEY_CONTENT_CHANGES := "contentChanges";
+KEY_ROOT_URI := "rootUri";
+KEY_WORKSPACE_FOLDERS := "workspaceFolders";
+KEY_METHOD := "method";
+KEY_PARAMS := "params";
+KEY_ID := "id";
+KEY_CAPABILITIES := "capabilities";
+KEY_SERVER_INFO := "serverInfo";
+KEY_TEXT_DOCUMENT_SYNC := "textDocumentSync";
+KEY_DOCUMENT_FORMATTING_PROVIDER := "documentFormattingProvider";
+KEY_HOVER_PROVIDER := "hoverProvider";
+KEY_COMPLETION_PROVIDER := "completionProvider";
+KEY_RESOLVE_PROVIDER := "resolveProvider";
+KEY_TRIGGER_CHARACTERS := "triggerCharacters";
+KEY_DEFINITION_PROVIDER := "definitionProvider";
+KEY_DOCUMENT_SYMBOL_PROVIDER := "documentSymbolProvider";
+KEY_REFERENCES_PROVIDER := "referencesProvider";
+
+// Server-internal analysis & document cache keys
+KEY_TOKENS := "tokens";
+KEY_PROGRAM := "program";
+KEY_CHECKED := "checked";
+KEY_ENTRY := "entry";
+KEY_CACHED_TEXT := "cached_text";
+KEY_CACHED_EPOCH := "cached_epoch";
+KEY_CACHED_OUTCOME := "cached_outcome";
+KEY_TOKEN := "token";
+KEY_DOC := "doc";
+KEY_SIGNATURE := "signature";
+
+/// Construct an LSP Position {line, character}.
+fn new_position(line, character) {
+    pos := map.new();
+    map.set(pos, KEY_LINE, line);
+    map.set(pos, KEY_CHARACTER, character);
+    return pos;
+}
+
+/// Construct an LSP Range {start, end}.
+fn new_range(start_pos, end_pos) {
+    rng := map.new();
+    map.set(rng, KEY_START, start_pos);
+    map.set(rng, KEY_END, end_pos);
+    return rng;
+}
+
+/// Construct an LSP Location {uri, range}.
+fn new_location(uri, rng) {
+    loc := map.new();
+    map.set(loc, KEY_URI, uri);
+    map.set(loc, KEY_RANGE, rng);
+    return loc;
+}
+
+/// Construct an LSP TextEdit {range, newText}.
+fn new_text_edit(rng, new_text) {
+    edit := map.new();
+    map.set(edit, KEY_RANGE, rng);
+    map.set(edit, KEY_NEW_TEXT, new_text);
+    return edit;
+}
+
+/// Construct an LSP Diagnostic {range, severity, source, message}.
+fn new_diagnostic(rng, severity, message) {
+    entry := map.new();
+    map.set(entry, KEY_RANGE, rng);
+    map.set(entry, KEY_SEVERITY, severity);
+    map.set(entry, KEY_SOURCE, DIAG_SOURCE);
+    map.set(entry, KEY_MESSAGE, message);
+    return entry;
+}
+
+/// Construct an LSP MarkupContent {kind: "markdown", value}.
+fn new_markdown(value_text) {
+    content := map.new();
+    map.set(content, KEY_KIND, MARKUP_MARKDOWN);
+    map.set(content, KEY_VALUE, value_text);
+    return content;
+}
+
+/// Construct an LSP Hover {contents, range}.
+fn new_hover(markdown_text, rng) {
+    hover := map.new();
+    map.set(hover, KEY_CONTENTS, new_markdown(markdown_text));
+    map.set(hover, KEY_RANGE, rng);
+    return hover;
+}
+
+/// Construct an LSP CompletionItem.
+fn new_completion_item(label, kind, detail, doc_text) {
+    item := map.new();
+    map.set(item, KEY_LABEL, label);
+    map.set(item, KEY_KIND, kind);
+    if detail != "" {
+        map.set(item, KEY_DETAIL, detail);
+    }
+    map.set(item, KEY_INSERT_TEXT, label);
+    if doc_text != "" {
+        map.set(item, KEY_DOCUMENTATION, new_markdown(doc_text));
+    }
+    return item;
+}
+
+/// Construct an LSP CompletionList {isIncomplete, items}.
+fn new_completion_list(is_incomplete, items) {
+    reply := map.new();
+    map.set(reply, KEY_IS_INCOMPLETE, is_incomplete);
+    map.set(reply, KEY_ITEMS, items);
+    return reply;
+}
+
+/// Construct an LSP DocumentSymbol {name, kind, range, selectionRange}.
+fn new_document_symbol(name, kind, rng) {
+    sym := map.new();
+    map.set(sym, KEY_NAME, name);
+    map.set(sym, KEY_KIND, kind);
+    map.set(sym, KEY_RANGE, rng);
+    map.set(sym, KEY_SELECTION_RANGE, rng);
+    return sym;
+}
+
+/// Construct an open document record {text, version}.
+fn new_document(source_text, version) {
+    doc := map.new();
+    map.set(doc, KEY_TEXT, source_text);
+    map.set(doc, KEY_VERSION, version);
+    return doc;
+}
+
+/// Construct an in-process analysis outcome record.
+fn new_analysis(tokens, diagnostics, program, checked_val, entry) {
+    res := map.new();
+    map.set(res, KEY_TOKENS, tokens);
+    map.set(res, KEY_DIAGNOSTICS, diagnostics);
+    map.set(res, KEY_PROGRAM, program);
+    map.set(res, KEY_CHECKED, checked_val);
+    map.set(res, KEY_ENTRY, entry);
+    return res;
+}
+
+/// Construct a local token-scanned declaration record.
+fn new_local_decl(name, tok, doc_lines, kind, signature) {
+    decl := map.new();
+    map.set(decl, KEY_NAME, name);
+    map.set(decl, KEY_TOKEN, tok);
+    map.set(decl, KEY_DOC, doc_lines);
+    map.set(decl, KEY_KIND, kind);
+    map.set(decl, KEY_SIGNATURE, signature);
+    return decl;
+}
+
+/// Construct publishDiagnostics notification params.
+fn new_publish_params(uri, version, diagnostics) {
+    params := map.new();
+    map.set(params, KEY_URI, uri);
+    if version >= 0 {
+        map.set(params, KEY_VERSION, version);
+    }
+    map.set(params, KEY_DIAGNOSTICS, diagnostics);
+    return params;
+}
+
+/// Construct the LSP initialize result payload.
+fn new_initialize_result(server_name, server_version) {
+    completion := map.new();
+    map.set(completion, KEY_RESOLVE_PROVIDER, false);
+    map.set(completion, KEY_TRIGGER_CHARACTERS, list.of("."));
+
+    capabilities := map.new();
+    map.set(capabilities, KEY_TEXT_DOCUMENT_SYNC, SYNC_FULL);
+    map.set(capabilities, KEY_DOCUMENT_FORMATTING_PROVIDER, true);
+    map.set(capabilities, KEY_HOVER_PROVIDER, true);
+    map.set(capabilities, KEY_COMPLETION_PROVIDER, completion);
+    map.set(capabilities, KEY_DEFINITION_PROVIDER, true);
+    map.set(capabilities, KEY_DOCUMENT_SYMBOL_PROVIDER, true);
+    map.set(capabilities, KEY_REFERENCES_PROVIDER, true);
+
+    server_info := map.new();
+    map.set(server_info, KEY_NAME, server_name);
+    map.set(server_info, KEY_VERSION, server_version);
+
+    result := map.new();
+    map.set(result, KEY_CAPABILITIES, capabilities);
+    map.set(result, KEY_SERVER_INFO, server_info);
+    return result;
+}
+
+// Accessors
+
+/// Return the 0-based line on an LSP Position.
+fn get_line(pos) {
+    return map.get(pos, KEY_LINE);
+}
+
+/// Return the 0-based UTF-16 character offset on an LSP Position.
+fn get_character(pos) {
+    return map.get(pos, KEY_CHARACTER);
+}
+
+/// Return the URI on a textDocument identifier or workspaceFolder.
+fn get_uri(rec) {
+    return map.get(rec, KEY_URI);
+}
+
+/// Return whether a record carries a URI key.
+fn has_uri(rec) {
+    return map.has(rec, KEY_URI);
+}
+
+/// Return the version number on a document or textDocument.
+fn get_version(rec) {
+    return map.get(rec, KEY_VERSION);
+}
+
+/// Set the version number on a document.
+fn set_version(doc, version) {
+    map.set(doc, KEY_VERSION, version);
+    return doc;
+}
+
+/// Return whether a document carries a text key.
+fn has_text(rec) {
+    return map.has(rec, KEY_TEXT);
+}
+
+/// Return the text field on a document, change, or textDocument.
+fn get_text(rec) {
+    return map.get(rec, KEY_TEXT);
+}
+
+/// Set the text field on a document.
+fn set_text(doc, source_text) {
+    map.set(doc, KEY_TEXT, source_text);
+    return doc;
+}
+
+/// Return whether an open document has a valid cached analysis for `(text, epoch)`.
+fn has_cached_outcome(doc, source_text, epoch) {
+    return map.has(doc, KEY_CACHED_TEXT) && map.get(doc, KEY_CACHED_TEXT) == source_text
+        && map.has(doc, KEY_CACHED_EPOCH) && map.get(doc, KEY_CACHED_EPOCH) == epoch
+        && map.has(doc, KEY_CACHED_OUTCOME);
+}
+
+/// Return the cached analysis outcome on an open document.
+fn get_cached_outcome(doc) {
+    return map.get(doc, KEY_CACHED_OUTCOME);
+}
+
+/// Store a cached analysis outcome on an open document.
+fn set_cached_outcome(doc, source_text, epoch, outcome) {
+    map.set(doc, KEY_CACHED_TEXT, source_text);
+    map.set(doc, KEY_CACHED_EPOCH, epoch);
+    map.set(doc, KEY_CACHED_OUTCOME, outcome);
+    return doc;
+}
+
+/// Return the tokens list on an analysis outcome.
+fn get_tokens(outcome) {
+    return map.get(outcome, KEY_TOKENS);
+}
+
+/// Return the diagnostics list on an analysis outcome.
+fn get_diagnostics(outcome) {
+    return map.get(outcome, KEY_DIAGNOSTICS);
+}
+
+/// Return the loaded module program on an analysis outcome.
+fn get_program(outcome) {
+    return map.get(outcome, KEY_PROGRAM);
+}
+
+/// Return the normalized entry path on an analysis outcome.
+fn get_entry(outcome) {
+    return map.get(outcome, KEY_ENTRY);
+}
+
+/// Return the name on a local declaration.
+fn get_name(decl) {
+    return map.get(decl, KEY_NAME);
+}
+
+/// Return the token on a local declaration.
+fn get_token(decl) {
+    return map.get(decl, KEY_TOKEN);
+}
+
+/// Return the doc comment lines on a local declaration.
+fn get_doc(decl) {
+    return map.get(decl, KEY_DOC);
+}
+
+/// Return the kind string on a local declaration.
+fn get_kind(decl) {
+    return map.get(decl, KEY_KIND);
+}
+
+/// Return the signature string on a local declaration.
+fn get_signature(decl) {
+    return map.get(decl, KEY_SIGNATURE);
+}
+
+/// Return the `textDocument` field on request/notification params.
+fn get_text_document(params) {
+    return map.get(params, KEY_TEXT_DOCUMENT);
+}
+
+/// Return the `position` field on request params.
+fn get_position(params) {
+    return map.get(params, KEY_POSITION);
+}
+
+/// Return the `contentChanges` list on didChange params.
+fn get_content_changes(params) {
+    return map.get(params, KEY_CONTENT_CHANGES);
+}
+
+/// Return whether initialize params have `rootUri`.
+fn has_root_uri(params) {
+    return map.has(params, KEY_ROOT_URI);
+}
+
+/// Return `rootUri` on initialize params.
+fn get_root_uri(params) {
+    return map.get(params, KEY_ROOT_URI);
+}
+
+/// Return whether initialize params have `workspaceFolders`.
+fn has_workspace_folders(params) {
+    return map.has(params, KEY_WORKSPACE_FOLDERS);
+}
+
+/// Return `workspaceFolders` on initialize params.
+fn get_workspace_folders(params) {
+    return map.get(params, KEY_WORKSPACE_FOLDERS);
+}
+
+/// Return whether a JSON-RPC message carries a `method` field.
+fn has_method(msg) {
+    return map.has(msg, KEY_METHOD);
+}
+
+/// Return the `method` field on a JSON-RPC message.
+fn get_method(msg) {
+    return map.get(msg, KEY_METHOD);
+}
+
+/// Return the `params` field on a JSON-RPC message.
+fn get_params(msg) {
+    return map.get(msg, KEY_PARAMS);
+}
+
+/// Return whether a JSON-RPC message carries an `id` field (request vs notification).
+fn has_id(msg) {
+    return map.has(msg, KEY_ID);
+}
+
+/// Return the `id` field on a JSON-RPC request.
+fn get_id(msg) {
+    return map.get(msg, KEY_ID);
+}
