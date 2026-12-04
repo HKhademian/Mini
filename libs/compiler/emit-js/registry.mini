@@ -2,7 +2,7 @@
 
 list := import "core/list";
 map := import "core/map";
-text := import "core/text";
+emit_type := import "../type/emit";
 
 js_host_functions := map.new();
 js_host_modules := map.new();
@@ -10,12 +10,7 @@ reference_mode := false;
 
 /// Register one public Mini function's host body and optional target lowering.
 fn emit_js_host_function_add(name, definition, keep_reference, lowering) {
-    entry := map.new();
-    map.set(entry, "name", name);
-    map.set(entry, "definition", definition);
-    map.set(entry, "keep_reference", keep_reference);
-    map.set(entry, "lowering", lowering);
-    map.set(js_host_functions, name, entry);
+    map.set(js_host_functions, name, emit_type.new_js_host_entry(name, definition, keep_reference, lowering));
     return 0;
 }
 
@@ -33,7 +28,7 @@ fn emit_js_host_overrides(ref_mode) {
     while i < list.length(names) {
         name := list.get(names, i);
         entry := map.get(js_host_functions, name);
-        if !ref_mode || map.get(entry, "keep_reference") {
+        if !ref_mode || emit_type.is_keep_reference(entry) {
             if map.has(js_host_modules, name) {
                 map.set(out, map.get(js_host_modules, name) + "::" + name, true);
             } else {
@@ -51,8 +46,8 @@ fn emit_js_host_lowering(logical_module, name, ref_mode) {
         return "";
     }
     entry := map.get(js_host_functions, name);
-    if ref_mode && !map.get(entry, "keep_reference") {
+    if ref_mode && !emit_type.is_keep_reference(entry) {
         return "";
     }
-    return map.get(entry, "lowering");
+    return emit_type.get_lowering(entry);
 }
