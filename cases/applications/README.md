@@ -19,11 +19,10 @@ released commands, a standard library, or a replacement compiler.
 - Identifier occurrence indexing: [mini](source-index.mini), [TS](source-index.ts).
 - A mini-subset compiler pipeline: [mini](compiler-pipeline.mini), [TS](compiler-pipeline.ts).
 
-The last three share the [mini lexer](lexer.mini) and [handwritten TS lexer](lexer.ts).
-The harness concatenates the explicit mini lexer and application source into one
-ordinary mini input; TS uses its normal module import. This is benchmark build
-assembly, not mini import syntax. All application logic is in the paired sources.
-Generated inputs and emitted TS are retained beside each full benchmark report.
+The last three share the [mini lexer](lexer.mini) and [handwritten TS lexer](lexer.ts)
+via ordinary module imports (`lexer := import "./lexer";` in mini and `import` in TS).
+All application logic is in the paired sources.
+Emitted JS artifacts are retained beside each full benchmark report.
 
 Run from the repository root:
 

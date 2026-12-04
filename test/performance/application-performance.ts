@@ -44,19 +44,8 @@ function measure(variant: Variant, fixture: Fixture, inputPath: string, mode: 'c
 
 function build(application: Application, assets: string, selected: string) {
   const parts = [...(sharedLexer.has(application) ? ['lexer.mini'] : []), `${application}.mini`];
-  const raw = parts.map(path => readFileSync(join(directory, path), 'utf8')).join('\n');
-  const seenImports = new Set<string>();
-  const source = raw.split('\n').filter(line => {
-    const trimmed = line.trim();
-    if (/^[A-Za-z_][A-Za-z0-9_]*\s*:=\s*import\s+"[^"]+";$/.test(trimmed)) {
-      if (seenImports.has(trimmed)) return false;
-      seenImports.add(trimmed);
-    }
-    return true;
-  }).join('\n');
-  const input = join(assets, `${application}.mini`);
+  const input = join(directory, `${application}.mini`);
   const output = join(assets, `${application}.generated.js`);
-  writeFileSync(input, source);
   const result = child([selected, '--export-fn', 'app_run', input, output]);
   assert.equal(result.stdout, ''); assert.equal(result.stderr, '');
   const emitted = readFileSync(output, 'utf8');
@@ -68,7 +57,7 @@ function build(application: Application, assets: string, selected: string) {
   ];
   return { variants, identity: { application, miniFiles: parts.map(path => ({ path, sha256: sha256(readFileSync(join(directory, path))) })),
     handwrittenFiles: nativeFiles.map(path => ({ path, sha256: sha256(readFileSync(join(directory, path))) })),
-    assembledMiniHash: sha256(source), generatedHash: sha256(emitted), generatedBytes: Buffer.byteLength(emitted),
+    generatedHash: sha256(emitted), generatedBytes: Buffer.byteLength(emitted),
     generatedPath: output, compileWallMs: result.milliseconds } };
 }
 
