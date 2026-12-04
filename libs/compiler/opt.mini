@@ -7,7 +7,8 @@ map := import "core/map";
 number := import "core/number";
 text := import "core/text";
 value := import "core/value";
-mir := import "./mir";
+mir_type := import "./type/mir";
+symbols := import "./type/symbols";
 
 /// Safe integer half-bound so folded a + b and a - b stay exact IEEE-754 integers.
 OPT_HALF_SAFE_INT := 4503599627370495;
@@ -15,16 +16,10 @@ OPT_MAX_INT_DIGITS := 16;
 OPT_MAX_FOLD_TEXT_LEN := 256;
 OPT_DECIMAL_DIGITS := "0123456789";
 
-/// Increment one named optimizer statistic counter.
-fn bump_stat(stats, key) {
-    map.set(stats, key, map.get(stats, key) + 1);
-    return 0;
-}
-
 /// Copy optional debug line metadata from src statement to dst statement.
 fn copy_line(src, dst) {
-    if map.has(src, "line") {
-        map.set(dst, "line", map.get(src, "line"));
+    if mir_type.has_line(src) {
+        mir_type.set_line(dst, mir_type.get_line(src));
     }
     return dst;
 }
@@ -39,7 +34,7 @@ fn opt_is_safe_int_text(raw) {
         return false;
     }
     start := 0;
-    if text.get(raw, 0) == "-" {
+    if text.get(raw, 0) == symbols.OP_SUB {
         if n == 1 {
             return false;
         }
@@ -61,24 +56,22 @@ fn opt_expr_is_pure(expr) {
     if !value.is_map(expr) {
         return true;
     }
-    op := map.get(expr, "op");
-    if op == mir.MIR_CONST || op == mir.MIR_LOCAL || op == mir.MIR_FN_ARGS {
+    op := mir_type.get_op(expr);
+    if op == mir_type.OP_CONST || op == mir_type.OP_LOCAL || op == mir_type.OP_FN_ARGS {
         return true;
     }
-    if op == mir.MIR_GLOBAL {
-        return map.get(expr, "check_init") != true;
+    if op == mir_type.OP_GLOBAL {
+        return mir_type.get_check_init(expr) != true;
     }
-    if op == mir.MIR_UNARY {
-        uop := map.get(expr, "operator");
-        if uop == "!" {
+    if op == mir_type.OP_UNARY {
+        if mir_type.get_operator(expr) == symbols.OP_NOT {
             return false;
         }
-        return opt_expr_is_pure(map.get(expr, "operand"));
+        return opt_expr_is_pure(mir_type.get_operand(expr));
     }
-    if op == mir.MIR_BINARY {
-        bop := map.get(expr, "operator");
-        if bop == "==" || bop == "!=" {
-            return opt_expr_is_pure(map.get(expr, "left")) && opt_expr_is_pure(map.get(expr, "right"));
+    if op == mir_type.OP_BINARY {
+        if symbols.is_equality_op(mir_type.get_operator(expr)) {
+            return opt_expr_is_pure(mir_type.get_left(expr)) && opt_expr_is_pure(mir_type.get_right(expr));
         }
         return false;
     }
@@ -92,82 +85,82 @@ fn fold_number_binary(bop, lv, rv, stats) {
     }
     a := number.from_text(lv);
     b := number.from_text(rv);
-    if bop == "+" || bop == "-" {
+    if symbols.is_additive_op(bop) {
         in_range := a >= (0 - OPT_HALF_SAFE_INT) && a <= OPT_HALF_SAFE_INT
             && b >= (0 - OPT_HALF_SAFE_INT) && b <= OPT_HALF_SAFE_INT;
         if !in_range {
             return 0;
         }
-        bump_stat(stats, "consts_folded");
-        if bop == "+" {
-            return mir.mir_const("number", number.to_text(a + b));
+        mir_type.bump_stat(stats, mir_type.KEY_CONSTS_FOLDED);
+        if bop == symbols.OP_ADD {
+            return mir_type.new_const(symbols.VAL_NUMBER, number.to_text(a + b));
         }
-        return mir.mir_const("number", number.to_text(a - b));
+        return mir_type.new_const(symbols.VAL_NUMBER, number.to_text(a - b));
     }
-    if bop == "==" {
-        bump_stat(stats, "consts_folded");
-        return mir.mir_const("boolean", a == b);
+    if bop == symbols.OP_EQ {
+        mir_type.bump_stat(stats, mir_type.KEY_CONSTS_FOLDED);
+        return mir_type.new_const(symbols.VAL_BOOLEAN, a == b);
     }
-    if bop == "!=" {
-        bump_stat(stats, "consts_folded");
-        return mir.mir_const("boolean", a != b);
+    if bop == symbols.OP_NEQ {
+        mir_type.bump_stat(stats, mir_type.KEY_CONSTS_FOLDED);
+        return mir_type.new_const(symbols.VAL_BOOLEAN, a != b);
     }
-    if bop == "<" {
-        bump_stat(stats, "consts_folded");
-        return mir.mir_const("boolean", a < b);
+    if bop == symbols.OP_LT {
+        mir_type.bump_stat(stats, mir_type.KEY_CONSTS_FOLDED);
+        return mir_type.new_const(symbols.VAL_BOOLEAN, a < b);
     }
-    if bop == "<=" {
-        bump_stat(stats, "consts_folded");
-        return mir.mir_const("boolean", a <= b);
+    if bop == symbols.OP_LTE {
+        mir_type.bump_stat(stats, mir_type.KEY_CONSTS_FOLDED);
+        return mir_type.new_const(symbols.VAL_BOOLEAN, a <= b);
     }
-    if bop == ">" {
-        bump_stat(stats, "consts_folded");
-        return mir.mir_const("boolean", a > b);
+    if bop == symbols.OP_GT {
+        mir_type.bump_stat(stats, mir_type.KEY_CONSTS_FOLDED);
+        return mir_type.new_const(symbols.VAL_BOOLEAN, a > b);
     }
-    if bop == ">=" {
-        bump_stat(stats, "consts_folded");
-        return mir.mir_const("boolean", a >= b);
+    if bop == symbols.OP_GTE {
+        mir_type.bump_stat(stats, mir_type.KEY_CONSTS_FOLDED);
+        return mir_type.new_const(symbols.VAL_BOOLEAN, a >= b);
     }
     return 0;
 }
 
 /// Fold a constant binary operation when guaranteed identical to runtime semantics.
 fn opt_fold_binary(bop, left, right, stats) {
-    if map.get(left, "op") != mir.MIR_CONST || map.get(right, "op") != mir.MIR_CONST {
+    if mir_type.get_op(left) != mir_type.OP_CONST || mir_type.get_op(right) != mir_type.OP_CONST {
         return 0;
     }
-    lk := map.get(left, "kind");
-    rk := map.get(right, "kind");
-    lv := map.get(left, "value");
-    rv := map.get(right, "value");
+    lk := mir_type.get_kind(left);
+    rk := mir_type.get_kind(right);
+    lv := mir_type.get_value(left);
+    rv := mir_type.get_value(right);
 
-    if lk == "number" && rk == "number" {
+    if lk == symbols.VAL_NUMBER && rk == symbols.VAL_NUMBER {
         return fold_number_binary(bop, lv, rv, stats);
     }
-    if lk == "text" && rk == "text" {
-        if bop == "+" && text.length(lv) + text.length(rv) <= OPT_MAX_FOLD_TEXT_LEN {
-            bump_stat(stats, "consts_folded");
-            return mir.mir_const("text", lv + rv);
+    if lk == symbols.VAL_TEXT && rk == symbols.VAL_TEXT {
+        if bop == symbols.OP_ADD && text.length(lv) + text.length(rv) <= OPT_MAX_FOLD_TEXT_LEN {
+            mir_type.bump_stat(stats, mir_type.KEY_CONSTS_FOLDED);
+            return mir_type.new_const(symbols.VAL_TEXT, lv + rv);
         }
-        if bop == "==" || bop == "!=" {
-            bump_stat(stats, "consts_folded");
-            if bop == "==" {
-                return mir.mir_const("boolean", lv == rv);
+        if symbols.is_equality_op(bop) {
+            mir_type.bump_stat(stats, mir_type.KEY_CONSTS_FOLDED);
+            if bop == symbols.OP_EQ {
+                return mir_type.new_const(symbols.VAL_BOOLEAN, lv == rv);
             }
-            return mir.mir_const("boolean", lv != rv);
+            return mir_type.new_const(symbols.VAL_BOOLEAN, lv != rv);
         }
         return 0;
     }
-    if lk == "boolean" && rk == "boolean" && (bop == "==" || bop == "!=") {
-        bump_stat(stats, "consts_folded");
-        if bop == "==" {
-            return mir.mir_const("boolean", lv == rv);
+    if lk == symbols.VAL_BOOLEAN && rk == symbols.VAL_BOOLEAN && symbols.is_equality_op(bop) {
+        mir_type.bump_stat(stats, mir_type.KEY_CONSTS_FOLDED);
+        if bop == symbols.OP_EQ {
+            return mir_type.new_const(symbols.VAL_BOOLEAN, lv == rv);
         }
-        return mir.mir_const("boolean", lv != rv);
+        return mir_type.new_const(symbols.VAL_BOOLEAN, lv != rv);
     }
-    if lk != rk && (bop == "==" || bop == "!=") {
-        bump_stat(stats, "consts_folded");
-        return mir.mir_const("boolean", bop == "!=");
+    if lk != rk && symbols.is_equality_op(bop) {
+        mir_type.bump_stat(stats, mir_type.KEY_CONSTS_FOLDED);
+        return mir_type.new_const(symbols.VAL_BOOLEAN, bop == symbols.OP_NEQ);
     }
     return 0;
 }
@@ -177,81 +170,81 @@ fn opt_expr(expr, stats) {
     if !value.is_map(expr) {
         return expr;
     }
-    op := map.get(expr, "op");
-    if op == mir.MIR_CONST || op == mir.MIR_LOCAL || op == mir.MIR_GLOBAL || op == mir.MIR_FN_ARGS {
+    op := mir_type.get_op(expr);
+    if op == mir_type.OP_CONST || op == mir_type.OP_LOCAL || op == mir_type.OP_GLOBAL || op == mir_type.OP_FN_ARGS {
         return expr;
     }
-    if op == mir.MIR_CHECK_BOOL {
-        inner := opt_expr(map.get(expr, "expr"), stats);
-        if map.get(inner, "op") == mir.MIR_CONST && map.get(inner, "kind") == "boolean" {
-            map.set(stats, "consts_folded", map.get(stats, "consts_folded") + 1);
+    if op == mir_type.OP_CHECK_BOOL {
+        inner := opt_expr(mir_type.get_expr(expr), stats);
+        if mir_type.get_op(inner) == mir_type.OP_CONST && mir_type.get_kind(inner) == symbols.VAL_BOOLEAN {
+            mir_type.bump_stat(stats, mir_type.KEY_CONSTS_FOLDED);
             return inner;
         }
-        return mir.mir_check_bool(inner);
+        return mir_type.new_check_bool(inner);
     }
-    if op == mir.MIR_UNARY {
-        uop := map.get(expr, "operator");
-        operand := opt_expr(map.get(expr, "operand"), stats);
-        if map.get(operand, "op") == mir.MIR_CONST {
-            k := map.get(operand, "kind");
-            v := map.get(operand, "value");
-            if uop == "!" && k == "boolean" {
-                map.set(stats, "consts_folded", map.get(stats, "consts_folded") + 1);
-                return mir.mir_const("boolean", !v);
+    if op == mir_type.OP_UNARY {
+        uop := mir_type.get_operator(expr);
+        operand := opt_expr(mir_type.get_operand(expr), stats);
+        if mir_type.get_op(operand) == mir_type.OP_CONST {
+            k := mir_type.get_kind(operand);
+            v := mir_type.get_value(operand);
+            if uop == symbols.OP_NOT && k == symbols.VAL_BOOLEAN {
+                mir_type.bump_stat(stats, mir_type.KEY_CONSTS_FOLDED);
+                return mir_type.new_const(symbols.VAL_BOOLEAN, !v);
             }
-            if uop == "-" && k == "number" && opt_is_safe_int_text(v) {
+            if uop == symbols.OP_SUB && k == symbols.VAL_NUMBER && opt_is_safe_int_text(v) {
                 n := number.from_text(v);
                 if n >= (0 - OPT_HALF_SAFE_INT) && n <= OPT_HALF_SAFE_INT {
-                    map.set(stats, "consts_folded", map.get(stats, "consts_folded") + 1);
-                    return mir.mir_const("number", number.to_text(0 - n));
+                    mir_type.bump_stat(stats, mir_type.KEY_CONSTS_FOLDED);
+                    return mir_type.new_const(symbols.VAL_NUMBER, number.to_text(0 - n));
                 }
             }
         }
-        return mir.mir_unary(uop, operand, map.get(expr, "kind_hint"));
+        return mir_type.new_unary(uop, operand, mir_type.get_kind_hint(expr));
     }
-    if op == mir.MIR_BINARY {
+    if op == mir_type.OP_BINARY {
         chain := list.new();
         cur := expr;
-        while value.is_map(cur) && map.get(cur, "op") == mir.MIR_BINARY {
+        while value.is_map(cur) && mir_type.get_op(cur) == mir_type.OP_BINARY {
             list.push_back(chain, cur);
-            cur = map.get(cur, "left");
+            cur = mir_type.get_left(cur);
         }
         acc := opt_expr(cur, stats);
         idx := list.length(chain) - 1;
         while idx >= 0 {
             node := list.get(chain, idx);
-            bop := map.get(node, "operator");
-            right := opt_expr(map.get(node, "right"), stats);
+            bop := mir_type.get_operator(node);
+            right := opt_expr(mir_type.get_right(node), stats);
             folded := opt_fold_binary(bop, acc, right, stats);
             if folded != 0 {
                 acc = folded;
             } else {
-                acc = mir.mir_binary(
+                acc = mir_type.new_binary(
                     bop,
                     acc,
                     right,
-                    map.get(node, "left_hint"),
-                    map.get(node, "right_hint"),
-                    map.get(node, "result_hint")
+                    mir_type.get_left_hint(node),
+                    mir_type.get_right_hint(node),
+                    mir_type.get_result_hint(node)
                 );
             }
             idx = idx - 1;
         }
         return acc;
     }
-    if op == mir.MIR_CALL {
-        args := map.get(expr, "args");
+    if op == mir_type.OP_CALL {
+        args := mir_type.get_args(expr);
         new_args := list.new();
         i := 0;
         while i < list.length(args) {
             list.push_back(new_args, opt_expr(list.get(args, i), stats));
             i = i + 1;
         }
-        return mir.mir_call(
-            map.get(expr, "callee"),
-            map.get(expr, "module"),
+        return mir_type.new_call(
+            mir_type.get_callee(expr),
+            mir_type.get_module(expr),
             new_args,
-            map.get(expr, "is_host")
+            mir_type.is_host(expr)
         );
     }
     return expr;
@@ -262,10 +255,9 @@ fn opt_count_expr_reads(expr, reads) {
     if !value.is_map(expr) {
         return 0;
     }
-    op := map.get(expr, "op");
-    if op == mir.MIR_LOCAL {
-        slot := map.get(expr, "slot");
-        key := number.to_text(slot);
+    op := mir_type.get_op(expr);
+    if op == mir_type.OP_LOCAL {
+        key := number.to_text(mir_type.get_slot(expr));
         cur := 0;
         if map.has(reads, key) {
             cur = map.get(reads, key);
@@ -273,31 +265,31 @@ fn opt_count_expr_reads(expr, reads) {
         map.set(reads, key, cur + 1);
         return 0;
     }
-    if op == mir.MIR_UNARY {
-        opt_count_expr_reads(map.get(expr, "operand"), reads);
+    if op == mir_type.OP_UNARY {
+        opt_count_expr_reads(mir_type.get_operand(expr), reads);
         return 0;
     }
-    if op == mir.MIR_CHECK_BOOL {
-        opt_count_expr_reads(map.get(expr, "expr"), reads);
+    if op == mir_type.OP_CHECK_BOOL {
+        opt_count_expr_reads(mir_type.get_expr(expr), reads);
         return 0;
     }
-    if op == mir.MIR_BINARY {
+    if op == mir_type.OP_BINARY {
         chain := list.new();
         cur := expr;
-        while value.is_map(cur) && map.get(cur, "op") == mir.MIR_BINARY {
+        while value.is_map(cur) && mir_type.get_op(cur) == mir_type.OP_BINARY {
             list.push_back(chain, cur);
-            cur = map.get(cur, "left");
+            cur = mir_type.get_left(cur);
         }
         opt_count_expr_reads(cur, reads);
         idx := list.length(chain) - 1;
         while idx >= 0 {
-            opt_count_expr_reads(map.get(list.get(chain, idx), "right"), reads);
+            opt_count_expr_reads(mir_type.get_right(list.get(chain, idx)), reads);
             idx = idx - 1;
         }
         return 0;
     }
-    if op == mir.MIR_CALL {
-        args := map.get(expr, "args");
+    if op == mir_type.OP_CALL {
+        args := mir_type.get_args(expr);
         i := 0;
         while i < list.length(args) {
             opt_count_expr_reads(list.get(args, i), reads);
@@ -313,37 +305,37 @@ fn opt_count_stmts_rw(stmts, reads, writes) {
     i := 0;
     while i < list.length(stmts) {
         s := list.get(stmts, i);
-        op := map.get(s, "op");
-        if op == mir.MIR_DECL_LOCAL {
-            key := number.to_text(map.get(s, "slot"));
+        op := mir_type.get_op(s);
+        if op == mir_type.OP_DECL_LOCAL {
+            key := number.to_text(mir_type.get_slot(s));
             cur := 0;
             if map.has(writes, key) {
                 cur = map.get(writes, key);
             }
             map.set(writes, key, cur + 1);
-            opt_count_expr_reads(map.get(s, "init"), reads);
-        } else if op == mir.MIR_SET_LOCAL {
-            key := number.to_text(map.get(s, "slot"));
+            opt_count_expr_reads(mir_type.get_init(s), reads);
+        } else if op == mir_type.OP_SET_LOCAL {
+            key := number.to_text(mir_type.get_slot(s));
             cur := 0;
             if map.has(writes, key) {
                 cur = map.get(writes, key);
             }
             map.set(writes, key, cur + 1);
-            opt_count_expr_reads(map.get(s, "value"), reads);
-        } else if op == mir.MIR_SET_GLOBAL {
-            opt_count_expr_reads(map.get(s, "value"), reads);
-        } else if op == mir.MIR_EXPR {
-            opt_count_expr_reads(map.get(s, "expr"), reads);
-        } else if op == mir.MIR_RETURN {
-            opt_count_expr_reads(map.get(s, "value"), reads);
-        } else if op == mir.MIR_IF {
-            opt_count_expr_reads(map.get(s, "cond"), reads);
-            opt_count_stmts_rw(map.get(s, "then_body"), reads, writes);
-            opt_count_stmts_rw(map.get(s, "else_body"), reads, writes);
-        } else if op == mir.MIR_WHILE {
-            opt_count_stmts_rw(map.get(s, "cond_prelude"), reads, writes);
-            opt_count_expr_reads(map.get(s, "cond"), reads);
-            opt_count_stmts_rw(map.get(s, "body"), reads, writes);
+            opt_count_expr_reads(mir_type.get_value(s), reads);
+        } else if op == mir_type.OP_SET_GLOBAL {
+            opt_count_expr_reads(mir_type.get_value(s), reads);
+        } else if op == mir_type.OP_EXPR {
+            opt_count_expr_reads(mir_type.get_expr(s), reads);
+        } else if op == mir_type.OP_RETURN {
+            opt_count_expr_reads(mir_type.get_value(s), reads);
+        } else if op == mir_type.OP_IF {
+            opt_count_expr_reads(mir_type.get_cond(s), reads);
+            opt_count_stmts_rw(mir_type.get_then_body(s), reads, writes);
+            opt_count_stmts_rw(mir_type.get_else_body(s), reads, writes);
+        } else if op == mir_type.OP_WHILE {
+            opt_count_stmts_rw(mir_type.get_cond_prelude(s), reads, writes);
+            opt_count_expr_reads(mir_type.get_cond(s), reads);
+            opt_count_stmts_rw(mir_type.get_body(s), reads, writes);
         }
         i = i + 1;
     }
@@ -352,119 +344,120 @@ fn opt_count_stmts_rw(stmts, reads, writes) {
 
 /// Return true if expr is directly MIR_LOCAL(slot).
 fn opt_is_local_slot(expr, slot) {
-    return value.is_map(expr) && map.get(expr, "op") == mir.MIR_LOCAL && map.get(expr, "slot") == slot;
-}
-
-/// Build a {expr, replaced} substitution result map.
-fn subst_result(expr, replaced) {
-    res := map.new();
-    map.set(res, "expr", expr);
-    map.set(res, "replaced", replaced);
-    return res;
+    return value.is_map(expr) && mir_type.get_op(expr) == mir_type.OP_LOCAL && mir_type.get_slot(expr) == slot;
 }
 
 /// Substitute slot -> replacement across a left-associative MIR_BINARY chain.
 fn subst_binary_chain(expr, slot, replacement) {
     chain := list.new();
     cur := expr;
-    while value.is_map(cur) && map.get(cur, "op") == mir.MIR_BINARY {
+    while value.is_map(cur) && mir_type.get_op(cur) == mir_type.OP_BINARY {
         list.push_back(chain, cur);
-        cur = map.get(cur, "left");
+        cur = mir_type.get_left(cur);
     }
     sub_l := opt_subst_expr(cur, slot, replacement);
-    changed := map.get(sub_l, "replaced");
-    acc := map.get(sub_l, "expr");
+    changed := mir_type.is_replaced(sub_l);
+    acc := mir_type.get_expr(sub_l);
     idx := list.length(chain) - 1;
     while idx >= 0 {
         node := list.get(chain, idx);
-        sub_r := opt_subst_expr(map.get(node, "right"), slot, replacement);
-        if map.get(sub_r, "replaced") {
+        sub_r := opt_subst_expr(mir_type.get_right(node), slot, replacement);
+        if mir_type.is_replaced(sub_r) {
             changed = true;
         }
         if changed {
-            acc = mir.mir_binary(
-                map.get(node, "operator"),
+            acc = mir_type.new_binary(
+                mir_type.get_operator(node),
                 acc,
-                map.get(sub_r, "expr"),
-                map.get(node, "left_hint"),
-                map.get(node, "right_hint"),
-                map.get(node, "result_hint")
+                mir_type.get_expr(sub_r),
+                mir_type.get_left_hint(node),
+                mir_type.get_right_hint(node),
+                mir_type.get_result_hint(node)
             );
         } else {
             acc = node;
         }
         idx = idx - 1;
     }
-    return subst_result(acc, changed);
+    return mir_type.new_subst_result(acc, changed);
 }
 
 /// Replace all occurrences of MIR_LOCAL(slot) inside expr with replacement (returns {expr, replaced}).
 fn opt_subst_expr(expr, slot, replacement) {
     if !value.is_map(expr) {
-        return subst_result(expr, false);
+        return mir_type.new_subst_result(expr, false);
     }
-    op := map.get(expr, "op");
-    if op == mir.MIR_LOCAL {
-        if map.get(expr, "slot") == slot {
-            return subst_result(replacement, true);
+    op := mir_type.get_op(expr);
+    if op == mir_type.OP_LOCAL {
+        if mir_type.get_slot(expr) == slot {
+            return mir_type.new_subst_result(replacement, true);
         }
-        return subst_result(expr, false);
+        return mir_type.new_subst_result(expr, false);
     }
-    if op == mir.MIR_CONST || op == mir.MIR_GLOBAL || op == mir.MIR_FN_ARGS {
-        return subst_result(expr, false);
+    if op == mir_type.OP_CONST || op == mir_type.OP_GLOBAL || op == mir_type.OP_FN_ARGS {
+        return mir_type.new_subst_result(expr, false);
     }
-    if op == mir.MIR_UNARY {
-        sub := opt_subst_expr(map.get(expr, "operand"), slot, replacement);
-        if map.get(sub, "replaced") {
-            return subst_result(
-                mir.mir_unary(map.get(expr, "operator"), map.get(sub, "expr"), map.get(expr, "kind_hint")),
+    if op == mir_type.OP_UNARY {
+        sub := opt_subst_expr(mir_type.get_operand(expr), slot, replacement);
+        if mir_type.is_replaced(sub) {
+            return mir_type.new_subst_result(
+                mir_type.new_unary(
+                    mir_type.get_operator(expr),
+                    mir_type.get_expr(sub),
+                    mir_type.get_kind_hint(expr)
+                ),
                 true
             );
         }
-        return subst_result(expr, false);
+        return mir_type.new_subst_result(expr, false);
     }
-    if op == mir.MIR_CHECK_BOOL {
-        sub := opt_subst_expr(map.get(expr, "expr"), slot, replacement);
-        if map.get(sub, "replaced") {
-            return subst_result(mir.mir_check_bool(map.get(sub, "expr")), true);
+    if op == mir_type.OP_CHECK_BOOL {
+        sub := opt_subst_expr(mir_type.get_expr(expr), slot, replacement);
+        if mir_type.is_replaced(sub) {
+            return mir_type.new_subst_result(mir_type.new_check_bool(mir_type.get_expr(sub)), true);
         }
-        return subst_result(expr, false);
+        return mir_type.new_subst_result(expr, false);
     }
-    if op == mir.MIR_BINARY {
+    if op == mir_type.OP_BINARY {
         return subst_binary_chain(expr, slot, replacement);
     }
-    if op == mir.MIR_CALL {
-        args := map.get(expr, "args");
+    if op == mir_type.OP_CALL {
+        args := mir_type.get_args(expr);
         new_args := list.new();
         changed := false;
         i := 0;
         while i < list.length(args) {
             sub := opt_subst_expr(list.get(args, i), slot, replacement);
-            if map.get(sub, "replaced") {
+            if mir_type.is_replaced(sub) {
                 changed = true;
             }
-            list.push_back(new_args, map.get(sub, "expr"));
+            list.push_back(new_args, mir_type.get_expr(sub));
             i = i + 1;
         }
         if changed {
-            return subst_result(
-                mir.mir_call(map.get(expr, "callee"), map.get(expr, "module"), new_args, map.get(expr, "is_host")),
+            return mir_type.new_subst_result(
+                mir_type.new_call(
+                    mir_type.get_callee(expr),
+                    mir_type.get_module(expr),
+                    new_args,
+                    mir_type.is_host(expr)
+                ),
                 true
             );
         }
-        return subst_result(expr, false);
+        return mir_type.new_subst_result(expr, false);
     }
-    return subst_result(expr, false);
+    return mir_type.new_subst_result(expr, false);
 }
 
 /// Try to fold a single-use compiler temp decl ($tN := init) into the immediately following statement.
 /// Returns the updated consumer statement if folded, or 0 if not foldable.
 fn opt_try_fold_temp(decl_stmt, next_stmt, reads, writes) {
-    name := map.get(decl_stmt, "name");
+    name := mir_type.get_name(decl_stmt);
     if !text.starts_with(name, "$t") {
         return 0;
     }
-    slot := map.get(decl_stmt, "slot");
+    slot := mir_type.get_slot(decl_stmt);
     key := number.to_text(slot);
     if !map.has(reads, key) || map.get(reads, key) != 1 {
         return 0;
@@ -472,61 +465,65 @@ fn opt_try_fold_temp(decl_stmt, next_stmt, reads, writes) {
     if !map.has(writes, key) || map.get(writes, key) != 1 {
         return 0;
     }
-    init_expr := map.get(decl_stmt, "init");
-    nop := map.get(next_stmt, "op");
+    init_expr := mir_type.get_init(decl_stmt);
+    nop := mir_type.get_op(next_stmt);
 
     // Case A: next statement consumes $tN as its sole direct RHS — safe for ANY init_expr!
-    if nop == mir.MIR_DECL_LOCAL && opt_is_local_slot(map.get(next_stmt, "init"), slot) {
-        return mir.mir_decl_local(map.get(next_stmt, "slot"), map.get(next_stmt, "name"), init_expr);
+    if nop == mir_type.OP_DECL_LOCAL && opt_is_local_slot(mir_type.get_init(next_stmt), slot) {
+        return mir_type.new_decl_local(mir_type.get_slot(next_stmt), mir_type.get_name(next_stmt), init_expr);
     }
-    if nop == mir.MIR_SET_LOCAL && opt_is_local_slot(map.get(next_stmt, "value"), slot) {
-        return mir.mir_set_local(map.get(next_stmt, "slot"), init_expr);
+    if nop == mir_type.OP_SET_LOCAL && opt_is_local_slot(mir_type.get_value(next_stmt), slot) {
+        return mir_type.new_set_local(mir_type.get_slot(next_stmt), init_expr);
     }
-    if nop == mir.MIR_SET_GLOBAL && opt_is_local_slot(map.get(next_stmt, "value"), slot) {
-        return mir.mir_set_global(map.get(next_stmt, "global_id"), init_expr);
+    if nop == mir_type.OP_SET_GLOBAL && opt_is_local_slot(mir_type.get_value(next_stmt), slot) {
+        return mir_type.new_set_global(mir_type.get_global_id(next_stmt), init_expr);
     }
-    if nop == mir.MIR_RETURN && opt_is_local_slot(map.get(next_stmt, "value"), slot) {
-        return mir.mir_return(init_expr);
+    if nop == mir_type.OP_RETURN && opt_is_local_slot(mir_type.get_value(next_stmt), slot) {
+        return mir_type.new_return(init_expr);
     }
-    if nop == mir.MIR_EXPR && opt_is_local_slot(map.get(next_stmt, "expr"), slot) {
-        return mir.mir_expr_stmt(init_expr);
+    if nop == mir_type.OP_EXPR && opt_is_local_slot(mir_type.get_expr(next_stmt), slot) {
+        return mir_type.new_expr_stmt(init_expr);
     }
 
     // Case B: init_expr is a constant — safe to substitute into any single use in next_stmt!
-    if map.get(init_expr, "op") == mir.MIR_CONST {
-        if nop == mir.MIR_DECL_LOCAL {
-            sub := opt_subst_expr(map.get(next_stmt, "init"), slot, init_expr);
-            if map.get(sub, "replaced") {
-                return mir.mir_decl_local(map.get(next_stmt, "slot"), map.get(next_stmt, "name"), map.get(sub, "expr"));
+    if mir_type.get_op(init_expr) == mir_type.OP_CONST {
+        if nop == mir_type.OP_DECL_LOCAL {
+            sub := opt_subst_expr(mir_type.get_init(next_stmt), slot, init_expr);
+            if mir_type.is_replaced(sub) {
+                return mir_type.new_decl_local(
+                    mir_type.get_slot(next_stmt),
+                    mir_type.get_name(next_stmt),
+                    mir_type.get_expr(sub)
+                );
             }
-        } else if nop == mir.MIR_SET_LOCAL {
-            sub := opt_subst_expr(map.get(next_stmt, "value"), slot, init_expr);
-            if map.get(sub, "replaced") {
-                return mir.mir_set_local(map.get(next_stmt, "slot"), map.get(sub, "expr"));
+        } else if nop == mir_type.OP_SET_LOCAL {
+            sub := opt_subst_expr(mir_type.get_value(next_stmt), slot, init_expr);
+            if mir_type.is_replaced(sub) {
+                return mir_type.new_set_local(mir_type.get_slot(next_stmt), mir_type.get_expr(sub));
             }
-        } else if nop == mir.MIR_SET_GLOBAL {
-            sub := opt_subst_expr(map.get(next_stmt, "value"), slot, init_expr);
-            if map.get(sub, "replaced") {
-                return mir.mir_set_global(map.get(next_stmt, "global_id"), map.get(sub, "expr"));
+        } else if nop == mir_type.OP_SET_GLOBAL {
+            sub := opt_subst_expr(mir_type.get_value(next_stmt), slot, init_expr);
+            if mir_type.is_replaced(sub) {
+                return mir_type.new_set_global(mir_type.get_global_id(next_stmt), mir_type.get_expr(sub));
             }
-        } else if nop == mir.MIR_RETURN {
-            sub := opt_subst_expr(map.get(next_stmt, "value"), slot, init_expr);
-            if map.get(sub, "replaced") {
-                return mir.mir_return(map.get(sub, "expr"));
+        } else if nop == mir_type.OP_RETURN {
+            sub := opt_subst_expr(mir_type.get_value(next_stmt), slot, init_expr);
+            if mir_type.is_replaced(sub) {
+                return mir_type.new_return(mir_type.get_expr(sub));
             }
-        } else if nop == mir.MIR_EXPR {
-            sub := opt_subst_expr(map.get(next_stmt, "expr"), slot, init_expr);
-            if map.get(sub, "replaced") {
-                return mir.mir_expr_stmt(map.get(sub, "expr"));
+        } else if nop == mir_type.OP_EXPR {
+            sub := opt_subst_expr(mir_type.get_expr(next_stmt), slot, init_expr);
+            if mir_type.is_replaced(sub) {
+                return mir_type.new_expr_stmt(mir_type.get_expr(sub));
             }
-        } else if nop == mir.MIR_IF {
-            sub := opt_subst_expr(map.get(next_stmt, "cond"), slot, init_expr);
-            if map.get(sub, "replaced") {
-                return mir.mir_if(
-                    map.get(sub, "expr"),
-                    map.get(next_stmt, "cond_hint"),
-                    map.get(next_stmt, "then_body"),
-                    map.get(next_stmt, "else_body")
+        } else if nop == mir_type.OP_IF {
+            sub := opt_subst_expr(mir_type.get_cond(next_stmt), slot, init_expr);
+            if mir_type.is_replaced(sub) {
+                return mir_type.new_if(
+                    mir_type.get_expr(sub),
+                    mir_type.get_cond_hint(next_stmt),
+                    mir_type.get_then_body(next_stmt),
+                    mir_type.get_else_body(next_stmt)
                 );
             }
         }
@@ -541,7 +538,7 @@ fn append_and_check_return(out, sub_stmts) {
     while k < list.length(sub_stmts) {
         st := list.get(sub_stmts, k);
         list.push_back(out, st);
-        if map.get(st, "op") == mir.MIR_RETURN {
+        if mir_type.get_op(st) == mir_type.OP_RETURN {
             terminated = true;
         }
         k = k + 1;
@@ -551,32 +548,35 @@ fn append_and_check_return(out, sub_stmts) {
 
 /// Optimize a MIR_IF statement, pruning statically constant branches. Returns true if it terminates.
 fn opt_if_stmt(s, reads, writes, stats, out) {
-    cond := opt_expr(map.get(s, "cond"), stats);
-    if map.get(cond, "op") == mir.MIR_CONST && map.get(cond, "kind") == "boolean" {
-        bump_stat(stats, "branches_pruned");
-        taken := map.get(s, "else_body");
-        if map.get(cond, "value") == true {
-            taken = map.get(s, "then_body");
+    cond := opt_expr(mir_type.get_cond(s), stats);
+    if mir_type.get_op(cond) == mir_type.OP_CONST && mir_type.get_kind(cond) == symbols.VAL_BOOLEAN {
+        mir_type.bump_stat(stats, mir_type.KEY_BRANCHES_PRUNED);
+        taken := mir_type.get_else_body(s);
+        if mir_type.get_value(cond) == true {
+            taken = mir_type.get_then_body(s);
         }
         return append_and_check_return(out, opt_stmts(taken, reads, writes, stats));
     }
-    then_opt := opt_stmts(map.get(s, "then_body"), reads, writes, stats);
-    else_opt := opt_stmts(map.get(s, "else_body"), reads, writes, stats);
-    list.push_back(out, copy_line(s, mir.mir_if(cond, map.get(s, "cond_hint"), then_opt, else_opt)));
+    then_opt := opt_stmts(mir_type.get_then_body(s), reads, writes, stats);
+    else_opt := opt_stmts(mir_type.get_else_body(s), reads, writes, stats);
+    list.push_back(out, copy_line(s, mir_type.new_if(cond, mir_type.get_cond_hint(s), then_opt, else_opt)));
     return false;
 }
 
 /// Optimize a MIR_WHILE statement, pruning dead `while false` loops.
 fn opt_while_stmt(s, reads, writes, stats, out) {
-    prelude_opt := opt_stmts(map.get(s, "cond_prelude"), reads, writes, stats);
-    cond := opt_expr(map.get(s, "cond"), stats);
-    if list.length(prelude_opt) == 0 && map.get(cond, "op") == mir.MIR_CONST
-        && map.get(cond, "kind") == "boolean" && map.get(cond, "value") == false {
-        bump_stat(stats, "branches_pruned");
+    prelude_opt := opt_stmts(mir_type.get_cond_prelude(s), reads, writes, stats);
+    cond := opt_expr(mir_type.get_cond(s), stats);
+    if list.length(prelude_opt) == 0 && mir_type.get_op(cond) == mir_type.OP_CONST
+        && mir_type.get_kind(cond) == symbols.VAL_BOOLEAN && mir_type.get_value(cond) == false {
+        mir_type.bump_stat(stats, mir_type.KEY_BRANCHES_PRUNED);
         return 0;
     }
-    body_opt := opt_stmts(map.get(s, "body"), reads, writes, stats);
-    list.push_back(out, copy_line(s, mir.mir_while(prelude_opt, cond, map.get(s, "cond_hint"), body_opt)));
+    body_opt := opt_stmts(mir_type.get_body(s), reads, writes, stats);
+    list.push_back(
+        out,
+        copy_line(s, mir_type.new_while(prelude_opt, cond, mir_type.get_cond_hint(s), body_opt))
+    );
     return 0;
 }
 
@@ -588,15 +588,19 @@ fn opt_stmts(stmts, reads, writes, stats) {
     terminated := false;
     while i < n {
         if terminated {
-            bump_stat(stats, "stmts_pruned");
+            mir_type.bump_stat(stats, mir_type.KEY_STMTS_PRUNED);
             i = i + 1;
         } else {
             s := list.get(stmts, i);
-            op := map.get(s, "op");
-            if op == mir.MIR_DECL_LOCAL {
+            op := mir_type.get_op(s);
+            if op == mir_type.OP_DECL_LOCAL {
                 decl_opt := copy_line(
                     s,
-                    mir.mir_decl_local(map.get(s, "slot"), map.get(s, "name"), opt_expr(map.get(s, "init"), stats))
+                    mir_type.new_decl_local(
+                        mir_type.get_slot(s),
+                        mir_type.get_name(s),
+                        opt_expr(mir_type.get_init(s), stats)
+                    )
                 );
                 folded_next := 0;
                 if i + 1 < n {
@@ -604,7 +608,7 @@ fn opt_stmts(stmts, reads, writes, stats) {
                 }
                 if folded_next != 0 {
                     copy_line(list.get(stmts, i + 1), folded_next);
-                    bump_stat(stats, "temps_folded");
+                    mir_type.bump_stat(stats, mir_type.KEY_TEMPS_FOLDED);
                     if append_and_check_return(out, opt_stmts(list.of(folded_next), reads, writes, stats)) {
                         terminated = true;
                     }
@@ -613,39 +617,42 @@ fn opt_stmts(stmts, reads, writes, stats) {
                     list.push_back(out, decl_opt);
                     i = i + 1;
                 }
-            } else if op == mir.MIR_SET_LOCAL {
-                list.push_back(
-                    out,
-                    copy_line(s, mir.mir_set_local(map.get(s, "slot"), opt_expr(map.get(s, "value"), stats)))
-                );
-                i = i + 1;
-            } else if op == mir.MIR_SET_GLOBAL {
+            } else if op == mir_type.OP_SET_LOCAL {
                 list.push_back(
                     out,
                     copy_line(
                         s,
-                        mir.mir_set_global(map.get(s, "global_id"), opt_expr(map.get(s, "value"), stats))
+                        mir_type.new_set_local(mir_type.get_slot(s), opt_expr(mir_type.get_value(s), stats))
                     )
                 );
                 i = i + 1;
-            } else if op == mir.MIR_EXPR {
-                e := opt_expr(map.get(s, "expr"), stats);
+            } else if op == mir_type.OP_SET_GLOBAL {
+                list.push_back(
+                    out,
+                    copy_line(
+                        s,
+                        mir_type.new_set_global(mir_type.get_global_id(s), opt_expr(mir_type.get_value(s), stats))
+                    )
+                );
+                i = i + 1;
+            } else if op == mir_type.OP_EXPR {
+                e := opt_expr(mir_type.get_expr(s), stats);
                 if opt_expr_is_pure(e) {
-                    bump_stat(stats, "stmts_pruned");
+                    mir_type.bump_stat(stats, mir_type.KEY_STMTS_PRUNED);
                 } else {
-                    list.push_back(out, copy_line(s, mir.mir_expr_stmt(e)));
+                    list.push_back(out, copy_line(s, mir_type.new_expr_stmt(e)));
                 }
                 i = i + 1;
-            } else if op == mir.MIR_RETURN {
-                list.push_back(out, copy_line(s, mir.mir_return(opt_expr(map.get(s, "value"), stats))));
+            } else if op == mir_type.OP_RETURN {
+                list.push_back(out, copy_line(s, mir_type.new_return(opt_expr(mir_type.get_value(s), stats))));
                 terminated = true;
                 i = i + 1;
-            } else if op == mir.MIR_IF {
+            } else if op == mir_type.OP_IF {
                 if opt_if_stmt(s, reads, writes, stats, out) {
                     terminated = true;
                 }
                 i = i + 1;
-            } else if op == mir.MIR_WHILE {
+            } else if op == mir_type.OP_WHILE {
                 opt_while_stmt(s, reads, writes, stats, out);
                 i = i + 1;
             } else {
@@ -659,47 +666,42 @@ fn opt_stmts(stmts, reads, writes, stats) {
 
 /// Optimize a complete MiniIR program in a target-agnostic pass and return a new MiniIR program.
 fn mir_optimize(program) {
-    stats := map.new();
-    map.set(stats, "consts_folded", 0);
-    map.set(stats, "branches_pruned", 0);
-    map.set(stats, "stmts_pruned", 0);
-    map.set(stats, "temps_folded", 0);
-
-    fns := map.get(program, "functions");
+    stats := mir_type.new_opt_stats();
+    fns := mir_type.get_functions(program);
     new_fns := list.new();
     i := 0;
     while i < list.length(fns) {
         f := list.get(fns, i);
-        body := map.get(f, "body");
+        body := mir_type.get_body(f);
         reads := map.new();
         writes := map.new();
         opt_count_stmts_rw(body, reads, writes);
         new_body := opt_stmts(body, reads, writes, stats);
-
-        nf := map.new();
-        map.set(nf, "name", map.get(f, "name"));
-        map.set(nf, "canonical_module", map.get(f, "canonical_module"));
-        map.set(nf, "logical_module", map.get(f, "logical_module"));
-        map.set(nf, "intrinsic_kind", map.get(f, "intrinsic_kind"));
-        map.set(nf, "params", map.get(f, "params"));
-        map.set(nf, "param_count", map.get(f, "param_count"));
-        map.set(nf, "local_count", map.get(f, "local_count"));
-        map.set(nf, "local_names", map.get(f, "local_names"));
-        map.set(nf, "captures_args", map.get(f, "captures_args"));
-        map.set(nf, "is_init", map.get(f, "is_init"));
-        map.set(nf, "body", new_body);
+        nf := mir_type.new_function(
+            mir_type.get_name(f),
+            mir_type.get_canonical_module(f),
+            mir_type.get_logical_module(f),
+            mir_type.get_intrinsic_kind(f),
+            mir_type.get_params(f),
+            mir_type.get_local_count(f),
+            mir_type.get_local_names(f),
+            mir_type.captures_args(f),
+            mir_type.is_init(f),
+            new_body
+        );
         list.push_back(new_fns, nf);
         i = i + 1;
     }
 
-    out := map.new();
-    map.set(out, "schema_version", map.get(program, "schema_version"));
-    map.set(out, "main_source", map.get(program, "main_source"));
-    map.set(out, "has_shebang", map.get(program, "has_shebang"));
-    map.set(out, "globals", map.get(program, "globals"));
-    map.set(out, "functions", new_fns);
-    map.set(out, "init_order", map.get(program, "init_order"));
-    map.set(out, "host_calls", map.get(program, "host_calls"));
-    map.set(out, "opt_stats", stats);
+    out := mir_type.new_program(
+        mir_type.get_schema_version(program),
+        mir_type.get_main_source(program),
+        mir_type.has_shebang(program),
+        mir_type.get_globals(program),
+        new_fns,
+        mir_type.get_init_order(program),
+        mir_type.get_host_calls(program)
+    );
+    mir_type.set_opt_stats(out, stats);
     return out;
 }

@@ -11,6 +11,7 @@ text := import "core/text";
 value := import "core/value";
 project := import "util/project";
 result := import "util/result";
+config_type := import "./type/config";
 
 /// Resolve the Mini standard library root directory in priority order:
 /// 1. Explicit `--stdlib <dir>` flag
@@ -52,20 +53,13 @@ fn project_resolve_stdlib(explicit_stdlib) {
 
 /// Parse one `--pkg name=dir` specification into {ok, name, dir}.
 fn project_parse_pkg_spec(spec) {
-    out := map.new();
     eq := text.find(spec, "=");
     if eq <= 0 || eq + 1 >= text.length(spec) {
-        map.set(out, "ok", false);
-        map.set(out, "name", "");
-        map.set(out, "dir", "");
-        return out;
+        return config_type.new_pkg_spec(false, "", "");
     }
     name := text.slice(spec, 0, eq);
     dir := text.slice(spec, eq + 1, text.length(spec));
-    map.set(out, "ok", true);
-    map.set(out, "name", name);
-    map.set(out, "dir", path.normalize(dir));
-    return out;
+    return config_type.new_pkg_spec(true, name, path.normalize(dir));
 }
 
 /// Resolve a path relative to a base project directory unless already absolute.
@@ -100,20 +94,32 @@ fn project_discover_dir(project_dir, source_path) {
     return "";
 }
 
+/// Extract the optional `lint` section from raw parsed `mini.json` data.
+fn parse_manifest_lint(raw_lint) {
+    lint := config_type.new_lint_config();
+    if map.has(raw_lint, config_type.KEY_MAX_FN_LINES)
+        && value.is_number(map.get(raw_lint, config_type.KEY_MAX_FN_LINES)) {
+        config_type.set_max_fn_lines(lint, map.get(raw_lint, config_type.KEY_MAX_FN_LINES));
+    }
+    if map.has(raw_lint, config_type.KEY_MAX_FN_SYMBOLS)
+        && value.is_number(map.get(raw_lint, config_type.KEY_MAX_FN_SYMBOLS)) {
+        config_type.set_max_fn_symbols(lint, map.get(raw_lint, config_type.KEY_MAX_FN_SYMBOLS));
+    }
+    if map.has(raw_lint, config_type.KEY_JSON_UNDOCUMENTED)
+        && value.is_boolean(map.get(raw_lint, config_type.KEY_JSON_UNDOCUMENTED)) {
+        config_type.set_warn_undocumented(lint, map.get(raw_lint, config_type.KEY_JSON_UNDOCUMENTED));
+    }
+    if map.has(raw_lint, config_type.KEY_JSON_ALL_MODULES)
+        && value.is_boolean(map.get(raw_lint, config_type.KEY_JSON_ALL_MODULES)) {
+        config_type.set_warn_all_modules(lint, map.get(raw_lint, config_type.KEY_JSON_ALL_MODULES));
+    }
+    return lint;
+}
+
 /// Load an optional `mini.json` manifest from `project_dir`.
-/// Returns {ok, found, dir, name, entry, libs, target, packages, error}.
+/// Returns {ok, found, dir, name, entry, libs, target, packages, lint, error}.
 fn project_load_manifest(project_dir) {
-    out := map.new();
-    map.set(out, "ok", true);
-    map.set(out, "found", false);
-    map.set(out, "dir", project_dir);
-    map.set(out, "name", "");
-    map.set(out, "entry", "");
-    map.set(out, "libs", list.new());
-    map.set(out, "target", "");
-    map.set(out, "packages", map.new());
-    map.set(out, "lint", map.new());
-    map.set(out, "error", "");
+    out := config_type.new_manifest(project_dir);
     if project_dir == "" {
         return out;
     }
@@ -126,28 +132,28 @@ fn project_load_manifest(project_dir) {
     }
     parsed := json.value(file.read(manifest_path));
     if result.is_fail(parsed) {
-        map.set(out, "ok", false);
-        map.set(out, "error", "invalid JSON in " + manifest_path);
+        config_type.set_ok(out, false);
+        config_type.set_error(out, "invalid JSON in " + manifest_path);
         return out;
     }
     data := result.get_value(parsed);
     if !value.is_map(data) {
-        map.set(out, "ok", false);
-        map.set(out, "error", manifest_path + " must contain a JSON object");
+        config_type.set_ok(out, false);
+        config_type.set_error(out, manifest_path + " must contain a JSON object");
         return out;
     }
-    map.set(out, "found", true);
-    if map.has(data, "name") && value.is_text(map.get(data, "name")) {
-        map.set(out, "name", map.get(data, "name"));
+    config_type.set_found(out, true);
+    if map.has(data, config_type.KEY_NAME) && value.is_text(map.get(data, config_type.KEY_NAME)) {
+        config_type.set_name(out, map.get(data, config_type.KEY_NAME));
     }
-    if map.has(data, "entry") && value.is_text(map.get(data, "entry")) {
-        map.set(out, "entry", project_resolve_rel(project_dir, map.get(data, "entry")));
+    if map.has(data, config_type.KEY_ENTRY) && value.is_text(map.get(data, config_type.KEY_ENTRY)) {
+        config_type.set_entry(out, project_resolve_rel(project_dir, map.get(data, config_type.KEY_ENTRY)));
     }
-    if map.has(data, "target") && value.is_text(map.get(data, "target")) {
-        map.set(out, "target", map.get(data, "target"));
+    if map.has(data, config_type.KEY_TARGET) && value.is_text(map.get(data, config_type.KEY_TARGET)) {
+        config_type.set_target(out, map.get(data, config_type.KEY_TARGET));
     }
-    if map.has(data, "libs") && value.is_list(map.get(data, "libs")) {
-        raw_libs := map.get(data, "libs");
+    if map.has(data, config_type.KEY_LIBS) && value.is_list(map.get(data, config_type.KEY_LIBS)) {
+        raw_libs := map.get(data, config_type.KEY_LIBS);
         resolved_libs := list.new();
         i := 0;
         while i < list.length(raw_libs) {
@@ -157,10 +163,10 @@ fn project_load_manifest(project_dir) {
             }
             i = i + 1;
         }
-        map.set(out, "libs", resolved_libs);
+        config_type.set_libs(out, resolved_libs);
     }
-    if map.has(data, "packages") && value.is_map(map.get(data, "packages")) {
-        raw_pkgs := map.get(data, "packages");
+    if map.has(data, config_type.KEY_PACKAGES) && value.is_map(map.get(data, config_type.KEY_PACKAGES)) {
+        raw_pkgs := map.get(data, config_type.KEY_PACKAGES);
         pkgs := map.new();
         keys := map.keys(raw_pkgs);
         i := 0;
@@ -172,24 +178,10 @@ fn project_load_manifest(project_dir) {
             }
             i = i + 1;
         }
-        map.set(out, "packages", pkgs);
+        config_type.set_packages(out, pkgs);
     }
-    if map.has(data, "lint") && value.is_map(map.get(data, "lint")) {
-        raw_lint := map.get(data, "lint");
-        lint := map.new();
-        if map.has(raw_lint, "max_fn_lines") && value.is_number(map.get(raw_lint, "max_fn_lines")) {
-            map.set(lint, "max_fn_lines", map.get(raw_lint, "max_fn_lines"));
-        }
-        if map.has(raw_lint, "max_fn_symbols") && value.is_number(map.get(raw_lint, "max_fn_symbols")) {
-            map.set(lint, "max_fn_symbols", map.get(raw_lint, "max_fn_symbols"));
-        }
-        if map.has(raw_lint, "undocumented") && value.is_boolean(map.get(raw_lint, "undocumented")) {
-            map.set(lint, "warn_undocumented", map.get(raw_lint, "undocumented"));
-        }
-        if map.has(raw_lint, "all_modules") && value.is_boolean(map.get(raw_lint, "all_modules")) {
-            map.set(lint, "warn_all_modules", map.get(raw_lint, "all_modules"));
-        }
-        map.set(out, "lint", lint);
+    if map.has(data, config_type.KEY_LINT) && value.is_map(map.get(data, config_type.KEY_LINT)) {
+        config_type.set_lint(out, parse_manifest_lint(map.get(data, config_type.KEY_LINT)));
     }
     return out;
 }
@@ -201,37 +193,37 @@ fn project_apply_lint_opts(check_opts, manifest_lint, cli_lint, default_lines, d
     warn_undoc := false;
     warn_all := false;
     if value.is_map(manifest_lint) {
-        if map.has(manifest_lint, "max_fn_lines") {
-            max_lines = map.get(manifest_lint, "max_fn_lines");
+        if config_type.has_max_fn_lines(manifest_lint) {
+            max_lines = config_type.get_max_fn_lines(manifest_lint);
         }
-        if map.has(manifest_lint, "max_fn_symbols") {
-            max_symbols = map.get(manifest_lint, "max_fn_symbols");
+        if config_type.has_max_fn_symbols(manifest_lint) {
+            max_symbols = config_type.get_max_fn_symbols(manifest_lint);
         }
-        if map.has(manifest_lint, "warn_undocumented") {
-            warn_undoc = map.get(manifest_lint, "warn_undocumented");
+        if config_type.has_warn_undocumented(manifest_lint) {
+            warn_undoc = config_type.get_warn_undocumented(manifest_lint);
         }
-        if map.has(manifest_lint, "warn_all_modules") {
-            warn_all = map.get(manifest_lint, "warn_all_modules");
+        if config_type.has_warn_all_modules(manifest_lint) {
+            warn_all = config_type.get_warn_all_modules(manifest_lint);
         }
     }
     if value.is_map(cli_lint) {
-        if map.has(cli_lint, "max_fn_lines") {
-            max_lines = map.get(cli_lint, "max_fn_lines");
+        if config_type.has_max_fn_lines(cli_lint) {
+            max_lines = config_type.get_max_fn_lines(cli_lint);
         }
-        if map.has(cli_lint, "max_fn_symbols") {
-            max_symbols = map.get(cli_lint, "max_fn_symbols");
+        if config_type.has_max_fn_symbols(cli_lint) {
+            max_symbols = config_type.get_max_fn_symbols(cli_lint);
         }
-        if map.has(cli_lint, "warn_undocumented") {
-            warn_undoc = map.get(cli_lint, "warn_undocumented");
+        if config_type.has_warn_undocumented(cli_lint) {
+            warn_undoc = config_type.get_warn_undocumented(cli_lint);
         }
-        if map.has(cli_lint, "warn_all_modules") {
-            warn_all = map.get(cli_lint, "warn_all_modules");
+        if config_type.has_warn_all_modules(cli_lint) {
+            warn_all = config_type.get_warn_all_modules(cli_lint);
         }
     }
-    map.set(check_opts, "max_fn_lines", max_lines);
-    map.set(check_opts, "max_fn_symbols", max_symbols);
-    map.set(check_opts, "warn_undocumented", warn_undoc);
-    map.set(check_opts, "warn_all_modules", warn_all);
+    config_type.set_max_fn_lines(check_opts, max_lines);
+    config_type.set_max_fn_symbols(check_opts, max_symbols);
+    config_type.set_warn_undocumented(check_opts, warn_undoc);
+    config_type.set_warn_all_modules(check_opts, warn_all);
     return check_opts;
 }
 
@@ -239,66 +231,63 @@ fn project_apply_lint_opts(check_opts, manifest_lint, cli_lint, default_lines, d
 /// Returns {matched, advance, error}.
 fn project_parse_lint_flag(args, index, lint_cfg) {
     arg := list.get(args, index);
-    out := map.new();
-    map.set(out, "matched", false);
-    map.set(out, "advance", 0);
-    map.set(out, "error", "");
-    if arg == "--no-warn" {
-        map.set(lint_cfg, "warn", false);
-        map.set(out, "matched", true);
-        map.set(out, "advance", 1);
+    out := config_type.new_flag_hit();
+    if arg == config_type.FLAG_NO_WARN {
+        config_type.set_warn(lint_cfg, false);
+        config_type.set_matched(out, true);
+        config_type.set_advance(out, 1);
         return out;
     }
-    if arg == "--deny-warnings" {
-        map.set(lint_cfg, "deny_warnings", true);
-        map.set(out, "matched", true);
-        map.set(out, "advance", 1);
+    if arg == config_type.FLAG_DENY_WARNINGS {
+        config_type.set_deny_warnings(lint_cfg, true);
+        config_type.set_matched(out, true);
+        config_type.set_advance(out, 1);
         return out;
     }
-    if arg == "--warn-undocumented" {
-        map.set(lint_cfg, "warn_undocumented", true);
-        map.set(out, "matched", true);
-        map.set(out, "advance", 1);
+    if arg == config_type.FLAG_WARN_UNDOCUMENTED {
+        config_type.set_warn_undocumented(lint_cfg, true);
+        config_type.set_matched(out, true);
+        config_type.set_advance(out, 1);
         return out;
     }
-    if arg == "--warn-all" {
-        map.set(lint_cfg, "warn_all_modules", true);
-        map.set(out, "matched", true);
-        map.set(out, "advance", 1);
+    if arg == config_type.FLAG_WARN_ALL {
+        config_type.set_warn_all_modules(lint_cfg, true);
+        config_type.set_matched(out, true);
+        config_type.set_advance(out, 1);
         return out;
     }
     key := "";
     raw := "";
     advance := 0;
-    if arg == "--max-fn-lines" {
-        key = "max_fn_lines";
+    if arg == config_type.FLAG_MAX_FN_LINES {
+        key = config_type.KEY_MAX_FN_LINES;
         if index + 1 < list.length(args) {
             raw = list.get(args, index + 1);
             advance = 2;
         }
-    } else if text.starts_with(arg, "--max-fn-lines=") {
-        key = "max_fn_lines";
-        raw = text.slice(arg, text.length("--max-fn-lines="), text.length(arg));
+    } else if text.starts_with(arg, config_type.FLAG_MAX_FN_LINES_EQ) {
+        key = config_type.KEY_MAX_FN_LINES;
+        raw = text.slice(arg, text.length(config_type.FLAG_MAX_FN_LINES_EQ), text.length(arg));
         advance = 1;
-    } else if arg == "--max-fn-symbols" {
-        key = "max_fn_symbols";
+    } else if arg == config_type.FLAG_MAX_FN_SYMBOLS {
+        key = config_type.KEY_MAX_FN_SYMBOLS;
         if index + 1 < list.length(args) {
             raw = list.get(args, index + 1);
             advance = 2;
         }
-    } else if text.starts_with(arg, "--max-fn-symbols=") {
-        key = "max_fn_symbols";
-        raw = text.slice(arg, text.length("--max-fn-symbols="), text.length(arg));
+    } else if text.starts_with(arg, config_type.FLAG_MAX_FN_SYMBOLS_EQ) {
+        key = config_type.KEY_MAX_FN_SYMBOLS;
+        raw = text.slice(arg, text.length(config_type.FLAG_MAX_FN_SYMBOLS_EQ), text.length(arg));
         advance = 1;
     }
     if key != "" {
-        map.set(out, "matched", true);
+        config_type.set_matched(out, true);
         if advance == 0 || !number.is_uint(raw) {
-            map.set(out, "error", "--" + text.replace(key, "_", "-") + " requires a non-negative integer");
+            config_type.set_error(out, "--" + text.replace(key, "_", "-") + " requires a non-negative integer");
             return out;
         }
         map.set(lint_cfg, key, number.from_text(raw));
-        map.set(out, "advance", advance);
+        config_type.set_advance(out, advance);
     }
     return out;
 }

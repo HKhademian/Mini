@@ -1,0 +1,858 @@
+/// Typed record accessors, keys, opcode enums, and hints for MiniIR, lowering, and optimization.
+
+list := import "core/list";
+map := import "core/map";
+
+SCHEMA_VERSION := "0.1.0-alpha.1";
+
+// Statement opcodes
+OP_DECL_LOCAL := "decl_local";
+OP_SET_LOCAL := "set_local";
+OP_SET_GLOBAL := "set_global";
+OP_EXPR := "expr";
+OP_IF := "if";
+OP_WHILE := "while";
+OP_RETURN := "return";
+
+// Expression opcodes
+OP_CONST := "const";
+OP_LOCAL := "local";
+OP_GLOBAL := "global";
+OP_FN_ARGS := "fn_args";
+OP_UNARY := "unary";
+OP_BINARY := "binary";
+OP_CHECK_BOOL := "check_bool";
+OP_CALL := "call";
+
+// Static specialization hint enum
+HINT_DYN := "dyn";
+HINT_NUM := "num";
+HINT_TEXT := "text";
+HINT_BOOL := "bool";
+
+// MIR expression & statement keys
+KEY_OP := "op";
+KEY_KIND := "kind";
+KEY_VALUE := "value";
+KEY_SLOT := "slot";
+KEY_GLOBAL_ID := "global_id";
+KEY_CHECK_INIT := "check_init";
+KEY_CAPTURES := "captures";
+KEY_OPERATOR := "operator";
+KEY_OPERAND := "operand";
+KEY_KIND_HINT := "kind_hint";
+KEY_LEFT := "left";
+KEY_RIGHT := "right";
+KEY_LEFT_HINT := "left_hint";
+KEY_RIGHT_HINT := "right_hint";
+KEY_RESULT_HINT := "result_hint";
+KEY_EXPR := "expr";
+KEY_CALLEE := "callee";
+KEY_MODULE := "module";
+KEY_ARGS := "args";
+KEY_IS_HOST := "is_host";
+KEY_NAME := "name";
+KEY_INIT := "init";
+KEY_COND := "cond";
+KEY_COND_HINT := "cond_hint";
+KEY_THEN_BODY := "then_body";
+KEY_ELSE_BODY := "else_body";
+KEY_COND_PRELUDE := "cond_prelude";
+KEY_BODY := "body";
+KEY_LINE := "line";
+
+// MIR program, function, global, and host-call keys
+KEY_SCHEMA_VERSION := "schema_version";
+KEY_MAIN_SOURCE := "main_source";
+KEY_HAS_SHEBANG := "has_shebang";
+KEY_GLOBALS := "globals";
+KEY_FUNCTIONS := "functions";
+KEY_INIT_ORDER := "init_order";
+KEY_HOST_CALLS := "host_calls";
+KEY_OPT_STATS := "opt_stats";
+KEY_ID := "id";
+KEY_SOURCE_NAME := "source_name";
+KEY_FILE_ORDER := "file_order";
+KEY_CANONICAL_MODULE := "canonical_module";
+KEY_LOGICAL_MODULE := "logical_module";
+KEY_INTRINSIC_KIND := "intrinsic_kind";
+KEY_NEEDS_INIT_GUARD := "needs_init_guard";
+KEY_ARITY := "arity";
+KEY_PARAMS := "params";
+KEY_PARAM_COUNT := "param_count";
+KEY_LOCAL_COUNT := "local_count";
+KEY_LOCAL_NAMES := "local_names";
+KEY_CAPTURES_ARGS := "captures_args";
+KEY_IS_INIT := "is_init";
+
+// Result & options keys
+KEY_OK := "ok";
+KEY_PROGRAM := "program";
+KEY_ERROR := "error";
+KEY_ERRORS := "errors";
+KEY_REFERENCE := "reference";
+KEY_HOST_OVERRIDES := "host_overrides";
+KEY_KEEP_ALL_FUNCTIONS := "keep_all_functions";
+KEY_EXPORT_FNS := "export_fns";
+
+// Lowering internal state keys
+KEY_FUNCTIONS_BY_KEY := "functions_by_key";
+KEY_REACHABLE := "reachable";
+KEY_HOST_SET := "host_set";
+KEY_USED_GLOBALS := "used_globals";
+KEY_CURRENT_MODULE := "current_module";
+KEY_LOCALS := "locals";
+KEY_FN_MIR_NAMES := "fn_mir_names";
+KEY_GLOBAL_IDS := "global_ids";
+KEY_GLOBAL_IDS_BY_KEY := "global_ids_by_key";
+KEY_INITIALIZED_GLOBALS := "initialized_globals";
+KEY_GNAME := "gname";
+KEY_QKEY := "qkey";
+KEY_CANONICAL := "canonical";
+
+// Optimizer stats & substitution keys
+KEY_CONSTS_FOLDED := "consts_folded";
+KEY_BRANCHES_PRUNED := "branches_pruned";
+KEY_STMTS_PRUNED := "stmts_pruned";
+KEY_TEMPS_FOLDED := "temps_folded";
+KEY_REPLACED := "replaced";
+
+/// Construct a MIR constant expression node.
+fn new_const(kind, value) {
+    node := map.new();
+    map.set(node, KEY_OP, OP_CONST);
+    map.set(node, KEY_KIND, kind);
+    map.set(node, KEY_VALUE, value);
+    return node;
+}
+
+/// Construct a MIR local-slot read expression node.
+fn new_local(slot) {
+    node := map.new();
+    map.set(node, KEY_OP, OP_LOCAL);
+    map.set(node, KEY_SLOT, slot);
+    return node;
+}
+
+/// Construct a MIR global read expression node.
+fn new_global(global_id, check_init) {
+    node := map.new();
+    map.set(node, KEY_OP, OP_GLOBAL);
+    map.set(node, KEY_GLOBAL_ID, global_id);
+    map.set(node, KEY_CHECK_INIT, check_init);
+    return node;
+}
+
+/// Construct a MIR `fn_args` expression node.
+fn new_fn_args(captures) {
+    node := map.new();
+    map.set(node, KEY_OP, OP_FN_ARGS);
+    map.set(node, KEY_CAPTURES, captures);
+    return node;
+}
+
+/// Construct a MIR unary expression node.
+fn new_unary(operator, operand, kind_hint) {
+    node := map.new();
+    map.set(node, KEY_OP, OP_UNARY);
+    map.set(node, KEY_OPERATOR, operator);
+    map.set(node, KEY_OPERAND, operand);
+    map.set(node, KEY_KIND_HINT, kind_hint);
+    return node;
+}
+
+/// Construct a MIR binary expression node.
+fn new_binary(operator, left, right, left_hint, right_hint, result_hint) {
+    node := map.new();
+    map.set(node, KEY_OP, OP_BINARY);
+    map.set(node, KEY_OPERATOR, operator);
+    map.set(node, KEY_LEFT, left);
+    map.set(node, KEY_RIGHT, right);
+    map.set(node, KEY_LEFT_HINT, left_hint);
+    map.set(node, KEY_RIGHT_HINT, right_hint);
+    map.set(node, KEY_RESULT_HINT, result_hint);
+    return node;
+}
+
+/// Construct a MIR boolean assertion expression node.
+fn new_check_bool(expr) {
+    node := map.new();
+    map.set(node, KEY_OP, OP_CHECK_BOOL);
+    map.set(node, KEY_EXPR, expr);
+    return node;
+}
+
+/// Construct a MIR call expression node.
+fn new_call(callee, module_path, args, is_host) {
+    node := map.new();
+    map.set(node, KEY_OP, OP_CALL);
+    map.set(node, KEY_CALLEE, callee);
+    map.set(node, KEY_MODULE, module_path);
+    map.set(node, KEY_ARGS, args);
+    map.set(node, KEY_IS_HOST, is_host);
+    return node;
+}
+
+/// Construct a MIR local declaration statement node.
+fn new_decl_local(slot, name, init) {
+    stmt := map.new();
+    map.set(stmt, KEY_OP, OP_DECL_LOCAL);
+    map.set(stmt, KEY_SLOT, slot);
+    map.set(stmt, KEY_NAME, name);
+    map.set(stmt, KEY_INIT, init);
+    return stmt;
+}
+
+/// Construct a MIR local assignment statement node.
+fn new_set_local(slot, value) {
+    stmt := map.new();
+    map.set(stmt, KEY_OP, OP_SET_LOCAL);
+    map.set(stmt, KEY_SLOT, slot);
+    map.set(stmt, KEY_VALUE, value);
+    return stmt;
+}
+
+/// Construct a MIR global assignment statement node.
+fn new_set_global(global_id, value) {
+    stmt := map.new();
+    map.set(stmt, KEY_OP, OP_SET_GLOBAL);
+    map.set(stmt, KEY_GLOBAL_ID, global_id);
+    map.set(stmt, KEY_VALUE, value);
+    return stmt;
+}
+
+/// Construct a MIR expression statement node.
+fn new_expr_stmt(expr) {
+    stmt := map.new();
+    map.set(stmt, KEY_OP, OP_EXPR);
+    map.set(stmt, KEY_EXPR, expr);
+    return stmt;
+}
+
+/// Construct a MIR structured `if` statement node.
+fn new_if(cond, cond_hint, then_body, else_body) {
+    stmt := map.new();
+    map.set(stmt, KEY_OP, OP_IF);
+    map.set(stmt, KEY_COND, cond);
+    map.set(stmt, KEY_COND_HINT, cond_hint);
+    map.set(stmt, KEY_THEN_BODY, then_body);
+    map.set(stmt, KEY_ELSE_BODY, else_body);
+    return stmt;
+}
+
+/// Construct a MIR structured `while` statement node.
+fn new_while(cond_prelude, cond, cond_hint, body) {
+    stmt := map.new();
+    map.set(stmt, KEY_OP, OP_WHILE);
+    map.set(stmt, KEY_COND_PRELUDE, cond_prelude);
+    map.set(stmt, KEY_COND, cond);
+    map.set(stmt, KEY_COND_HINT, cond_hint);
+    map.set(stmt, KEY_BODY, body);
+    return stmt;
+}
+
+/// Construct a MIR return statement node.
+fn new_return(value) {
+    stmt := map.new();
+    map.set(stmt, KEY_OP, OP_RETURN);
+    map.set(stmt, KEY_VALUE, value);
+    return stmt;
+}
+
+/// Construct a MIR host-call descriptor record.
+fn new_host_call(name, canonical_module, logical_module, intrinsic_kind, arity) {
+    hrec := map.new();
+    map.set(hrec, KEY_NAME, name);
+    map.set(hrec, KEY_CANONICAL_MODULE, canonical_module);
+    map.set(hrec, KEY_LOGICAL_MODULE, logical_module);
+    map.set(hrec, KEY_INTRINSIC_KIND, intrinsic_kind);
+    map.set(hrec, KEY_ARITY, arity);
+    return hrec;
+}
+
+/// Construct a MIR global descriptor record.
+fn new_global_desc(gid, emit_name, source_name, file_order, canonical_module, needs_init_guard) {
+    g := map.new();
+    map.set(g, KEY_ID, gid);
+    map.set(g, KEY_NAME, emit_name);
+    map.set(g, KEY_SOURCE_NAME, source_name);
+    map.set(g, KEY_FILE_ORDER, file_order);
+    map.set(g, KEY_CANONICAL_MODULE, canonical_module);
+    map.set(g, KEY_NEEDS_INIT_GUARD, needs_init_guard);
+    return g;
+}
+
+/// Construct a MIR function record.
+fn new_function(
+    name,
+    canonical_module,
+    logical_module,
+    intrinsic_kind,
+    params,
+    local_count,
+    local_names,
+    captures_args,
+    is_init,
+    body
+) {
+    out := map.new();
+    map.set(out, KEY_NAME, name);
+    map.set(out, KEY_CANONICAL_MODULE, canonical_module);
+    map.set(out, KEY_LOGICAL_MODULE, logical_module);
+    map.set(out, KEY_INTRINSIC_KIND, intrinsic_kind);
+    map.set(out, KEY_PARAMS, params);
+    map.set(out, KEY_PARAM_COUNT, list.length(params));
+    map.set(out, KEY_LOCAL_COUNT, local_count);
+    map.set(out, KEY_LOCAL_NAMES, local_names);
+    map.set(out, KEY_CAPTURES_ARGS, captures_args);
+    map.set(out, KEY_IS_INIT, is_init);
+    map.set(out, KEY_BODY, body);
+    return out;
+}
+
+/// Construct a MIR program record.
+fn new_program(schema_version, main_source, has_shebang, globals, functions, init_order, host_calls) {
+    prog := map.new();
+    map.set(prog, KEY_SCHEMA_VERSION, schema_version);
+    map.set(prog, KEY_MAIN_SOURCE, main_source);
+    map.set(prog, KEY_HAS_SHEBANG, has_shebang);
+    map.set(prog, KEY_GLOBALS, globals);
+    map.set(prog, KEY_FUNCTIONS, functions);
+    map.set(prog, KEY_INIT_ORDER, init_order);
+    map.set(prog, KEY_HOST_CALLS, host_calls);
+    return prog;
+}
+
+/// Construct a MIR deserialize result {ok, program, error}.
+fn new_deserialize_result(ok, program, err) {
+    out := map.new();
+    map.set(out, KEY_OK, ok);
+    map.set(out, KEY_PROGRAM, program);
+    map.set(out, KEY_ERROR, err);
+    return out;
+}
+
+/// Construct a MIR validation result {ok, errors}.
+fn new_validate_result(ok, errors) {
+    out := map.new();
+    map.set(out, KEY_OK, ok);
+    map.set(out, KEY_ERRORS, errors);
+    return out;
+}
+
+/// Construct a reachability-discovery state record for lowering.
+fn new_reach(functions_by_key, reference_mode, host_overrides) {
+    reach := map.new();
+    map.set(reach, KEY_FUNCTIONS_BY_KEY, functions_by_key);
+    map.set(reach, KEY_REFERENCE, reference_mode);
+    map.set(reach, KEY_HOST_OVERRIDES, host_overrides);
+    map.set(reach, KEY_REACHABLE, map.new());
+    map.set(reach, KEY_HOST_SET, map.new());
+    map.set(reach, KEY_HOST_CALLS, list.new());
+    map.set(reach, KEY_USED_GLOBALS, map.new());
+    map.set(reach, KEY_CURRENT_MODULE, "");
+    return reach;
+}
+
+/// Construct a per-function lowering context record.
+fn new_fn_ctx(is_init, current_module) {
+    fn_ctx := map.new();
+    map.set(fn_ctx, KEY_LOCAL_COUNT, 0);
+    map.set(fn_ctx, KEY_LOCAL_NAMES, list.new());
+    map.set(fn_ctx, KEY_LOCALS, map.new());
+    map.set(fn_ctx, KEY_IS_INIT, is_init);
+    map.set(fn_ctx, KEY_CURRENT_MODULE, current_module);
+    return fn_ctx;
+}
+
+/// Construct a whole-program lowering context record.
+fn new_lower_ctx(
+    functions_by_key,
+    fn_mir_names,
+    globals,
+    global_ids,
+    global_ids_by_key,
+    reference_mode,
+    host_overrides
+) {
+    ctx := map.new();
+    map.set(ctx, KEY_FUNCTIONS_BY_KEY, functions_by_key);
+    map.set(ctx, KEY_FN_MIR_NAMES, fn_mir_names);
+    map.set(ctx, KEY_GLOBALS, globals);
+    map.set(ctx, KEY_GLOBAL_IDS, global_ids);
+    map.set(ctx, KEY_GLOBAL_IDS_BY_KEY, global_ids_by_key);
+    map.set(ctx, KEY_INITIALIZED_GLOBALS, map.new());
+    map.set(ctx, KEY_REFERENCE, reference_mode);
+    map.set(ctx, KEY_HOST_OVERRIDES, host_overrides);
+    return ctx;
+}
+
+/// Construct a collected global entry record during lowering.
+fn new_global_entry(gname, qkey, canonical, file_order) {
+    entry := map.new();
+    map.set(entry, KEY_GNAME, gname);
+    map.set(entry, KEY_QKEY, qkey);
+    map.set(entry, KEY_CANONICAL, canonical);
+    map.set(entry, KEY_FILE_ORDER, file_order);
+    return entry;
+}
+
+/// Construct a global collection bundle {globals, global_ids, global_ids_by_key}.
+fn new_global_collection(globals, global_ids, global_ids_by_key) {
+    out := map.new();
+    map.set(out, KEY_GLOBALS, globals);
+    map.set(out, KEY_GLOBAL_IDS, global_ids);
+    map.set(out, KEY_GLOBAL_IDS_BY_KEY, global_ids_by_key);
+    return out;
+}
+
+/// Construct an optimizer statistics counter record.
+fn new_opt_stats() {
+    stats := map.new();
+    map.set(stats, KEY_CONSTS_FOLDED, 0);
+    map.set(stats, KEY_BRANCHES_PRUNED, 0);
+    map.set(stats, KEY_STMTS_PRUNED, 0);
+    map.set(stats, KEY_TEMPS_FOLDED, 0);
+    return stats;
+}
+
+/// Construct an optimizer expression-substitution result {expr, replaced}.
+fn new_subst_result(expr, replaced) {
+    res := map.new();
+    map.set(res, KEY_EXPR, expr);
+    map.set(res, KEY_REPLACED, replaced);
+    return res;
+}
+
+// Node / statement / expression accessors
+
+/// Return the MIR opcode of a statement or expression node.
+fn get_op(node) {
+    return map.get(node, KEY_OP);
+}
+
+/// Return the constant kind of a MIR_CONST node.
+fn get_kind(node) {
+    return map.get(node, KEY_KIND);
+}
+
+/// Return the value of a MIR_CONST, MIR_SET_LOCAL, MIR_SET_GLOBAL, or MIR_RETURN node.
+fn get_value(node) {
+    return map.get(node, KEY_VALUE);
+}
+
+/// Return the local slot index of a MIR_LOCAL, MIR_DECL_LOCAL, or MIR_SET_LOCAL node.
+fn get_slot(node) {
+    return map.get(node, KEY_SLOT);
+}
+
+/// Return the global id of a MIR_GLOBAL or MIR_SET_GLOBAL node.
+fn get_global_id(node) {
+    return map.get(node, KEY_GLOBAL_ID);
+}
+
+/// Return whether a MIR_GLOBAL node requires an init-guard check.
+fn get_check_init(node) {
+    return map.get(node, KEY_CHECK_INIT);
+}
+
+/// Return whether a MIR_FN_ARGS node captures local arguments.
+fn get_captures(node) {
+    return map.get(node, KEY_CAPTURES);
+}
+
+/// Return the operator string of a MIR_UNARY or MIR_BINARY node.
+fn get_operator(node) {
+    return map.get(node, KEY_OPERATOR);
+}
+
+/// Return the operand expression of a MIR_UNARY node.
+fn get_operand(node) {
+    return map.get(node, KEY_OPERAND);
+}
+
+/// Return the kind hint of a MIR_UNARY node.
+fn get_kind_hint(node) {
+    return map.get(node, KEY_KIND_HINT);
+}
+
+/// Return the left expression of a MIR_BINARY node.
+fn get_left(node) {
+    return map.get(node, KEY_LEFT);
+}
+
+/// Return the right expression of a MIR_BINARY node.
+fn get_right(node) {
+    return map.get(node, KEY_RIGHT);
+}
+
+/// Return the left kind hint of a MIR_BINARY node.
+fn get_left_hint(node) {
+    return map.get(node, KEY_LEFT_HINT);
+}
+
+/// Return the right kind hint of a MIR_BINARY node.
+fn get_right_hint(node) {
+    return map.get(node, KEY_RIGHT_HINT);
+}
+
+/// Return the result kind hint of a MIR_BINARY node.
+fn get_result_hint(node) {
+    return map.get(node, KEY_RESULT_HINT);
+}
+
+/// Return the inner expression of a MIR_CHECK_BOOL, MIR_EXPR, or SubstResult record.
+fn get_expr(node) {
+    return map.get(node, KEY_EXPR);
+}
+
+/// Return the callee name of a MIR_CALL node.
+fn get_callee(node) {
+    return map.get(node, KEY_CALLEE);
+}
+
+/// Return the logical module path of a MIR_CALL node.
+fn get_module(node) {
+    return map.get(node, KEY_MODULE);
+}
+
+/// Return the argument expressions list of a MIR_CALL node.
+fn get_args(node) {
+    return map.get(node, KEY_ARGS);
+}
+
+/// Return whether a MIR_CALL targets a host implementation.
+fn is_host(node) {
+    return map.get(node, KEY_IS_HOST);
+}
+
+/// Return the name of a MIR_DECL_LOCAL, MIR function, global descriptor, or host call.
+fn get_name(rec) {
+    return map.get(rec, KEY_NAME);
+}
+
+/// Return the initializer expression of a MIR_DECL_LOCAL node.
+fn get_init(stmt) {
+    return map.get(stmt, KEY_INIT);
+}
+
+/// Return the condition expression of a MIR_IF or MIR_WHILE node.
+fn get_cond(stmt) {
+    return map.get(stmt, KEY_COND);
+}
+
+/// Return the condition kind hint of a MIR_IF or MIR_WHILE node.
+fn get_cond_hint(stmt) {
+    return map.get(stmt, KEY_COND_HINT);
+}
+
+/// Return the then-branch statements list of a MIR_IF node.
+fn get_then_body(stmt) {
+    return map.get(stmt, KEY_THEN_BODY);
+}
+
+/// Return the else-branch statements list of a MIR_IF node.
+fn get_else_body(stmt) {
+    return map.get(stmt, KEY_ELSE_BODY);
+}
+
+/// Return the condition prelude statements list of a MIR_WHILE node.
+fn get_cond_prelude(stmt) {
+    return map.get(stmt, KEY_COND_PRELUDE);
+}
+
+/// Return the statements body list of a MIR_WHILE or MIR function record.
+fn get_body(rec) {
+    return map.get(rec, KEY_BODY);
+}
+
+/// Return whether a MIR statement carries source line metadata.
+fn has_line(stmt) {
+    return map.has(stmt, KEY_LINE);
+}
+
+/// Return the source line number on a MIR statement.
+fn get_line(stmt) {
+    return map.get(stmt, KEY_LINE);
+}
+
+/// Attach source line metadata to a MIR statement.
+fn set_line(stmt, line) {
+    map.set(stmt, KEY_LINE, line);
+    return stmt;
+}
+
+// Program, function, global, and host-call accessors
+
+/// Return the schema version of a MIR program.
+fn get_schema_version(prog) {
+    return map.get(prog, KEY_SCHEMA_VERSION);
+}
+
+/// Return the main source path of a MIR program.
+fn get_main_source(prog) {
+    return map.get(prog, KEY_MAIN_SOURCE);
+}
+
+/// Return whether the entry file of a MIR program had a shebang line.
+fn has_shebang(prog) {
+    return map.get(prog, KEY_HAS_SHEBANG);
+}
+
+/// Return the globals descriptor list of a MIR program or lowering context.
+fn get_globals(rec) {
+    return map.get(rec, KEY_GLOBALS);
+}
+
+/// Return the functions list of a MIR program.
+fn get_functions(prog) {
+    return map.get(prog, KEY_FUNCTIONS);
+}
+
+/// Return the `$file_init_N` execution order list of a MIR program.
+fn get_init_order(prog) {
+    return map.get(prog, KEY_INIT_ORDER);
+}
+
+/// Return the host calls list of a MIR program or reachability state.
+fn get_host_calls(rec) {
+    return map.get(rec, KEY_HOST_CALLS);
+}
+
+/// Return whether a MIR program has optimizer stats attached.
+fn has_opt_stats(prog) {
+    return map.has(prog, KEY_OPT_STATS);
+}
+
+/// Return the optimizer stats record attached to a MIR program.
+fn get_opt_stats(prog) {
+    return map.get(prog, KEY_OPT_STATS);
+}
+
+/// Attach optimizer stats to a MIR program.
+fn set_opt_stats(prog, stats) {
+    map.set(prog, KEY_OPT_STATS, stats);
+    return prog;
+}
+
+/// Return the numeric id of a MIR global descriptor.
+fn get_id(g) {
+    return map.get(g, KEY_ID);
+}
+
+/// Return the original source name of a MIR global descriptor.
+fn get_source_name(g) {
+    return map.get(g, KEY_SOURCE_NAME);
+}
+
+/// Return the module order index of a MIR global descriptor or global entry.
+fn get_file_order(rec) {
+    return map.get(rec, KEY_FILE_ORDER);
+}
+
+/// Return the canonical module path of a MIR function, global descriptor, or host call.
+fn get_canonical_module(rec) {
+    return map.get(rec, KEY_CANONICAL_MODULE);
+}
+
+/// Return the logical module path of a MIR function or host call.
+fn get_logical_module(rec) {
+    return map.get(rec, KEY_LOGICAL_MODULE);
+}
+
+/// Return the intrinsic kind of a MIR function or host call.
+fn get_intrinsic_kind(rec) {
+    return map.get(rec, KEY_INTRINSIC_KIND);
+}
+
+/// Return whether a MIR global descriptor requires a runtime init guard.
+fn needs_init_guard(g) {
+    return map.get(g, KEY_NEEDS_INIT_GUARD);
+}
+
+/// Set whether a MIR global descriptor requires a runtime init guard.
+fn set_needs_init_guard(g, needed) {
+    map.set(g, KEY_NEEDS_INIT_GUARD, needed);
+    return g;
+}
+
+/// Return the arity of a MIR host call descriptor.
+fn get_arity(h) {
+    return map.get(h, KEY_ARITY);
+}
+
+/// Return the parameter names list of a MIR function.
+fn get_params(fn_rec) {
+    return map.get(fn_rec, KEY_PARAMS);
+}
+
+/// Return the parameter count of a MIR function.
+fn get_param_count(fn_rec) {
+    return map.get(fn_rec, KEY_PARAM_COUNT);
+}
+
+/// Return the local slot count of a MIR function or lowering fn_ctx.
+fn get_local_count(rec) {
+    return map.get(rec, KEY_LOCAL_COUNT);
+}
+
+/// Set the local slot count on a lowering fn_ctx.
+fn set_local_count(fn_ctx, count) {
+    map.set(fn_ctx, KEY_LOCAL_COUNT, count);
+    return fn_ctx;
+}
+
+/// Return the local slot names list of a MIR function or lowering fn_ctx.
+fn get_local_names(rec) {
+    return map.get(rec, KEY_LOCAL_NAMES);
+}
+
+/// Return whether a MIR function captures `fn_args`.
+fn captures_args(fn_rec) {
+    return map.get(fn_rec, KEY_CAPTURES_ARGS);
+}
+
+/// Return whether a MIR function or lowering fn_ctx is a module initializer.
+fn is_init(rec) {
+    return map.get(rec, KEY_IS_INIT);
+}
+
+// Result & lowering/optimizer state accessors
+
+/// Return whether a deserialize or validate result succeeded.
+fn is_ok(res) {
+    return map.get(res, KEY_OK);
+}
+
+/// Return the deserialized MIR program from a deserialize result.
+fn get_program(res) {
+    return map.get(res, KEY_PROGRAM);
+}
+
+/// Return the error string from a deserialize result.
+fn get_error(res) {
+    return map.get(res, KEY_ERROR);
+}
+
+/// Return the error list from a validate result.
+fn get_errors(res) {
+    return map.get(res, KEY_ERRORS);
+}
+
+/// Return the functions_by_key map on a lowering state or context.
+fn get_functions_by_key(rec) {
+    return map.get(rec, KEY_FUNCTIONS_BY_KEY);
+}
+
+/// Return whether reference mode is enabled on a lowering state or context.
+fn is_reference(rec) {
+    return map.get(rec, KEY_REFERENCE);
+}
+
+/// Return the host overrides map on a lowering state or context.
+fn get_host_overrides(rec) {
+    return map.get(rec, KEY_HOST_OVERRIDES);
+}
+
+/// Return the reachable function qkey set on a reachability state.
+fn get_reachable(reach) {
+    return map.get(reach, KEY_REACHABLE);
+}
+
+/// Return the seen host-call key set on a reachability state.
+fn get_host_set(reach) {
+    return map.get(reach, KEY_HOST_SET);
+}
+
+/// Return the used global qkey set on a reachability state.
+fn get_used_globals(reach) {
+    return map.get(reach, KEY_USED_GLOBALS);
+}
+
+/// Return the active canonical module path on a reachability state or fn_ctx.
+fn get_current_module(rec) {
+    return map.get(rec, KEY_CURRENT_MODULE);
+}
+
+/// Set the active canonical module path on a reachability state or fn_ctx.
+fn set_current_module(rec, mod_path) {
+    map.set(rec, KEY_CURRENT_MODULE, mod_path);
+    return rec;
+}
+
+/// Return the lexical local-name -> slot map on a fn_ctx.
+fn get_locals(fn_ctx) {
+    return map.get(fn_ctx, KEY_LOCALS);
+}
+
+/// Set the lexical local-name -> slot map on a fn_ctx.
+fn set_locals(fn_ctx, locals) {
+    map.set(fn_ctx, KEY_LOCALS, locals);
+    return fn_ctx;
+}
+
+/// Return the qkey -> emitted MIR function name map on a lowering ctx.
+fn get_fn_mir_names(ctx) {
+    return map.get(ctx, KEY_FN_MIR_NAMES);
+}
+
+/// Return the bare global name -> gid map on a lowering ctx or global collection.
+fn get_global_ids(rec) {
+    return map.get(rec, KEY_GLOBAL_IDS);
+}
+
+/// Return the qkey -> gid map on a lowering ctx or global collection.
+fn get_global_ids_by_key(rec) {
+    return map.get(rec, KEY_GLOBAL_IDS_BY_KEY);
+}
+
+/// Return the initialized global id set on a lowering ctx.
+fn get_initialized_globals(ctx) {
+    return map.get(ctx, KEY_INITIALIZED_GLOBALS);
+}
+
+/// Return the original global name on a collected global entry.
+fn get_gname(entry) {
+    return map.get(entry, KEY_GNAME);
+}
+
+/// Return the qualified key on a collected global entry.
+fn get_qkey(entry) {
+    return map.get(entry, KEY_QKEY);
+}
+
+/// Return the canonical module path on a collected global entry.
+fn get_canonical(entry) {
+    return map.get(entry, KEY_CANONICAL);
+}
+
+/// Return whether a substitution result replaced any local reference.
+fn is_replaced(sub) {
+    return map.get(sub, KEY_REPLACED);
+}
+
+/// Increment one optimizer stat counter by 1.
+fn bump_stat(stats, key) {
+    map.set(stats, key, map.get(stats, key) + 1);
+    return stats;
+}
+
+/// Return the number of folded constants in optimizer stats.
+fn get_consts_folded(stats) {
+    return map.get(stats, KEY_CONSTS_FOLDED);
+}
+
+/// Return the number of pruned branches in optimizer stats.
+fn get_branches_pruned(stats) {
+    return map.get(stats, KEY_BRANCHES_PRUNED);
+}
+
+/// Return the number of pruned statements in optimizer stats.
+fn get_stmts_pruned(stats) {
+    return map.get(stats, KEY_STMTS_PRUNED);
+}
+
+/// Return the number of folded temps in optimizer stats.
+fn get_temps_folded(stats) {
+    return map.get(stats, KEY_TEMPS_FOLDED);
+}
