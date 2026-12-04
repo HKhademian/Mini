@@ -101,7 +101,11 @@ fn measure_stmts(stmts, cur_depth, metrics) {
         if stmt != 0 && value.is_map(stmt) {
             kind := ast_type.get_kind(stmt);
             if kind == ast_type.KIND_IF {
-                list.set(metrics, 1, list.get(metrics, 1) + 1 + count_expr_branches(ast_type.get_condition(stmt)));
+                list.set(
+                    metrics,
+                    1,
+                    list.get(metrics, 1) + 1 + count_expr_branches(ast_type.get_condition(stmt))
+                );
                 consequent := ast_type.get_consequent(stmt);
                 if consequent != 0 && value.is_map(consequent) {
                     measure_stmts(ast_type.get_statements(consequent), cur_depth + 1, metrics);
@@ -115,17 +119,33 @@ fn measure_stmts(stmts, cur_depth, metrics) {
                     }
                 }
             } else if kind == ast_type.KIND_WHILE {
-                list.set(metrics, 1, list.get(metrics, 1) + 1 + count_expr_branches(ast_type.get_condition(stmt)));
+                list.set(
+                    metrics,
+                    1,
+                    list.get(metrics, 1) + 1 + count_expr_branches(ast_type.get_condition(stmt))
+                );
                 body := ast_type.get_body(stmt);
                 if body != 0 && value.is_map(body) {
                     measure_stmts(ast_type.get_statements(body), cur_depth + 1, metrics);
                 }
             } else if kind == ast_type.KIND_BINDING {
-                list.set(metrics, 1, list.get(metrics, 1) + count_expr_branches(ast_type.get_initializer(stmt)));
+                list.set(
+                    metrics,
+                    1,
+                    list.get(metrics, 1) + count_expr_branches(ast_type.get_initializer(stmt))
+                );
             } else if kind == ast_type.KIND_ASSIGNMENT || kind == ast_type.KIND_RETURN {
-                list.set(metrics, 1, list.get(metrics, 1) + count_expr_branches(ast_type.get_value(stmt)));
+                list.set(
+                    metrics,
+                    1,
+                    list.get(metrics, 1) + count_expr_branches(ast_type.get_value(stmt))
+                );
             } else if kind == ast_type.KIND_CALL_STATEMENT {
-                list.set(metrics, 1, list.get(metrics, 1) + count_expr_branches(ast_type.get_expression(stmt)));
+                list.set(
+                    metrics,
+                    1,
+                    list.get(metrics, 1) + count_expr_branches(ast_type.get_expression(stmt))
+                );
             } else if kind == ast_type.KIND_BLOCK {
                 measure_stmts(ast_type.get_statements(stmt), cur_depth + 1, metrics);
             }
@@ -212,7 +232,8 @@ fn lint_function(diags, limits, warn_undocumented, canonical, stmt) {
                 diags,
                 canonical,
                 anchor,
-                "function '" + name + "' has high branch complexity (" + number.to_text(complexity) + ", max "
+                "function '" + name + "' has high branch complexity (" + number.to_text(complexity)
+                + ", max "
                 + number.to_text(max_complexity) + ")"
             );
         }
@@ -282,7 +303,25 @@ fn lint_line_chars(diags, canonical, display_name, lines, max_chars) {
     return 0;
 }
 
-/// Check per-line token/symbol density using the already-lexed AST token stream.
+/// Return true if a token is a semantic symbol (excludes comments, EOF, and structural delimiters).
+fn is_line_symbol_token(tok) {
+    kind := token_type.get_kind(tok);
+    if kind == token_type.KIND_EOF || kind == token_type.KIND_COMMENT || kind == token_type.KIND_SHEBANG {
+        return false;
+    }
+    if kind == token_type.KIND_SYMBOL {
+        spelling := token_type.get_text(tok);
+        if spelling == symbols.SYM_LPAREN || spelling == symbols.SYM_RPAREN
+            || spelling == symbols.SYM_LBRACE || spelling == symbols.SYM_RBRACE
+            || spelling == symbols.SYM_COMMA || spelling == symbols.SYM_SEMI
+            || spelling == symbols.SYM_DOT {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// Check per-line semantic symbol density using the already-lexed AST token stream.
 fn lint_line_symbols(diags, canonical, tokens, max_syms) {
     cur_line := 0;
     cur_count := 0;
@@ -290,8 +329,7 @@ fn lint_line_symbols(diags, canonical, tokens, max_syms) {
     i := 0;
     while i < list.length(tokens) {
         tok := list.get(tokens, i);
-        kind := token_type.get_kind(tok);
-        if kind != token_type.KIND_EOF && kind != token_type.KIND_COMMENT && kind != token_type.KIND_SHEBANG {
+        if is_line_symbol_token(tok) {
             tline := token_type.get_line(tok);
             if tline != cur_line {
                 if cur_anchor != 0 && cur_count > max_syms {
@@ -317,7 +355,8 @@ fn lint_line_symbols(diags, canonical, tokens, max_syms) {
             diags,
             canonical,
             cur_anchor,
-            "line has too many symbols (" + number.to_text(cur_count) + ", max " + number.to_text(max_syms) + ")"
+            "line has too many symbols (" + number.to_text(cur_count) + ", max " + number.to_text(max_syms)
+            + ")"
         );
     }
     return 0;
