@@ -1684,9 +1684,9 @@ function classifyMiniFence(code: string): { readonly runnable: boolean; readonly
     return { runnable: true, note: "" };
 }
 
-/// Render one Markdown file via the deterministic Mini renderer dist/docs.js.
+/// Render one Markdown file via the deterministic Mini renderer dist/site-docs.js.
 function renderMarkdownWithMini(doc: IndexedDoc, fromRoute: string): string {
-    const tool = join(root, "dist", "docs.js");
+    const tool = join(root, "dist", "site-docs.js");
     const fullPath = join(root, doc.source_path);
     const result = spawnSync(process.execPath, [tool, "render", fullPath], {
         cwd: root,
@@ -1695,7 +1695,7 @@ function renderMarkdownWithMini(doc: IndexedDoc, fromRoute: string): string {
     });
     if (result.error !== undefined) throw result.error;
     if (result.status !== 0) {
-        throw new Error(`dist/docs.js render ${doc.source_path} failed: ${result.stderr.trim()}`);
+        throw new Error(`dist/site-docs.js render ${doc.source_path} failed: ${result.stderr.trim()}`);
     }
     const rendered = JSON.parse(result.stdout) as MiniRenderedMarkdown;
 

@@ -7,7 +7,7 @@ import { availableParallelism, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
 function equal(label: string, left: Buffer, right: Buffer): void {
   if (!left.equals(right)) throw new Error(`${label} differs`);
@@ -23,7 +23,7 @@ if (process.argv[2] === '--test-comparison') {
 }
 const fastOnly = process.argv[2] === '--fast';
 if (process.argv.length > 3 || (process.argv.length === 3 && !fastOnly)) {
-  throw new Error('usage: node tools/c-bootstrap.ts [--fast | --test-comparison]');
+  throw new Error('usage: node tools/dev/c-bootstrap.ts [--fast | --test-comparison]');
 }
 
 const startedAt = performance.now();
@@ -133,7 +133,7 @@ try {
   if (!fastOnly) {
     const nativeTestC = join(project, 'dist/test-native.c');
     const nativeTest = join(project, 'dist/test-native');
-    run('Emit native test driver', 'node', [seed, '--target', 'c', join(project, 'tools/test.mini'), nativeTestC]);
+    run('Emit native test driver', 'node', [seed, '--target', 'c', join(project, 'tools/dev/test.mini'), nativeTestC]);
     compileC(nativeTestC, nativeTest);
     const halfJobs = String(Math.max(1, Math.floor(availableParallelism() / 2)));
     const [jsResults, cResults] = await Promise.all([
@@ -145,7 +145,7 @@ try {
 
   const nativeBootstrapC = join(project, 'dist/bootstrap.c');
   const nativeBootstrap = join(project, 'dist/bootstrap-native');
-  run('Emit native bootstrap', 'node', [seed, '--target', 'c', join(project, 'tools/bootstrap.mini'), nativeBootstrapC]);
+  run('Emit native bootstrap', 'node', [seed, '--target', 'c', join(project, 'tools/dev/bootstrap.mini'), nativeBootstrapC]);
   compileC(nativeBootstrapC, nativeBootstrap);
   const expectedSeed = readFileSync(seed);
   run('Run native bootstrap', nativeBootstrap, []);

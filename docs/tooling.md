@@ -22,7 +22,7 @@ for generated scripts with a shebang.
 
 Status: implemented with the check and cli streams. Repository checking remains
 `mini check` and `mini check --docs` and is a generated mini tool
-([tools/check.mini](../tools/check.mini)). Source checking uses `mini check
+([tools/dev/check-repo.mini](../tools/dev/check-repo.mini)). Source checking uses `mini check
 SOURCE.mini`; `mini check -` reads standard input. `mini-check` accepts the same
 forms. Source checking is a generated mini tool
 ([tools/check-source.mini](../tools/check-source.mini)) composed with compiler
@@ -200,7 +200,7 @@ and `mini-eval`:
 
 ### mini build --native (zero-Node native CLI toolchain)
 
-Status: implemented ([tools/build.mini](../tools/build.mini),
+Status: implemented ([tools/dev/build.mini](../tools/dev/build.mini),
 [`libs/tools/build.mini`](../libs/tools/build.mini), and
 [`libs/tools/mini.mini`](../libs/tools/mini.mini)). Compiles the core developer
 CLI (`mini`, `compile`, `check-source`, `format`, `repl`, `new`, `minivm`,

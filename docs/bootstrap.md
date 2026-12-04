@@ -7,7 +7,7 @@ The self-hosted bootstrap is the only compiler implementation and is selected by
 implementation was removed after promotion and fixed-point verification.
 
 `bin/bootstrap` is the tracked seed. It is generated from
-[tools/bootstrap.mini](../tools/bootstrap.mini), embeds the compiler and the
+[tools/dev/bootstrap.mini](../tools/dev/bootstrap.mini), embeds the compiler and the
 bootstrap driver, and is the only tracked executable under `bin/`. Running it
 rebuilds `dist/compile.js`, verifies the compiler fixed point, compiles
 `dist/build.js`, and generates every other tool and launcher.

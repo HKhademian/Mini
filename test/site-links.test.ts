@@ -11,7 +11,7 @@ import { decodeSharePayload, encodeSharePayload, encodeShareRaw } from "../site/
 const root = join(import.meta.dirname, "..");
 
 function runDocsTool(args: readonly string[]): { readonly status: number; readonly stdout: string; readonly stderr: string } {
-    const result = spawnSync(process.execPath, [join(root, "dist", "docs.js"), ...args], {
+    const result = spawnSync(process.execPath, [join(root, "dist", "site-docs.js"), ...args], {
         cwd: root,
         encoding: "utf8",
     });

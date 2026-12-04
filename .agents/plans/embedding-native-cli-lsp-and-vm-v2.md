@@ -184,7 +184,7 @@ Leverage Mini's `-O3` C11 self-compilation (`0.24s`) so users can build and run 
 
 ### Step S8.1 — `./bin/mini build --native` & Native-Aware `mini` Dispatcher
 - Extend [`libs/compiler/project-config.mini`](../../libs/compiler/project-config.mini) (`project_resolve_stdlib`) to also check `<exec_dir>/libs` and `<exec_dir>/../libs` (via `process_exec_path()`) so relocatable native bundles find stdlib cleanly from any install location.
-- Extend [`libs/tools/build.mini`](../../libs/tools/build.mini) and [`tools/build.mini`](../../tools/build.mini) to support `--native [--out DIR]` (default output `dist/native/`), keeping `dist/build.js --check` strictly unchanged:
+- Extend [`libs/tools/build.mini`](../../libs/tools/build.mini) and `tools/dev/build.mini` to support `--native [--out DIR]` (default output `dist/native/`), keeping `dist/build.js --check` strictly unchanged:
   - Compiles core CLI tools (`compiler.mini`, `check-source.mini`, `format.mini`, `repl.mini`, `new.mini`, `minivm.mini`, `mini-eval.mini`, `lang-server.mini`, `mini.mini`) via `--target c` + `cc -std=c11 -O3` into `dist/native/` binaries (skipping unchanged builds when source hashes match, or building cleanly in parallel).
   - Keeps existing JS `dist/*.js` and `./bin/bootstrap` 100% untouched as the portable seed.
 - Make [`libs/tools/mini.mini`](../../libs/tools/mini.mini) & `libs/tools/run.mini` runtime-aware:
@@ -194,7 +194,7 @@ Leverage Mini's `-O3` C11 self-compilation (`0.24s`) so users can build and run 
     - For `mini run` in Native mode: executes the script via native `mini-eval` (fast ~5–10 ms cold start via `MiniVM`, zero `cc` or `node` needed!) or `--native-aot` (`compile --target c` + `cc`) when requested.
 
 ### Step S8.2 — Native Release Bundle & Zero-Node Isolation Test
-- Extend [`tools/release.mini`](../../tools/release.mini) (or add `--native` flag) to bundle a self-contained native distribution directory containing `bin/mini` + native tool binaries + `libs/` stdlib (automatically discovered relative to `process_exec_path()`!).
+- Extend `tools/dev/release.mini` (or add `--native` flag) to bundle a self-contained native distribution directory containing `bin/mini` + native tool binaries + `libs/` stdlib (automatically discovered relative to `process_exec_path()`!).
 - Add `test/native-cli.test.ts`:
   1. Runs `./bin/mini build --native --out <tmp>/native-dist`.
   2. Executes `<tmp>/native-dist/mini` inside a temp project directory with a **stripped `PATH` containing NO `node` binary**:

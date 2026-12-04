@@ -95,9 +95,9 @@ type RawModuleExport = {
     readonly modules: readonly IndexedModule[];
 };
 
-/// Load the shared resource index (dist/docs.js index) and module metadata (dist/compile.js --export-docs).
+/// Load the shared resource index (dist/site-docs.js index) and module metadata (dist/compile.js --export-docs).
 export function loadResourceIndex(root: string): ResourceIndex {
-    const docsTool = join(root, "dist", "docs.js");
+    const docsTool = join(root, "dist", "site-docs.js");
     const docsRes = spawnSync(process.execPath, [docsTool, "index", root], {
         cwd: root,
         encoding: "utf8",
@@ -105,7 +105,7 @@ export function loadResourceIndex(root: string): ResourceIndex {
     });
     if (docsRes.error !== undefined) throw docsRes.error;
     if (docsRes.status !== 0) {
-        throw new Error(`dist/docs.js index failed: ${docsRes.stderr.trim()}`);
+        throw new Error(`dist/site-docs.js index failed: ${docsRes.stderr.trim()}`);
     }
     const raw = JSON.parse(docsRes.stdout) as RawResourceIndex;
 

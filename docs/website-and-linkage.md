@@ -6,7 +6,7 @@ Mini's static website ([`site/build.ts`](../site/build.ts)) publishes the docume
 
 ## 1. Canonical `mini://resPath#subPath` Linkage
 
-Internal links across `docs/*.md`, `///` library doc comments, LSP hover tooltips, and the website use one canonical URI scheme parsed and resolved by [`libs/tools/links.mini`](../libs/tools/links.mini) (CLI driver [`tools/docs.mini`](../tools/docs.mini)) and mirrored by [`site/mini-uri.ts`](../site/mini-uri.ts).
+Internal links across `docs/*.md`, `///` library doc comments, LSP hover tooltips, and the website use one canonical URI scheme parsed and resolved by [`libs/tools/links.mini`](../libs/tools/links.mini) (CLI driver [`tools/dev/site-docs.mini`](../tools/dev/site-docs.mini)) and mirrored by [`site/mini-uri.ts`](../site/mini-uri.ts).
 
 Both `mini://resPath#subPath` (canonical) and `mini:/resPath#subPath` (shorthand) are accepted. Path traversal (`..`, `.`, `%2e`), duplicate `#` fragments, empty fragments, and trailing slashes are rejected.
 
@@ -35,7 +35,7 @@ Both `mini://resPath#subPath` (canonical) and `mini:/resPath#subPath` (shorthand
 
 ## 2. Deterministic Mini Markdown Renderer & `/modules/` Reference
 
-- **Renderer ([`libs/tools/docs.mini`](../libs/tools/docs.mini)):** Pure-Mini controlled Markdown-to-HTML renderer invoked via `node dist/docs.js render` with deterministic heading slug generation, syntax-highlighted Mini code blocks, tables, lists, callouts, and resolved `mini://` anchors.
+- **Renderer ([`libs/tools/docs.mini`](../libs/tools/docs.mini)):** Pure-Mini controlled Markdown-to-HTML renderer invoked via `node dist/site-docs.js render` with deterministic heading slug generation, syntax-highlighted Mini code blocks, tables, lists, callouts, and resolved `mini://` anchors.
 - **Module API Reference (`/modules/`):** Generated from `./bin/mini compile --export-docs` (compiler-owned AST + `///` doc-comment metadata):
   - Covers public `core/`, `util/`, and `extra/` modules only (compiler and tool internals stay excluded from browser imports).
   - Displays function signatures, `#intrinsic` badges (hard vs. soft), doc comments, and bidirectional **"Used in Samples & Docs"** crosslinks.
