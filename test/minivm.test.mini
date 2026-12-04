@@ -60,6 +60,62 @@ fn main() {
     if map_get(res, "ok") != true {
         vm_test_fail("minivm_run failed");
     }
+    full_steps := map_get(res, "steps");
+    if full_steps <= 10 {
+        vm_test_fail("expected fib(10) to execute > 10 steps");
+    }
+
+    // Step-by-step execution must halt at the exact same step count and final global value (fib(10) == 55).
+    vm := minivm_init(decoded, list_new(), map_new());
+    step_count := 0;
+    snap := minivm_snapshot(vm);
+    while map_get(snap, "status") == "running" {
+        snap = minivm_step(vm);
+        step_count = step_count + 1;
+        if step_count > full_steps + 5 {
+            vm_test_fail("minivm_step exceeded expected step count");
+        }
+    }
+    if map_get(snap, "status") != "halted" || map_get(snap, "steps") != full_steps {
+        vm_test_fail("step trace mismatch with minivm_run");
+    }
+    if list_get(map_get(vm, "globals"), 0) != 55 {
+        vm_test_fail("fib(10) stepped global expected 55");
+    }
+
+    // Breakpoint pause and resume via minivm_run_budgeted.
+    bps := map_new();
+    map_set(bps, "0:0", true);
+    bp_opts := map_new();
+    map_set(bp_opts, "breakpoints", bps);
+    vm_bp := minivm_init(decoded, list_new(), bp_opts);
+    paused := minivm_run_budgeted(vm_bp, -1, bps);
+    if map_get(paused, "status") != "paused" {
+        vm_test_fail("expected breakpoint pause");
+    }
+    resumed := minivm_run_budgeted(vm_bp, -1, map_new());
+    if map_get(resumed, "status") != "halted" || list_get(map_get(vm_bp, "globals"), 0) != 55 {
+        vm_test_fail("breakpoint resume failed");
+    }
+
+    // Gas limit preemption on an infinite loop.
+    inf_mod := vm_test_compile("x := 0;\nwhile true { x = x + 1; }\n");
+    gas_opts := map_new();
+    map_set(gas_opts, "gas", 40);
+    gas_res := minivm_run_with_options(inf_mod, list_new(), gas_opts);
+    if map_get(gas_res, "ok") != false || map_get(gas_res, "reason") != "out_of_gas" || map_get(gas_res, "steps") != 40 {
+        vm_test_fail("infinite loop gas limit failed");
+    }
+
+    // Trapped runtime error (non-boolean condition) returns structured error without aborting.
+    bad_mod := vm_test_compile("if 1 { x := 2; }\n");
+    trap_opts := map_new();
+    map_set(trap_opts, "trap_errors", true);
+    trap_res := minivm_run_with_options(bad_mod, list_new(), trap_opts);
+    if map_get(trap_res, "ok") != false || map_get(trap_res, "reason") != "error" {
+        vm_test_fail("trap_errors failed to capture runtime error");
+    }
+
     io_write("minivm ok\n");
     return 0;
 }

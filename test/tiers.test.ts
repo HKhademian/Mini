@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -182,6 +182,63 @@ test("Stage 7: 5-way differential parity (JS, AOT C11, Tier 1 mini-eval, Tier 2 
             if (checkedCases >= 25) break;
         }
         assert.ok(checkedCases >= 15, `expected at least 15 language cases in 5-way parity sweep, got ${checkedCases}`);
+
+        // Stage S1: Verify --gas preemption across all 3 native tiers on an infinite loop.
+        const infSrc = path.join(tmp, "inf.mini");
+        const infMico = path.join(tmp, "inf.mico");
+        fs.writeFileSync(infSrc, "x := 0;\nwhile true { x = x + 1; }\n", "utf8");
+        const infIr = execFileSync(process.execPath, [COMPILER, "--dump-ir", "--json", infSrc], {
+            cwd: REPO_ROOT,
+            encoding: "utf8",
+        });
+        execFileSync(process.execPath, [COMPILER, "--dump-code", "--binary", infMico, infSrc], { cwd: REPO_ROOT });
+        const infBytes = fs.readFileSync(infMico);
+
+        const g1 = spawnSync(tier1Bin, ["--gas", "50", infSrc], { cwd: REPO_ROOT, encoding: "utf8" });
+        assert.notEqual(g1.status, 0, "Tier 1 --gas should exit non-zero on infinite loop");
+        assert.match(g1.stderr, /gas limit exceeded \(50\)/);
+
+        const g2 = spawnSync(tier2Bin, ["--gas", "50"], { input: infIr, encoding: "utf8" });
+        assert.notEqual(g2.status, 0, "Tier 2 --gas should exit non-zero on infinite loop");
+        assert.match(g2.stderr, /gas limit exceeded \(50\)/);
+
+        const g3 = spawnSync(tier3Bin, ["--gas", "50"], { input: infBytes, encoding: "utf8" });
+        assert.notEqual(g3.status, 0, "Tier 3 --gas should exit non-zero on infinite loop");
+        assert.match(g3.stderr, /gas limit exceeded \(50\)/);
+
+        // Verify Tier 3 native -O3 binary stays compact (<= 280 KB unstripped before S3 demand MiniRT).
+        const tier3Size = fs.statSync(tier3Bin).size;
+        assert.ok(tier3Size <= 280 * 1024, `Tier 3 minivm binary grew too large: ${tier3Size} bytes`);
+
+        // Stage S1: Verify interactive REPL session (bindings, multi-line fn, :gas, :ir, :code, :reset).
+        const replScript = [
+            "x := 20;",
+            "fn add(a, b) {",
+            "return a + b;",
+            "}",
+            "add(x, 22)",
+            ":ir",
+            ":code",
+            ":gas 40",
+            "while true { x = x + 1; }",
+            ":reset",
+            "1 + 2",
+            ":quit",
+            "",
+        ].join("\n");
+        const replRun = spawnSync(path.join(REPO_ROOT, "bin", "mini"), ["repl", "--quiet"], {
+            cwd: REPO_ROOT,
+            input: replScript,
+            encoding: "utf8",
+        });
+        assert.equal(replRun.status, 0, `REPL failed: ${replRun.stderr}`);
+        assert.match(replRun.stdout, /^42$/m);
+        assert.match(replRun.stdout, /; MiniIR /);
+        assert.match(replRun.stdout, /; MiniCode v1/);
+        assert.match(replRun.stdout, /gas: 40/);
+        assert.match(replRun.stderr, /gas limit exceeded \(40\)/);
+        assert.match(replRun.stdout, /session reset/);
+        assert.match(replRun.stdout, /^3$/m);
     } finally {
         fs.rmSync(tmp, { recursive: true, force: true });
     }
