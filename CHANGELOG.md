@@ -1,5 +1,11 @@
 # Changes
 
+## mini 0.5.0-alpha.1 / group 0.8.0
+
+- **Breaking: Local Compile-Time Module Imports (`language 0.7.0-alpha.1`, `ast 0.3.0-alpha.1`, `compiler 0.7.0-alpha.1`)** — Replaced flat global `import "path";` with strictly local compile-time module bindings (`alias := import "path";`) and dot-qualified member access (`alias.member` / `alias.fn(...)`). Bare imports, transitive import leakage, cross-module variable mutation, and runtime use/shadowing/reassignment of module aliases are rejected at compile time with zero runtime representation or overhead, while preserving single-pass mutual module dependencies and deterministic postorder top-level execution.
+- **Breaking: Flattened Standard Library & Stripped Prefixes (`std 0.2.0-alpha.1`)** — Merged overlapping `util/io`, `util/list`, `util/path`, and `util/process` helpers directly into `core/io`, `core/list`, `core/path`, `core/file`, and `core/process`, and removed redundant module prefixes across the stdlib (`io.write_error`, `list.get`, `map.set`, `text.slice`, `path.join`, `file.remove`, `process.capture`, `result.ok`, `canvas.play`, etc.).
+- **Legacy Purge & Tooling Upgrades (`lsp 0.3.0-alpha.1`, `document 0.2.0-alpha.1`, `vscode 0.4.0`, `play 0.2.0-alpha.1`)** — Removed all legacy global-import fallbacks and compatibility shims across the compiler, LSP, and CLI; added `alias.` dot-member completion, alias/member hover and go-to-definition in LSP, `alias.symbol` lookup in `mini doc`, `.` accessor highlighting in VS Code, and updated Playground, samples, and documentation.
+
 ## mini 0.4.0-alpha.2 / group 0.7.0
 
 - **Unified Group `0.7.0` Versioning Across All Components** — Every language, runtime, stdlib, editor, and tooling stream (`mini`, `lang`, `ast`, `std`, `compiler`, `bootstrap`, `vm`, `cli`, `lsp`, `document`, `help`, `format`, `check`, `test`, `verify`, `bench`, `release`, `vscode`, `play`) now shares the single `0.7.0` group baseline with independent component sub-versions, consistent `--version` output on every `bin/mini*` command, and `mini versions` / `mini --version --all`.

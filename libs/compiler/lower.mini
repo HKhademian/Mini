@@ -141,7 +141,7 @@ fn lower_is_host_function(fn_info, reference_mode, host_overrides) {
         key := lower_host_key(logical, name);
         key_sym := lower_host_key(logical, host_sym);
         if map.has(host_overrides, key) || map.has(host_overrides, key_sym)
-            || map.has(host_overrides, host_sym) || map.has(host_overrides, name) {
+            || map.has(host_overrides, host_sym) {
             return true;
         }
     }
@@ -213,9 +213,6 @@ fn lower_mark_expr(reach, node) {
     if kind == ast.AST_CALL {
         if map.has(node, "resolved_qkey") {
             lower_mark_function_key(reach, map.get(node, "resolved_qkey"));
-        } else {
-            callee := map.get(node, "callee");
-            lower_mark_function(reach, callee);
         }
         args := map.get(node, "arguments");
         i := 0;
@@ -311,16 +308,6 @@ fn lower_mark_function_key(reach, qkey) {
         lower_mark_stmt(reach, body);
     }
     return 0;
-}
-
-/// Mark a function name reachable, recording host calls or walking its Mini body.
-fn lower_mark_function(reach, name) {
-    functions := map.get(reach, "functions");
-    if !map.has(functions, name) {
-        return 0;
-    }
-    fn_info := map.get(functions, name);
-    return lower_mark_function_key(reach, map.get(fn_info, "qkey"));
 }
 
 /// Iteratively lower a left-associative chain of non-short-circuit AST_BINARY nodes.
@@ -458,10 +445,6 @@ fn lower_expr(ctx, fn_ctx, node, out_stmts) {
             if map.has(by_key, rk) {
                 fn_info = map.get(by_key, rk);
             }
-        }
-        if fn_info == 0 {
-            functions := map.get(ctx, "functions");
-            fn_info = map.get(functions, callee);
         }
         is_host := lower_is_host_function(fn_info, map.get(ctx, "reference"), map.get(ctx, "host_overrides"));
         target_callee := callee;
@@ -692,7 +675,6 @@ fn lower_program(checked, options) {
 
     program := map.get(checked, "program");
     decl_index := map.get(checked, "decl_index");
-    functions := map.get(decl_index, "functions");
     functions_by_key := map.get(decl_index, "functions_by_key");
     modules_map := map.get(program, "modules");
     order := map.get(program, "order");
@@ -740,7 +722,6 @@ fn lower_program(checked, options) {
 
     // 2. Reachability pass starting from top-level init statements and Play host hooks.
     reach := map.new();
-    map.set(reach, "functions", functions);
     map.set(reach, "functions_by_key", functions_by_key);
     map.set(reach, "reference", reference_mode);
     map.set(reach, "host_overrides", host_overrides);
@@ -795,6 +776,7 @@ fn lower_program(checked, options) {
 
     // Preserve explicitly exported functions (--export-fn).
     export_set := map.new();
+    all_decls_pre := map.get(decl_index, "declarations");
     ef_i := 0;
     while ef_i < list.length(export_fns) {
         ef_name := list.get(export_fns, ef_i);
@@ -802,7 +784,14 @@ fn lower_program(checked, options) {
         if map.has(functions_by_key, entry_module + "::" + ef_name) {
             lower_mark_function_key(reach, entry_module + "::" + ef_name);
         } else {
-            lower_mark_function(reach, ef_name);
+            d_ef := 0;
+            while d_ef < list.length(all_decls_pre) {
+                decl_ef := list.get(all_decls_pre, d_ef);
+                if map.get(decl_ef, "kind") == "function" && map.get(decl_ef, "name") == ef_name {
+                    lower_mark_function_key(reach, map.get(decl_ef, "qkey"));
+                }
+                d_ef = d_ef + 1;
+            }
         }
         ef_i = ef_i + 1;
     }
@@ -828,9 +817,6 @@ fn lower_program(checked, options) {
     while h_i < list.length(play_hooks) {
         hook := list.get(play_hooks, h_i);
         map.set(play_hook_set, hook, true);
-        if map.has(functions, hook) {
-            lower_mark_function(reach, hook);
-        }
         h_i = h_i + 1;
     }
     // Also preserve prefix-stripped Play canvas/audio getters under their JS bridge names.
@@ -841,12 +827,11 @@ fn lower_program(checked, options) {
     map.set(play_mod_hooks, "extra/canvas::get_pixels", "canvas_get_pixels");
     map.set(play_mod_hooks, "extra/audio::tone_drain", "audio_tone_drain");
     d_h := 0;
-    all_decls_pre := map.get(decl_index, "declarations");
     while d_h < list.length(all_decls_pre) {
         d := list.get(all_decls_pre, d_h);
         if map.get(d, "kind") == "function" {
             lkey := map.get(d, "logical_module") + "::" + map.get(d, "name");
-            if map.has(play_mod_hooks, lkey) {
+            if map.has(play_mod_hooks, lkey) || map.has(play_hook_set, map.get(d, "name")) {
                 lower_mark_function_key(reach, map.get(d, "qkey"));
             }
         }
@@ -904,7 +889,6 @@ fn lower_program(checked, options) {
 
     // 3. Lower reachable functions in deterministic declaration order.
     ctx := map.new();
-    map.set(ctx, "functions", functions);
     map.set(ctx, "functions_by_key", functions_by_key);
     map.set(ctx, "fn_mir_names", fn_mir_names);
     map.set(ctx, "globals", globals);

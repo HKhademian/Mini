@@ -182,12 +182,6 @@ fn check_expression(state, node) {
                     found_fn = map.get(cur_fns, callee);
                 }
             }
-            if found_fn == 0 && map.get(state, "has_legacy_imports") {
-                functions := map.get(state, "functions");
-                if map.has(functions, callee) {
-                    found_fn = map.get(functions, callee);
-                }
-            }
             if found_fn == 0 {
                 check_error(state, anchor, "unknown function " + callee);
             } else {
@@ -474,16 +468,12 @@ fn check_program(program, options) {
         warn = map.get(options, "warn");
     }
     decl_index := map.get(program, "decl_index");
-    functions := map.get(decl_index, "functions");
-    globals := map.get(decl_index, "globals");
     module_exports := map.get(decl_index, "module_exports");
 
     state := map.new();
-    map.set(state, "functions", functions);
     map.set(state, "module_exports", module_exports);
     map.set(state, "current_module", "");
     map.set(state, "module_aliases", map.new());
-    map.set(state, "has_legacy_imports", false);
     map.set(state, "variables", map.new());
     map.set(state, "declared", map.new());
     map.set(state, "diagnostics", list.new());
@@ -501,7 +491,6 @@ fn check_program(program, options) {
         ast_mod := map.get(record, "ast");
         imports := map.get(ast_mod, "imports");
         aliases := map.new();
-        has_legacy := false;
         ii := 0;
         while ii < list.length(imports) {
             imp := list.get(imports, ii);
@@ -510,7 +499,7 @@ fn check_program(program, options) {
                 alias = map.get(imp, "alias");
             }
             if alias == "" {
-                has_legacy = true;
+                check_error(state, imp, "import must bind a local alias: alias := import \"path\";");
             } else {
                 if map.has(aliases, alias) {
                     check_error(state, imp, "duplicate import alias '" + alias + "'");
@@ -524,23 +513,9 @@ fn check_program(program, options) {
             }
             ii = ii + 1;
         }
-        if list.length(map.keys(aliases)) == 0 {
-            has_legacy = true;
-        }
 
-        // Pre-register this module's own top-level globals (plus legacy globals when bare imports exist).
+        // Pre-register only this module's own top-level globals (zero cross-module global leakage).
         variables := map.new();
-        if has_legacy {
-            global_keys := map.keys(globals);
-            gi := 0;
-            while gi < list.length(global_keys) {
-                gname := list.get(global_keys, gi);
-                if !map.has(aliases, gname) {
-                    map.set(variables, gname, "unknown");
-                }
-                gi = gi + 1;
-            }
-        }
         if map.has(module_exports, canonical) {
             own_globals := map.get(map.get(module_exports, canonical), "globals");
             own_keys := map.keys(own_globals);
@@ -556,7 +531,6 @@ fn check_program(program, options) {
 
         map.set(state, "current_module", canonical);
         map.set(state, "module_aliases", aliases);
-        map.set(state, "has_legacy_imports", has_legacy);
         map.set(state, "variables", variables);
         map.set(state, "declared", map.new());
 
@@ -620,17 +594,56 @@ fn check_identifier_token_at(checked, canonical_path, offset) {
 
 /// Resolve the declaration targeted by an identifier at offset in canonical_path, or 0.
 fn check_definition_at(checked, canonical_path, offset) {
-    tok := check_identifier_token_at(checked, canonical_path, offset);
-    if tok == 0 {
+    program := map.get(checked, "program");
+    modules_map := map.get(program, "modules");
+    if !map.has(modules_map, canonical_path) {
         return 0;
     }
-    name := map.get(tok, "text");
-    decl_index := map.get(checked, "decl_index");
-    functions := map.get(decl_index, "functions");
-    if map.has(functions, name) {
-        return map.get(functions, name);
+    record := map.get(modules_map, canonical_path);
+    ast_mod := map.get(record, "ast");
+    tokens := map.get(ast_mod, "tokens");
+    idx := -1;
+    i := 0;
+    while i < list.length(tokens) {
+        tok := list.get(tokens, i);
+        if map.get(tok, "kind") == "identifier" && map.get(tok, "start") <= offset && offset < map.get(tok, "end") {
+            idx = i;
+        }
+        i = i + 1;
     }
-    globals := map.get(decl_index, "globals");
+    if idx < 0 {
+        return 0;
+    }
+    name := map.get(list.get(tokens, idx), "text");
+    target_mod := canonical_path;
+    if idx >= 2 && map.get(list.get(tokens, idx - 1), "text") == "."
+        && map.get(list.get(tokens, idx - 2), "kind") == "identifier" {
+        alias := map.get(list.get(tokens, idx - 2), "text");
+        target_mod = "";
+        imports := map.get(ast_mod, "imports");
+        ii := 0;
+        while ii < list.length(imports) {
+            imp := list.get(imports, ii);
+            if map.has(imp, "alias") && map.get(imp, "alias") == alias {
+                target_mod = map.get(imp, "resolved_path");
+            }
+            ii = ii + 1;
+        }
+        if target_mod == "" {
+            return 0;
+        }
+    }
+    decl_index := map.get(checked, "decl_index");
+    module_exports := map.get(decl_index, "module_exports");
+    if !map.has(module_exports, target_mod) {
+        return 0;
+    }
+    exp := map.get(module_exports, target_mod);
+    fns := map.get(exp, "functions");
+    if map.has(fns, name) {
+        return map.get(fns, name);
+    }
+    globals := map.get(exp, "globals");
     if map.has(globals, name) {
         return map.get(globals, name);
     }

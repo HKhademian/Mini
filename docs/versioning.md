@@ -13,7 +13,7 @@ bootstrap-v0.5.0-v0.2.0-alpha.7
 vscode-v0.5.0-v0.3.6
 ```
 
-The shared group is `0.7.0`. Each product keeps its own version.
+The shared group is `0.8.0`. Each product keeps its own version.
 The group identifies mini's compatibility baseline, not a product counter.
 Change it when that baseline changes; changing groups does not reset products.
 A product-only fix advances only that product's version.
@@ -49,31 +49,31 @@ version does not make an alpha product stable.
 
 ## Current inventory
 
-Current group: `0.7.0`. These are assigned release identities, not claims of
+Current group: `0.8.0`. These are assigned release identities, not claims of
 publication. Bootstrap promotion is recorded separately in
 [config/bootstrap.json](../config/bootstrap.json). Check the registry for later
 increments:
 
 ```text
-mini-v0.7.0-v0.4.0-alpha.2
-lang-v0.7.0-v0.6.0-alpha.1
-ast-v0.7.0-v0.2.0-alpha.1
-std-v0.7.0-v0.1.0-alpha.1
-compiler-v0.7.0-v0.6.0-alpha.1
-bootstrap-v0.7.0-v0.4.0-alpha.1
-vm-v0.7.0-v0.1.0-alpha.1
-cli-v0.7.0-v0.2.0-alpha.1
-lsp-v0.7.0-v0.2.0-alpha.1
-document-v0.7.0-v0.1.0-alpha.1
-help-v0.7.0-v0.1.0-alpha.1
-format-v0.7.0-v0.1.0-alpha.10
-check-v0.7.0-v0.1.0-alpha.14
-test-v0.7.0-v0.1.0-alpha.11
-verify-v0.7.0-v0.1.0-alpha.11
-bench-v0.7.0-v0.1.0-alpha.7
-release-v0.7.0-v0.1.0-alpha.10
-vscode-v0.7.0-v0.3.10
-play-v0.7.0-v0.1.0-alpha.1
+mini-v0.8.0-v0.5.0-alpha.1
+lang-v0.8.0-v0.7.0-alpha.1
+ast-v0.8.0-v0.3.0-alpha.1
+std-v0.8.0-v0.2.0-alpha.1
+compiler-v0.8.0-v0.7.0-alpha.1
+bootstrap-v0.8.0-v0.5.0-alpha.1
+vm-v0.8.0-v0.2.0-alpha.1
+cli-v0.8.0-v0.3.0-alpha.1
+lsp-v0.8.0-v0.3.0-alpha.1
+document-v0.8.0-v0.2.0-alpha.1
+help-v0.8.0-v0.2.0-alpha.1
+format-v0.8.0-v0.2.0-alpha.1
+check-v0.8.0-v0.2.0-alpha.1
+test-v0.8.0-v0.2.0-alpha.1
+verify-v0.8.0-v0.2.0-alpha.1
+bench-v0.8.0-v0.1.0-alpha.8
+release-v0.8.0-v0.1.0-alpha.11
+vscode-v0.8.0-v0.4.0
+play-v0.8.0-v0.2.0-alpha.1
 ```
 
 `mini` versions the complete distribution; `cli` versions its dispatcher.
