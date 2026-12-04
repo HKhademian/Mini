@@ -1,10 +1,8 @@
-# Parameter passing proposal
+# Parameter passing contract
 
-Status: under review, not an accepted language decision. The compiler currently emits
-ordinary JavaScript parameters. List/map mutation and map lookup are available.
-The review cases stay pending until the passing rule is accepted.
+Status: **Accepted normative rule.** Pass-by-sharing is implemented identically across all three Mini backends (JavaScript, C11, and MiniVM) and enforced by the active language test suite (`cases/language/028-001..004-parameter-*.case.json`).
 
-## Proposed rule
+## Accepted rule
 
 Each parameter is a local mutable binding initialized with its argument value.
 Assignment replaces that local binding; it does not replace the caller's binding.

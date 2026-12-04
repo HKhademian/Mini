@@ -221,8 +221,9 @@ derive them for, so a few obviously wrong forms are rejected at compile time.
 Anything else, including a wrong argument count, is a runtime concern: mini has
 no absence value, so every value is a number, text, boolean, list, or map.
 
-The [parameter-passing proposal](parameter-passing.md) evaluates local parameter
-bindings with shared collections and investigates omitted arguments.
+The [parameter-passing rule](parameter-passing.md) specifies call-by-sharing:
+local parameter rebinding does not affect the caller, while in-place list and
+map mutations remain visible through shared collection references.
 
 ## Accepted form: conditionals and loops
 
@@ -580,8 +581,9 @@ On an empty list, assigning index `-1` or `-2` is a no-op. The same rule removes
 the need to guard `list_set(items, r - 1, 0)` when a fresh list should stay empty
 for `r <= 0`.
 
-Map assignment below likewise makes a non-map target a no-op. Function parameter
-rebinding and the broader passing contract remain under review separately.
+Map assignment below likewise makes a non-map target a no-op. See
+[parameter passing](parameter-passing.md) for the accepted call-by-sharing
+contract on parameter bindings and shared collections.
 
 ## Accepted operation: empty-map construction
 
