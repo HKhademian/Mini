@@ -1,5 +1,8 @@
 # mini
 
+[![CI](https://github.com/HKhademian/Mini/actions/workflows/ci.yml/badge.svg)](https://github.com/HKhademian/Mini/actions/workflows/ci.yml)
+[![Pages](https://github.com/HKhademian/Mini/actions/workflows/pages.yml/badge.svg)](https://github.com/HKhademian/Mini/actions/workflows/pages.yml)
+
 Build your own language from a working, self-hosted compiler.
 
 mini is a small language, compiler, and portable runtime foundation for people
