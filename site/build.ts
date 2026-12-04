@@ -405,6 +405,7 @@ function browserCompilerSource(): string {
         "function diag_format_all(",
         "function diag_has_errors(",
         "function lower_program(",
+        "function mir_optimize(",
         "function mir_format(",
         "function minicode_compile(",
         "function minicode_format(",
@@ -423,7 +424,7 @@ function browserCompilerSource(): string {
     return source
         .replace("    main(process.argv.slice(2));\n", "")
         + "\nfunction lex_tokenize(source, name, comments) { return lex_tokenize_opts(source, name, comments, false).tokens; }\n"
-        + "export { lex_tokenize, lex_tokenize_opts, modules_load, check_program, check_hover_at, diag_format_all, diag_has_errors, lower_program, mir_format, minicode_compile, minicode_format, emit_js_host_overrides, emit_js_from_mir, emit_js_program_only_ast, emit_c_host_overrides, emit_c_from_mir, emit_c_header };\n";
+        + "export { lex_tokenize, lex_tokenize_opts, modules_load, check_program, check_hover_at, diag_format_all, diag_has_errors, lower_program, mir_optimize, mir_format, minicode_compile, minicode_format, emit_js_host_overrides, emit_js_from_mir, emit_js_program_only_ast, emit_c_host_overrides, emit_c_from_mir, emit_c_header };\n";
 }
 
 /// Return the generated formatter as a browser module exporting format_source.
@@ -657,6 +658,7 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
             <button id="mode-reference" type="button" data-mode="reference" aria-pressed="false">JS Reference</button>
             <button id="mode-c" type="button" data-mode="c" aria-pressed="false">C11 (.c + .h)</button>
             <button id="mode-mir" type="button" data-mode="mir" aria-pressed="false">MiniIR</button>
+            <button id="mode-mir-pre" type="button" data-mode="mir-pre" aria-pressed="false">MiniIR (Pre-Opt)</button>
             <button id="mode-minicode" type="button" data-mode="minicode" aria-pressed="false">MiniCode</button>
           </div>
           <div id="vm-stepper" class="vm-stepper" hidden>
@@ -939,6 +941,8 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
         code.textContent = latestCode.cSource || "";
       } else if (mode === "mir") {
         code.textContent = latestCode.mir || "";
+      } else if (mode === "mir-pre") {
+        code.textContent = latestCode.mirPreOpt || latestCode.mir || "";
       } else if (mode === "minicode") {
         code.textContent = latestCode.minicode || "";
       }

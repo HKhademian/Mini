@@ -105,6 +105,7 @@ async function compileSource(source, portable) {
     diag_format_all,
     diag_has_errors,
     lower_program,
+    mir_optimize,
     mir_format,
     minicode_compile,
     minicode_format,
@@ -145,32 +146,34 @@ async function compileSource(source, portable) {
         diagnostics: allDiags,
       };
     }
-    const mirFull = lower_program(checkedVal, {
+    const mirPreOpt = lower_program(checkedVal, {
       reference: Boolean(portable),
       host_overrides: emit_js_host_overrides(Boolean(portable)),
       keep_all_functions: false,
     });
-    const mirProg = lower_program(checkedVal, {
+    const mirFull = mir_optimize(mirPreOpt);
+    const mirProg = mir_optimize(lower_program(checkedVal, {
       reference: Boolean(portable),
       host_overrides: emit_js_host_overrides(Boolean(portable)),
       keep_all_functions: true,
-    });
-    const mirRef = lower_program(checkedVal, {
+    }));
+    const mirRef = mir_optimize(lower_program(checkedVal, {
       reference: true,
       host_overrides: emit_js_host_overrides(true),
       keep_all_functions: false,
-    });
-    const mirC = lower_program(checkedVal, {
+    }));
+    const mirC = mir_optimize(lower_program(checkedVal, {
       reference: false,
       host_overrides: emit_c_host_overrides(),
       keep_all_functions: false,
-    });
+    }));
     const code = emit_js_from_mir(mirFull, { reference: Boolean(portable), program_only: false });
     const program = emit_js_from_mir(mirProg, { reference: Boolean(portable), program_only: true });
     const entryRec = loaded.program && loaded.program.modules ? loaded.program.modules[loaded.program.entry] : null;
     const programAst = entryRec && entryRec.ast ? emit_js_program_only_ast(entryRec.ast) : program;
     const reference = emit_js_from_mir(mirRef, { reference: true, program_only: false });
     const mir = mir_format(mirFull);
+    const mirPreOptText = mir_format(mirPreOpt);
     const minicode = minicode_format(minicode_compile(mirFull));
     let cSource = "";
     try {
@@ -193,6 +196,7 @@ async function compileSource(source, portable) {
       reference,
       cSource,
       mir,
+      mirPreOpt: mirPreOptText,
       minicode,
       play,
       still,
@@ -422,6 +426,7 @@ self.onmessage = async (event) => {
         reference: compiled.reference,
         cSource: compiled.cSource,
         mir: compiled.mir,
+        mirPreOpt: compiled.mirPreOpt,
         minicode: compiled.minicode,
       });
       return;
@@ -439,6 +444,7 @@ self.onmessage = async (event) => {
       reference: compiled.reference,
       cSource: compiled.cSource,
       mir: compiled.mir,
+      mirPreOpt: compiled.mirPreOpt,
       minicode: compiled.minicode,
       canvas: result.canvas,
       play: result.play,
