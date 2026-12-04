@@ -19,8 +19,8 @@ fn vm_test_fail(msg) {
     return 0;
 }
 
-/// Compile in-memory Mini source to MiniCode.
-fn vm_test_compile(src) {
+/// Compile in-memory Mini source to MiniCode with explicit compile options.
+fn vm_test_compile_opts(src, code_opts) {
     vfs := map_new();
     map_set(vfs, "test.mini", src);
     opts := map_new();
@@ -35,7 +35,12 @@ fn vm_test_compile(src) {
     lower_opts := map_new();
     map_set(lower_opts, "reference", false);
     mir := lower_program(map_get(checked, "checked"), lower_opts);
-    return minicode_compile(mir);
+    return minicode_compile_opts(mir, code_opts);
+}
+
+/// Compile in-memory Mini source to MiniCode.
+fn vm_test_compile(src) {
+    return vm_test_compile_opts(src, map_new());
 }
 
 fn main() {
@@ -107,13 +112,61 @@ fn main() {
         vm_test_fail("infinite loop gas limit failed");
     }
 
-    // Trapped runtime error (non-boolean condition) returns structured error without aborting.
-    bad_mod := vm_test_compile("if 1 { x := 2; }\n");
+    // Trapped runtime error (non-boolean condition) returns structured error with source line info.
+    bad_mod := vm_test_compile("a := 1;\nif 1 { x := 2; }\n");
     trap_opts := map_new();
     map_set(trap_opts, "trap_errors", true);
     trap_res := minivm_run_with_options(bad_mod, list_new(), trap_opts);
     if map_get(trap_res, "ok") != false || map_get(trap_res, "reason") != "error" {
         vm_test_fail("trap_errors failed to capture runtime error");
+    }
+    if text_find(map_get(trap_res, "error"), ":2)") < 0 {
+        vm_test_fail("expected source line :2 in runtime error: " + map_get(trap_res, "error"));
+    }
+
+    // .mico v2 debug line table round-trip + --strip-debug size reduction.
+    stripped_bytes := minicode_encode_opts(mod, false);
+    if list_length(stripped_bytes) >= list_length(bytes) {
+        vm_test_fail("expected stripped .mico to be smaller than debug .mico");
+    }
+    stripped_dec := minicode_decode(stripped_bytes);
+    if map_get(stripped_dec, "ok") != true || list_length(map_get(stripped_dec, "file_names")) != 0 {
+        vm_test_fail("stripped .mico decode failed");
+    }
+    loc0 := minicode_lookup_line(decoded, 0, 0);
+    if map_get(loc0, "line") <= 0 {
+        vm_test_fail("expected decoded v2 debug line > 0");
+    }
+
+    // Fused vs. unfused superinstructions differential parity (numeric loops + polymorphic string append + host pop).
+    loop_src := "import \"core/list\";\nfn work(n) {\n    i := 0;\n    acc := 0;\n    s := \"\";\n    xs := list_new();\n    while i < n {\n        acc = acc + i;\n        if i < 5 {\n            s = s + \"a\";\n            list_push_back(xs, i);\n        }\n        i = i + 1;\n    }\n    return acc + list_length(xs) + text_length(s);\n}\nres := work(40);\n";
+    fuse_opts := map_new();
+    map_set(fuse_opts, "fuse", true);
+    unfuse_opts := map_new();
+    map_set(unfuse_opts, "fuse", false);
+    fused_mod := vm_test_compile_opts(loop_src, fuse_opts);
+    unfused_mod := vm_test_compile_opts(loop_src, unfuse_opts);
+    fused_dis := minicode_format(fused_mod);
+    if text_find(fused_dis, "ADD_ASSIGN_LOCAL") < 0 || text_find(fused_dis, "LT_LOCAL_CONST_JF") < 0
+        || text_find(fused_dis, "LT_LOCAL_LOCAL_JF") < 0 || text_find(fused_dis, "CALL_HOST_POP") < 0 {
+        vm_test_fail("expected superinstructions in fused disassembly:\n" + fused_dis);
+    }
+    // Round-trip fused bytecode through binary v2 codec before running
+    fused_dec := minicode_decode(minicode_encode(fused_mod));
+    vm_fused := minivm_init(fused_dec, list_new(), map_new());
+    while minivm_step_once(vm_fused) {
+    }
+    vm_unfused := minivm_init(unfused_mod, list_new(), map_new());
+    while minivm_step_once(vm_unfused) {
+    }
+    if list_get(map_get(vm_fused, "globals"), 0) != list_get(map_get(vm_unfused, "globals"), 0) {
+        vm_test_fail("fused vs unfused global result mismatch");
+    }
+    if list_get(map_get(vm_fused, "globals"), 0) != 790 {
+        vm_test_fail("expected work(40) == 790");
+    }
+    if map_get(vm_fused, "steps") >= map_get(vm_unfused, "steps") {
+        vm_test_fail("expected fused bytecode to execute fewer steps than unfused");
     }
 
     io_write("minivm ok\n");

@@ -640,6 +640,9 @@ function directory_create(path = 0) {
 function value_is_text(value = 0) {
     return (value_kind(value) === "text");
 }
+function value_is_number(value = 0) {
+    return (value_kind(value) === "number");
+}
 function value_is_list(value = 0) {
     return (value_kind(value) === "list");
 }
@@ -3698,6 +3701,23 @@ function lower_block(ctx = 0, fn_ctx = 0, block = 0) {
     map_set(fn_ctx, "locals", outer_locals);
     return out;
 }
+function lower_with_line(mir_stmt = 0, ast_stmt = 0) {
+    let $sc2$2 = false;
+    if (value_is_map(ast_stmt)) {
+        $sc2$2 = $mini_bool(map_has(ast_stmt, "line"));
+    }
+    if ($sc2$2) {
+        let line = map_get(ast_stmt, "line");
+        let $sc4$4 = false;
+        if (value_is_number(line)) {
+            $sc4$4 = (line > 0);
+        }
+        if ($sc4$4) {
+            map_set(mir_stmt, "line", line);
+        }
+    }
+    return mir_stmt;
+}
 function lower_stmt(ctx = 0, fn_ctx = 0, stmt = 0, out_stmts = 0, at_top_level = 0) {
     let kind = map_get(stmt, "node_kind");
     let $sc6$6 = true;
@@ -3717,14 +3737,14 @@ function lower_stmt(ctx = 0, fn_ctx = 0, stmt = 0, out_stmts = 0, at_top_level =
         }
         if ($sc9$9) {
             let gid = map_get(map_get(ctx, "global_ids"), name);
-            list_push_back(out_stmts, mir_set_global(gid, init_expr));
+            list_push_back(out_stmts, lower_with_line(mir_set_global(gid, init_expr), stmt));
             let $t11$11 = map_get(ctx, "initialized_globals");
             map_set($t11$11, number_to_text(gid), true);
             return 0;
         }
         let slot = lower_alloc_local(fn_ctx, name);
         map_set(map_get(fn_ctx, "locals"), name, slot);
-        list_push_back(out_stmts, mir_decl_local(slot, name, init_expr));
+        list_push_back(out_stmts, lower_with_line(mir_decl_local(slot, name, init_expr), stmt));
         return 0;
     }
     if ((kind === $mini_global($init_12, AST_ASSIGNMENT, "AST_ASSIGNMENT"))) {
@@ -3732,10 +3752,10 @@ function lower_stmt(ctx = 0, fn_ctx = 0, stmt = 0, out_stmts = 0, at_top_level =
         let val_expr = lower_expr(ctx, fn_ctx, map_get(stmt, "value"), out_stmts);
         let locals = map_get(fn_ctx, "locals");
         if ($mini_bool(map_has(locals, name$13))) {
-            list_push_back(out_stmts, mir_set_local(map_get(locals, name$13), val_expr));
+            list_push_back(out_stmts, lower_with_line(mir_set_local(map_get(locals, name$13), val_expr), stmt));
         } else {
             let gid$16 = map_get(map_get(ctx, "global_ids"), name$13);
-            list_push_back(out_stmts, mir_set_global(gid$16, val_expr));
+            list_push_back(out_stmts, lower_with_line(mir_set_global(gid$16, val_expr), stmt));
             if ($mini_bool(at_top_level)) {
                 let $t17$17 = map_get(ctx, "initialized_globals");
                 map_set($t17$17, number_to_text(gid$16), true);
@@ -3745,12 +3765,12 @@ function lower_stmt(ctx = 0, fn_ctx = 0, stmt = 0, out_stmts = 0, at_top_level =
     }
     if ((kind === $mini_global($init_13, AST_CALL_STATEMENT, "AST_CALL_STATEMENT"))) {
         let call_expr = lower_expr(ctx, fn_ctx, map_get(stmt, "expression"), out_stmts);
-        list_push_back(out_stmts, mir_expr_stmt(call_expr));
+        list_push_back(out_stmts, lower_with_line(mir_expr_stmt(call_expr), stmt));
         return 0;
     }
     if ((kind === $mini_global($init_8, AST_RETURN, "AST_RETURN"))) {
         let val_expr$19 = lower_expr(ctx, fn_ctx, map_get(stmt, "value"), out_stmts);
-        list_push_back(out_stmts, mir_return(val_expr$19));
+        list_push_back(out_stmts, lower_with_line(mir_return(val_expr$19), stmt));
         return 0;
     }
     if ((kind === $mini_global($init_9, AST_IF, "AST_IF"))) {
@@ -3770,7 +3790,7 @@ function lower_stmt(ctx = 0, fn_ctx = 0, stmt = 0, out_stmts = 0, at_top_level =
                 }
             }
         }
-        list_push_back(out_stmts, mir_if(cond_expr, cond_hint, then_body, else_body));
+        list_push_back(out_stmts, lower_with_line(mir_if(cond_expr, cond_hint, then_body, else_body), stmt));
         return 0;
     }
     if ((kind === $mini_global($init_10, AST_WHILE, "AST_WHILE"))) {
@@ -3779,7 +3799,7 @@ function lower_stmt(ctx = 0, fn_ctx = 0, stmt = 0, out_stmts = 0, at_top_level =
         let cond_expr$29 = lower_expr(ctx, fn_ctx, cond_node$27, cond_prelude);
         let cond_hint$30 = lower_kind_hint(cond_node$27);
         let body = lower_block(ctx, fn_ctx, map_get(stmt, "body"));
-        list_push_back(out_stmts, mir_while(cond_prelude, cond_expr$29, cond_hint$30, body));
+        list_push_back(out_stmts, lower_with_line(mir_while(cond_prelude, cond_expr$29, cond_hint$30, body), stmt));
         return 0;
     }
     return 0;

@@ -375,6 +375,17 @@ fn lower_block(ctx, fn_ctx, block) {
     return out;
 }
 
+/// Attach optional source line metadata from an AST statement onto a lowered MIR statement.
+fn lower_with_line(mir_stmt, ast_stmt) {
+    if value_is_map(ast_stmt) && map_has(ast_stmt, "line") {
+        line := map_get(ast_stmt, "line");
+        if value_is_number(line) && line > 0 {
+            map_set(mir_stmt, "line", line);
+        }
+    }
+    return mir_stmt;
+}
+
 /// Lower one AST statement into structured MIR statements appended to out_stmts.
 fn lower_stmt(ctx, fn_ctx, stmt, out_stmts, at_top_level) {
     kind := map_get(stmt, "node_kind");
@@ -386,13 +397,13 @@ fn lower_stmt(ctx, fn_ctx, stmt, out_stmts, at_top_level) {
         init_expr := lower_expr(ctx, fn_ctx, map_get(stmt, "initializer"), out_stmts);
         if at_top_level && map_get(stmt, "top_level") {
             gid := map_get(map_get(ctx, "global_ids"), name);
-            list_push_back(out_stmts, mir_set_global(gid, init_expr));
+            list_push_back(out_stmts, lower_with_line(mir_set_global(gid, init_expr), stmt));
             map_set(map_get(ctx, "initialized_globals"), number_to_text(gid), true);
             return 0;
         }
         slot := lower_alloc_local(fn_ctx, name);
         map_set(map_get(fn_ctx, "locals"), name, slot);
-        list_push_back(out_stmts, mir_decl_local(slot, name, init_expr));
+        list_push_back(out_stmts, lower_with_line(mir_decl_local(slot, name, init_expr), stmt));
         return 0;
     }
     if kind == AST_ASSIGNMENT {
@@ -400,10 +411,10 @@ fn lower_stmt(ctx, fn_ctx, stmt, out_stmts, at_top_level) {
         val_expr := lower_expr(ctx, fn_ctx, map_get(stmt, "value"), out_stmts);
         locals := map_get(fn_ctx, "locals");
         if map_has(locals, name) {
-            list_push_back(out_stmts, mir_set_local(map_get(locals, name), val_expr));
+            list_push_back(out_stmts, lower_with_line(mir_set_local(map_get(locals, name), val_expr), stmt));
         } else {
             gid := map_get(map_get(ctx, "global_ids"), name);
-            list_push_back(out_stmts, mir_set_global(gid, val_expr));
+            list_push_back(out_stmts, lower_with_line(mir_set_global(gid, val_expr), stmt));
             if at_top_level {
                 map_set(map_get(ctx, "initialized_globals"), number_to_text(gid), true);
             }
@@ -412,12 +423,12 @@ fn lower_stmt(ctx, fn_ctx, stmt, out_stmts, at_top_level) {
     }
     if kind == AST_CALL_STATEMENT {
         call_expr := lower_expr(ctx, fn_ctx, map_get(stmt, "expression"), out_stmts);
-        list_push_back(out_stmts, mir_expr_stmt(call_expr));
+        list_push_back(out_stmts, lower_with_line(mir_expr_stmt(call_expr), stmt));
         return 0;
     }
     if kind == AST_RETURN {
         val_expr := lower_expr(ctx, fn_ctx, map_get(stmt, "value"), out_stmts);
-        list_push_back(out_stmts, mir_return(val_expr));
+        list_push_back(out_stmts, lower_with_line(mir_return(val_expr), stmt));
         return 0;
     }
     if kind == AST_IF {
@@ -436,7 +447,7 @@ fn lower_stmt(ctx, fn_ctx, stmt, out_stmts, at_top_level) {
                 }
             }
         }
-        list_push_back(out_stmts, mir_if(cond_expr, cond_hint, then_body, else_body));
+        list_push_back(out_stmts, lower_with_line(mir_if(cond_expr, cond_hint, then_body, else_body), stmt));
         return 0;
     }
     if kind == AST_WHILE {
@@ -445,7 +456,7 @@ fn lower_stmt(ctx, fn_ctx, stmt, out_stmts, at_top_level) {
         cond_expr := lower_expr(ctx, fn_ctx, cond_node, cond_prelude);
         cond_hint := lower_kind_hint(cond_node);
         body := lower_block(ctx, fn_ctx, map_get(stmt, "body"));
-        list_push_back(out_stmts, mir_while(cond_prelude, cond_expr, cond_hint, body));
+        list_push_back(out_stmts, lower_with_line(mir_while(cond_prelude, cond_expr, cond_hint, body), stmt));
         return 0;
     }
     return 0;

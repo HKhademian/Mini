@@ -559,11 +559,18 @@ fn opt_stmts(stmts, reads, writes, stats) {
             if op == MIR_DECL_LOCAL {
                 init_opt := opt_expr(map_get(s, "init"), stats);
                 decl_opt := mir_decl_local(map_get(s, "slot"), map_get(s, "name"), init_opt);
+                if map_has(s, "line") {
+                    map_set(decl_opt, "line", map_get(s, "line"));
+                }
                 folded_next := 0;
                 if i + 1 < n {
                     folded_next = opt_try_fold_temp(decl_opt, list_get(stmts, i + 1), reads, writes);
                 }
                 if folded_next != 0 {
+                    next_orig := list_get(stmts, i + 1);
+                    if map_has(next_orig, "line") {
+                        map_set(folded_next, "line", map_get(next_orig, "line"));
+                    }
                     map_set(stats, "temps_folded", map_get(stats, "temps_folded") + 1);
                     // Re-process folded consumer through opt_stmts on a 1-element list.
                     sub_out := opt_stmts(list_of(folded_next), reads, writes, stats);
@@ -582,21 +589,37 @@ fn opt_stmts(stmts, reads, writes, stats) {
                     i = i + 1;
                 }
             } else if op == MIR_SET_LOCAL {
-                list_push_back(out, mir_set_local(map_get(s, "slot"), opt_expr(map_get(s, "value"), stats)));
+                ns := mir_set_local(map_get(s, "slot"), opt_expr(map_get(s, "value"), stats));
+                if map_has(s, "line") {
+                    map_set(ns, "line", map_get(s, "line"));
+                }
+                list_push_back(out, ns);
                 i = i + 1;
             } else if op == MIR_SET_GLOBAL {
-                list_push_back(out, mir_set_global(map_get(s, "global_id"), opt_expr(map_get(s, "value"), stats)));
+                ns := mir_set_global(map_get(s, "global_id"), opt_expr(map_get(s, "value"), stats));
+                if map_has(s, "line") {
+                    map_set(ns, "line", map_get(s, "line"));
+                }
+                list_push_back(out, ns);
                 i = i + 1;
             } else if op == MIR_EXPR {
                 e := opt_expr(map_get(s, "expr"), stats);
                 if opt_expr_is_pure(e) {
                     map_set(stats, "stmts_pruned", map_get(stats, "stmts_pruned") + 1);
                 } else {
-                    list_push_back(out, mir_expr_stmt(e));
+                    ns := mir_expr_stmt(e);
+                    if map_has(s, "line") {
+                        map_set(ns, "line", map_get(s, "line"));
+                    }
+                    list_push_back(out, ns);
                 }
                 i = i + 1;
             } else if op == MIR_RETURN {
-                list_push_back(out, mir_return(opt_expr(map_get(s, "value"), stats)));
+                ns := mir_return(opt_expr(map_get(s, "value"), stats));
+                if map_has(s, "line") {
+                    map_set(ns, "line", map_get(s, "line"));
+                }
+                list_push_back(out, ns);
                 terminated = true;
                 i = i + 1;
             } else if op == MIR_IF {
@@ -620,7 +643,11 @@ fn opt_stmts(stmts, reads, writes, stats) {
                 } else {
                     then_opt := opt_stmts(map_get(s, "then_body"), reads, writes, stats);
                     else_opt := opt_stmts(map_get(s, "else_body"), reads, writes, stats);
-                    list_push_back(out, mir_if(cond, map_get(s, "cond_hint"), then_opt, else_opt));
+                    ns := mir_if(cond, map_get(s, "cond_hint"), then_opt, else_opt);
+                    if map_has(s, "line") {
+                        map_set(ns, "line", map_get(s, "line"));
+                    }
+                    list_push_back(out, ns);
                 }
                 i = i + 1;
             } else if op == MIR_WHILE {
@@ -631,7 +658,11 @@ fn opt_stmts(stmts, reads, writes, stats) {
                     map_set(stats, "branches_pruned", map_get(stats, "branches_pruned") + 1);
                 } else {
                     body_opt := opt_stmts(map_get(s, "body"), reads, writes, stats);
-                    list_push_back(out, mir_while(prelude_opt, cond, map_get(s, "cond_hint"), body_opt));
+                    ns := mir_while(prelude_opt, cond, map_get(s, "cond_hint"), body_opt);
+                    if map_has(s, "line") {
+                        map_set(ns, "line", map_get(s, "line"));
+                    }
+                    list_push_back(out, ns);
                 }
                 i = i + 1;
             } else {

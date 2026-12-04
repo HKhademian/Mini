@@ -336,14 +336,39 @@ fn minivm_make_frame(vm, fn_idx, call_args) {
     return frame;
 }
 
+/// Format the current top call frame's source location (" at fn (file:line)") when debug info exists.
+fn minivm_location_suffix(vm) {
+    frames := map_get(vm, "frames");
+    depth := list_length(frames);
+    if depth == 0 {
+        return "";
+    }
+    frame := list_get(frames, depth - 1);
+    fn_idx := map_get(frame, "fn_idx");
+    pc := map_get(frame, "pc");
+    loc := minicode_lookup_line(vm, fn_idx, pc);
+    line := map_get(loc, "line");
+    if line <= 0 {
+        return "";
+    }
+    f := list_get(map_get(vm, "functions"), fn_idx);
+    fname := map_get(f, "name");
+    file := map_get(loc, "file");
+    if file == "" {
+        file = "<mini>";
+    }
+    return " at " + fname + " (" + file + ":" + number_to_text(line) + ")";
+}
+
 /// Fail or trap a VM runtime error depending on trap_errors mode.
 fn minivm_fail(vm, message) {
+    full := message + minivm_location_suffix(vm);
     if map_get(vm, "trap_errors") == true {
         map_set(vm, "status", "error");
-        map_set(vm, "error", message);
+        map_set(vm, "error", full);
         return false;
     }
-    process_panic(message);
+    process_panic(full);
     return false;
 }
 
@@ -380,6 +405,11 @@ fn minivm_init(mod, program_args, options) {
     map_set(vm, "constants", map_get(mod, "constants"));
     map_set(vm, "host_names", map_get(mod, "host_names"));
     map_set(vm, "functions", map_get(mod, "functions"));
+    if map_has(mod, "file_names") {
+        map_set(vm, "file_names", map_get(mod, "file_names"));
+    } else {
+        map_set(vm, "file_names", list_new());
+    }
     inits := map_get(mod, "init_order");
     map_set(vm, "init_order", inits);
     map_set(vm, "init_pos", 0);
@@ -464,6 +494,9 @@ fn minivm_snapshot(vm) {
         map_set(out, "fn_idx", fn_idx);
         map_set(out, "fn_name", map_get(f, "name"));
         map_set(out, "pc", pc);
+        loc := minicode_lookup_line(vm, fn_idx, pc);
+        map_set(out, "file", map_get(loc, "file"));
+        map_set(out, "line", map_get(loc, "line"));
         if pc < code_len {
             map_set(out, "op", list_get(code, pc));
             map_set(out, "op_name", minicode_op_name(list_get(code, pc)));
@@ -477,6 +510,8 @@ fn minivm_snapshot(vm) {
         map_set(out, "fn_idx", -1);
         map_set(out, "fn_name", "");
         map_set(out, "pc", 0);
+        map_set(out, "file", "");
+        map_set(out, "line", 0);
         map_set(out, "op", -1);
         map_set(out, "op_name", "HALT");
         map_set(out, "stack", list_new());
@@ -501,7 +536,11 @@ fn minivm_step_once(vm) {
     gas_limit := map_get(vm, "gas_limit");
     if gas_limit >= 0 && steps >= gas_limit {
         map_set(vm, "status", "out_of_gas");
-        map_set(vm, "error", "MiniVM: gas limit exceeded (" + number_to_text(gas_limit) + ")");
+        map_set(
+            vm,
+            "error",
+            "MiniVM: gas limit exceeded (" + number_to_text(gas_limit) + ")" + minivm_location_suffix(vm)
+        );
         return false;
     }
 
@@ -663,6 +702,51 @@ fn minivm_step_once(vm) {
             list_pop_back(stack);
         }
         map_set(frame, "pc", pc);
+    } else if op == OP_ADD_ASSIGN_LOCAL {
+        slot := list_get(code, pc);
+        kidx := list_get(code, pc + 1);
+        pc = pc + 2;
+        list_set(locals, slot, list_get(locals, slot) + map_get(list_get(consts, kidx), "value"));
+        map_set(frame, "pc", pc);
+    } else if op == OP_ADD_LOCAL_CONST {
+        slot := list_get(code, pc);
+        kidx := list_get(code, pc + 1);
+        pc = pc + 2;
+        list_push_back(stack, list_get(locals, slot) + map_get(list_get(consts, kidx), "value"));
+        map_set(frame, "pc", pc);
+    } else if op == OP_LT_LOCAL_CONST_JF {
+        slot := list_get(code, pc);
+        kidx := list_get(code, pc + 1);
+        target := list_get(code, pc + 2);
+        pc = pc + 3;
+        if !(list_get(locals, slot) < map_get(list_get(consts, kidx), "value")) {
+            pc = target;
+        }
+        map_set(frame, "pc", pc);
+    } else if op == OP_LT_LOCAL_LOCAL_JF {
+        sa := list_get(code, pc);
+        sb := list_get(code, pc + 1);
+        target := list_get(code, pc + 2);
+        pc = pc + 3;
+        if !(list_get(locals, sa) < list_get(locals, sb)) {
+            pc = target;
+        }
+        map_set(frame, "pc", pc);
+    } else if op == OP_CALL_HOST_POP {
+        target := list_get(code, pc);
+        argc := list_get(code, pc + 1);
+        pc = pc + 2;
+        map_set(frame, "pc", pc);
+        argv := list_new();
+        k := 0;
+        while k < argc {
+            list_push_front(argv, list_pop_back(stack));
+            k = k + 1;
+        }
+        hres := minivm_call_host_safe(vm, list_get(hosts, target), argv);
+        if map_get(hres, "ok") != true {
+            return minivm_fail(vm, map_get(hres, "error"));
+        }
     } else {
         return minivm_fail(vm, "MiniVM: unknown opcode " + number_to_text(op));
     }
