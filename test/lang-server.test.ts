@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { test } from 'node:test';
 import { join } from 'node:path';
@@ -193,7 +194,7 @@ test('reports unknown requests and ignores unknown notifications', async () => {
     client.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
     await client.next();
     client.send({ jsonrpc: '2.0', method: 'textDocument/didSave', params: {} });
-    client.send({ jsonrpc: '2.0', id: 2, method: 'textDocument/references', params: {} });
+    client.send({ jsonrpc: '2.0', id: 2, method: 'textDocument/rename', params: {} });
     const error = await client.next();
     assert.equal(error.id, 2);
     assert.equal(error.error?.code, -32601);
@@ -397,4 +398,109 @@ test('publishes multiple diagnostics (warnings and errors) in one in-process pas
     assert.equal(diags[2]?.severity, 1);
     assert.equal(diags[2]?.message, '! needs a boolean');
   });
+});
+
+test('Stage S7: multi-file cross-definition, unsaved cross-buffer hover, import jump, documentSymbol, and references', async () => {
+  const proj = mkdtempSync(join(tmpdir(), 'mini-lsp-s7-'));
+  try {
+    mkdirSync(join(proj, 'src', 'lib'), { recursive: true });
+    writeFileSync(
+      join(proj, 'mini.json'),
+      JSON.stringify({ name: 'lsp-demo', entry: 'src/main.mini', libs: ['src/lib'], target: 'js' }),
+      'utf8'
+    );
+    const greetPath = join(proj, 'src', 'lib', 'greet.mini');
+    const mainPath = join(proj, 'src', 'main.mini');
+    const greetText = '/// Original greeting doc.\nfn greet_message(who) {\n    return "Hi " + who;\n}\n';
+    const mainText = 'import "greet";\n\nanswer := greet_message("mini");\n';
+    writeFileSync(greetPath, greetText, 'utf8');
+    writeFileSync(mainPath, mainText, 'utf8');
+
+    const rootUri = `file://${proj}`;
+    const greetUri = `file://${greetPath}`;
+    const mainUri = `file://${mainPath}`;
+
+    await session(async client => {
+      client.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { rootUri } });
+      const init = await client.next();
+      assert.equal(init.result.capabilities.documentSymbolProvider, true);
+      assert.equal(init.result.capabilities.referencesProvider, true);
+
+      client.send(open(mainUri, mainText, 1));
+      const diag1 = await client.next();
+      assert.equal(diag1.method, 'textDocument/publishDiagnostics');
+      assert.equal(diag1.params.diagnostics.length, 0);
+
+      client.send({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'textDocument/definition',
+        params: { textDocument: { uri: mainUri }, position: { line: 2, character: 12 } },
+      });
+      const defRes = await client.next();
+      assert.equal(defRes.result.uri, greetUri);
+      assert.equal(defRes.result.range.start.line, 1);
+
+      client.send({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'textDocument/definition',
+        params: { textDocument: { uri: mainUri }, position: { line: 0, character: 9 } },
+      });
+      const impRes = await client.next();
+      assert.equal(impRes.result.uri, greetUri);
+      assert.equal(impRes.result.range.start.line, 0);
+
+      client.send({
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'textDocument/hover',
+        params: { textDocument: { uri: mainUri }, position: { line: 2, character: 12 } },
+      });
+      const hover1 = await client.next();
+      assert.match(hover1.result.contents.value, /Original greeting doc\./);
+
+      const updatedGreet = '/// Live unsaved doc update!\nfn greet_message(who) {\n    return "Hello " + who;\n}\n';
+      client.send(open(greetUri, updatedGreet, 1));
+      await client.next();
+
+      client.send({
+        jsonrpc: '2.0',
+        id: 5,
+        method: 'textDocument/hover',
+        params: { textDocument: { uri: mainUri }, position: { line: 2, character: 12 } },
+      });
+      const hover2 = await client.next();
+      assert.match(hover2.result.contents.value, /Live unsaved doc update!/);
+
+      client.send({
+        jsonrpc: '2.0',
+        id: 6,
+        method: 'textDocument/documentSymbol',
+        params: { textDocument: { uri: greetUri } },
+      });
+      const syms = await client.next();
+      assert.equal(syms.result.length, 1);
+      assert.equal(syms.result[0].name, 'greet_message');
+      assert.equal(syms.result[0].kind, 12);
+
+      client.send({
+        jsonrpc: '2.0',
+        id: 7,
+        method: 'textDocument/references',
+        params: { textDocument: { uri: mainUri }, position: { line: 2, character: 12 } },
+      });
+      const refs = await client.next();
+      const refUris = refs.result.map((r: { uri: string }) => r.uri);
+      assert.ok(refUris.includes(greetUri), 'expected reference in greet.mini');
+      assert.ok(refUris.includes(mainUri), 'expected reference in main.mini');
+
+      client.send({ jsonrpc: '2.0', id: 8, method: 'shutdown' });
+      await client.next();
+      client.send({ jsonrpc: '2.0', method: 'exit' });
+      assert.equal(await client.close(), 0);
+    });
+  } finally {
+    rmSync(proj, { recursive: true, force: true });
+  }
 });
