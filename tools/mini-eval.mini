@@ -4,7 +4,9 @@
 import "core/io";
 import "core/list";
 import "core/map";
+import "core/number";
 import "core/process";
+import "core/text";
 import "util/path";
 import "compiler/diagnostic";
 import "compiler/modules";
@@ -12,6 +14,22 @@ import "compiler/check";
 import "compiler/lower";
 import "compiler/bytecode";
 import "compiler/vm";
+
+/// Return true if raw is a non-empty unsigned decimal integer string.
+fn eval_is_uint(raw) {
+    n := text_length(raw);
+    if n == 0 {
+        return false;
+    }
+    i := 0;
+    while i < n {
+        if text_find("0123456789", text_get(raw, i)) < 0 {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
 
 /// Return the standard library root directory.
 fn eval_libs_root() {
@@ -23,16 +41,36 @@ fn eval_libs_root() {
 
 /// Evaluate a Mini source file in-process via MiniVM.
 fn main(args) {
-    if list_length(args) < 1 {
-        io_write_error("usage: mini-eval SOURCE.mini [ARGS...]\n");
-        process_exit(1);
-    }
-    source := list_get(args, 0);
+    gas := -1;
+    source := "";
     prog_args := list_new();
-    i := 1;
+    i := 0;
     while i < list_length(args) {
-        list_push_back(prog_args, list_get(args, i));
+        arg := list_get(args, i);
+        if source == "" && arg == "--gas" {
+            if i + 1 >= list_length(args) || !eval_is_uint(list_get(args, i + 1)) {
+                io_write_error("mini-eval: --gas requires a non-negative integer\n");
+                process_exit(2);
+            }
+            gas = number_from_text(list_get(args, i + 1));
+            i = i + 1;
+        } else if source == "" && text_starts_with(arg, "--gas=") {
+            raw := text_slice(arg, 6, text_length(arg));
+            if !eval_is_uint(raw) {
+                io_write_error("mini-eval: --gas requires a non-negative integer\n");
+                process_exit(2);
+            }
+            gas = number_from_text(raw);
+        } else if source == "" {
+            source = arg;
+        } else {
+            list_push_back(prog_args, arg);
+        }
         i = i + 1;
+    }
+    if source == "" {
+        io_write_error("usage: mini-eval [--gas N] SOURCE.mini [ARGS...]\n");
+        process_exit(1);
     }
     opts := map_new();
     map_set(opts, "read_disk", true);
@@ -61,7 +99,13 @@ fn main(args) {
     map_set(lower_opts, "reference", false);
     mir_prog := lower_program(checked_val, lower_opts);
     code_mod := minicode_compile(mir_prog);
-    minivm_run(code_mod, prog_args);
+    vm_opts := map_new();
+    map_set(vm_opts, "gas", gas);
+    res := minivm_run_with_options(code_mod, prog_args, vm_opts);
+    if map_get(res, "ok") != true {
+        io_write_error("mini-eval: " + map_get(res, "error") + "\n");
+        process_exit(1);
+    }
     return 0;
 }
 

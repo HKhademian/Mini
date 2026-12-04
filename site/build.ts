@@ -442,6 +442,22 @@ function buildBrowserFormatter(): string {
         + "\nexport { format_source };\n";
 }
 
+/// Return the generated MiniVM runtime as a browser module for live bytecode stepping.
+function buildBrowserVm(): string {
+    const path = join(root, "dist", "minivm.js");
+    if (!existsSync(path)) {
+        throw new Error("dist/minivm.js is missing; run ./bin/bootstrap first");
+    }
+    const source = readFileSync(path, "utf8");
+    if (!source.includes("    main(process.argv.slice(2));\n") || !source.includes("function minivm_init(")) {
+        throw new Error("minivm entry shape changed; update the playground build");
+    }
+    return source
+        .replace("    main(process.argv.slice(2));\n", "")
+        .replace('from "node:fs"', `from "./shim.js?rev=${sourceCommit}"`)
+        + "\nexport { minicode_decode, minivm_init, minivm_step, minivm_run_budgeted, minivm_snapshot };\n";
+}
+
 /// Return the generated compiler as a browser module.
 function buildBrowserCompiler(): string {
     return browserCompilerSource()
@@ -642,6 +658,15 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
             <button id="mode-c" type="button" data-mode="c" aria-pressed="false">C11 (.c + .h)</button>
             <button id="mode-mir" type="button" data-mode="mir" aria-pressed="false">MiniIR</button>
             <button id="mode-minicode" type="button" data-mode="minicode" aria-pressed="false">MiniCode</button>
+          </div>
+          <div id="vm-stepper" class="vm-stepper" hidden>
+            <div class="vm-stepper-controls">
+              <button id="vm-init" type="button">Reset VM</button>
+              <button id="vm-step" type="button">Step</button>
+              <button id="vm-continue" type="button">Continue</button>
+              <label class="vm-gas-label" for="vm-gas">Gas <input id="vm-gas" type="number" min="1" value="10000" aria-label="MiniVM gas budget"></label>
+            </div>
+            <pre id="vm-state" class="vm-state">Click Step or Continue to execute MiniCode live on MiniVM.</pre>
           </div>
           <pre id="code"></pre>
         </div>
@@ -917,6 +942,75 @@ function renderPlayground(data: readonly PlaygroundSample[]): string {
       } else if (mode === "minicode") {
         code.textContent = latestCode.minicode || "";
       }
+      if (vmStepper) {
+        vmStepper.hidden = mode !== "minicode";
+      }
+    }
+
+    // Live MiniVM bytecode stepper inside the MiniCode inspector tab
+    const vmStepper = document.getElementById("vm-stepper");
+    const vmInitButton = document.getElementById("vm-init");
+    const vmStepButton = document.getElementById("vm-step");
+    const vmContinueButton = document.getElementById("vm-continue");
+    const vmGasInput = document.getElementById("vm-gas");
+    const vmStateEl = document.getElementById("vm-state");
+    let vmWorker = null;
+    let vmReady = false;
+    function ensureVmWorker() {
+      if (vmWorker) return vmWorker;
+      vmWorker = new Worker("./worker.js?rev=${sourceCommit}", { type: "module" });
+      vmWorker.onmessage = function (event) {
+        const d = event.data;
+        if (!d || d.action !== "vm_state") return;
+        if (!d.ok) {
+          vmStateEl.textContent = "MiniVM error: " + (d.error || "unknown error");
+          return;
+        }
+        const snap = d.snapshot || {};
+        vmReady = snap.status === "running" || snap.status === "paused";
+        const stackText = JSON.stringify(snap.stack || []);
+        const localsText = JSON.stringify(snap.locals || []);
+        const lines = [
+          "status=" + snap.status + "  steps=" + snap.steps + "  gas_left=" + snap.gas_left + "  depth=" + snap.depth,
+          "frame=" + (snap.fn_name || "(none)") + "  pc=" + snap.pc + "  next=" + (snap.op_name || "HALT"),
+          "stack=" + stackText + "  locals=" + localsText,
+        ];
+        if (d.output) lines.push("stdout=" + JSON.stringify(d.output));
+        if (snap.error) lines.push("error=" + snap.error);
+        vmStateEl.textContent = lines.join("\\n");
+      };
+      return vmWorker;
+    }
+    function readVmGas() {
+      const n = Number(vmGasInput ? vmGasInput.value : 10000);
+      return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 10000;
+    }
+    if (vmInitButton) {
+      vmInitButton.addEventListener("click", function () {
+        const w = ensureVmWorker();
+        vmReady = false;
+        w.postMessage({ action: "vm_init", source: source.value, gas: readVmGas() });
+      });
+    }
+    if (vmStepButton) {
+      vmStepButton.addEventListener("click", function () {
+        const w = ensureVmWorker();
+        if (!vmReady) {
+          w.postMessage({ action: "vm_init", source: source.value, gas: readVmGas(), autoStep: true });
+        } else {
+          w.postMessage({ action: "vm_step" });
+        }
+      });
+    }
+    if (vmContinueButton) {
+      vmContinueButton.addEventListener("click", function () {
+        const w = ensureVmWorker();
+        if (!vmReady) {
+          w.postMessage({ action: "vm_init", source: source.value, gas: readVmGas(), autoContinue: true });
+        } else {
+          w.postMessage({ action: "vm_continue", gas: readVmGas() });
+        }
+      });
     }
 
     // Hover info via in-process check_hover_at (debounced on cursor move)
@@ -2043,6 +2137,7 @@ function main(): void {
     mkdirSync(playground, { recursive: true });
     writeFileSync(join(playground, "compiler.js"), buildBrowserCompiler());
     writeFileSync(join(playground, "format.js"), buildBrowserFormatter());
+    writeFileSync(join(playground, "vm.js"), buildBrowserVm());
     writeFileSync(join(playground, "imports.js"), buildBrowserImports());
     writeFileSync(join(playground, "snippets.json"), JSON.stringify(snippetsManifest) + "\n");
     writeFileSync(join(playground, "index.html"), renderPlayground(loadPlaygroundSamples()));

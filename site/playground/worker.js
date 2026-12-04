@@ -73,6 +73,8 @@ function processStub() {
 }
 
 let compiler = null;
+let vmModule = null;
+let activeVm = null;
 
 /// Load the compiler once with the process stub in place.
 function loadCompiler() {
@@ -84,6 +86,15 @@ function loadCompiler() {
     });
   }
   return compiler;
+}
+
+/// Lazily load the standalone MiniVM module for live bytecode stepping.
+function loadVm() {
+  if (vmModule === null) {
+    globalThis.process = processStub();
+    vmModule = import("./vm.js?rev=" + buildRevision);
+  }
+  return vmModule;
 }
 
 /// Compile one variant using the in-memory VFS pipeline and return runnable, inspector artifacts, and structured diagnostics.
@@ -322,6 +333,62 @@ self.onmessage = async (event) => {
     }
     if (data && data.action === "stop") {
       globalThis.__miniPlay = null;
+      return;
+    }
+    if (data && (data.action === "vm_init" || data.action === "vm_step" || data.action === "vm_continue" || data.action === "vm_reset")) {
+      if (data.action === "vm_reset") {
+        activeVm = null;
+        self.postMessage({ action: "vm_state", ok: true, snapshot: { status: "halted", steps: 0, gas_left: -1, depth: 0, fn_name: "", pc: 0, op_name: "HALT", stack: [], locals: [] }, output: "" });
+        return;
+      }
+      const vmApi = await loadVm();
+      if (data.action === "vm_init") {
+        const comp = await loadCompiler();
+        const vfs = Object.assign(Object.create(null), globalThis.__miniFiles ?? {}, {
+          "playground.mini": String(data.source || ""),
+        });
+        const loaded = comp.modules_load("playground.mini", vfs, {
+          read_disk: false,
+          libs_root: "libs",
+          display_name: "playground.mini",
+        });
+        const allDiags = Array.isArray(loaded.diagnostics) ? loaded.diagnostics.slice() : [];
+        let checkedVal = null;
+        if (loaded.ok) {
+          const checked = comp.check_program(loaded.program, { warn: false });
+          checkedVal = checked.checked;
+          if (Array.isArray(checked.diagnostics)) {
+            for (const d of checked.diagnostics) allDiags.push(d);
+          }
+        }
+        if (comp.diag_has_errors(allDiags) || !checkedVal) {
+          self.postMessage({ action: "vm_state", ok: false, error: comp.diag_format_all(allDiags) });
+          return;
+        }
+        const mirFull = comp.lower_program(checkedVal, { reference: false });
+        const codeMod = comp.minicode_compile(mirFull);
+        globalThis.__miniOutput = "";
+        globalThis.__miniRuntimeError = "";
+        globalThis.__miniStdin = "";
+        const gas = typeof data.gas === "number" ? data.gas : 10000;
+        activeVm = vmApi.minivm_init(codeMod, [], { gas, trap_errors: true });
+        let snap = vmApi.minivm_snapshot(activeVm);
+        if (data.autoStep === true) {
+          snap = vmApi.minivm_step(activeVm);
+        } else if (data.autoContinue === true) {
+          snap = vmApi.minivm_run_budgeted(activeVm, gas, null);
+        }
+        self.postMessage({ action: "vm_state", ok: true, snapshot: snap, output: globalThis.__miniOutput, stderr: globalThis.__miniRuntimeError });
+        return;
+      }
+      if (!activeVm) {
+        self.postMessage({ action: "vm_state", ok: false, error: "No active MiniVM session; click Reset VM first." });
+        return;
+      }
+      const snap = data.action === "vm_step"
+        ? vmApi.minivm_step(activeVm)
+        : vmApi.minivm_run_budgeted(activeVm, typeof data.gas === "number" ? data.gas : 10000, null);
+      self.postMessage({ action: "vm_state", ok: true, snapshot: snap, output: globalThis.__miniOutput, stderr: globalThis.__miniRuntimeError });
       return;
     }
     if (!data || typeof data.source !== "string") return;

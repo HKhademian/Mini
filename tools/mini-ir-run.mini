@@ -5,14 +5,61 @@
 import "core/io";
 import "core/list";
 import "core/map";
+import "core/number";
 import "core/process";
+import "core/text";
 import "util/result";
 import "compiler/mir";
 import "compiler/bytecode";
 import "compiler/vm";
 
+/// Return true if raw is a non-empty unsigned decimal integer string.
+fn ir_run_is_uint(raw) {
+    n := text_length(raw);
+    if n == 0 {
+        return false;
+    }
+    i := 0;
+    while i < n {
+        if text_find("0123456789", text_get(raw, i)) < 0 {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
 /// Read MiniIR JSON from stdin, compile to MiniCode, and execute on MiniVM.
 fn main(args) {
+    gas := -1;
+    prog_args := list_new();
+    i := 0;
+    parsing_flags := true;
+    while i < list_length(args) {
+        arg := list_get(args, i);
+        if parsing_flags && arg == "--" {
+            parsing_flags = false;
+        } else if parsing_flags && arg == "--gas" {
+            if i + 1 >= list_length(args) || !ir_run_is_uint(list_get(args, i + 1)) {
+                io_write_error("mini-ir-run: --gas requires a non-negative integer\n");
+                process_exit(2);
+            }
+            gas = number_from_text(list_get(args, i + 1));
+            i = i + 1;
+        } else if parsing_flags && text_starts_with(arg, "--gas=") {
+            raw := text_slice(arg, 6, text_length(arg));
+            if !ir_run_is_uint(raw) {
+                io_write_error("mini-ir-run: --gas requires a non-negative integer\n");
+                process_exit(2);
+            }
+            gas = number_from_text(raw);
+        } else {
+            parsing_flags = false;
+            list_push_back(prog_args, arg);
+        }
+        i = i + 1;
+    }
+
     raw := io_read_all();
     parsed := mir_deserialize(raw);
     if map_get(parsed, "ok") != true {
@@ -21,7 +68,13 @@ fn main(args) {
     }
     mir_prog := map_get(parsed, "program");
     code_mod := minicode_compile(mir_prog);
-    minivm_run(code_mod, args);
+    vm_opts := map_new();
+    map_set(vm_opts, "gas", gas);
+    res := minivm_run_with_options(code_mod, prog_args, vm_opts);
+    if map_get(res, "ok") != true {
+        io_write_error("mini-ir-run: " + map_get(res, "error") + "\n");
+        process_exit(1);
+    }
     return 0;
 }
 
