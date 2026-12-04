@@ -3053,6 +3053,19 @@ function mini_compiler_type_mir__set_inline_hint(fn_rec = 0, flag = 0) {
     }
     return fn_rec;
 }
+function is_exported(fn_rec = 0) {
+    let $sc1$1 = false;
+    if ($mini_bool(map_has(fn_rec, "exported"))) {
+        $sc1$1 = (map_get(fn_rec, "exported") === true);
+    }
+    return $sc1$1;
+}
+function set_exported(fn_rec = 0, flag = 0) {
+    if ($mini_bool(flag)) {
+        map_set(fn_rec, "exported", true);
+    }
+    return fn_rec;
+}
 function emit_js_operator(op = 0) {
     if ((op === "==")) {
         return "===";
@@ -4450,23 +4463,23 @@ function build_play_mod_hooks() {
     map_set(m, "extra/audio::tone_drain", "audio_tone_drain");
     return m;
 }
-function mark_extra_roots(reach = 0, modules_map = 0, entry_module = 0, all_decls = 0, functions_by_key = 0, export_fns = 0, keep_all = 0, play_hook_set = 0, play_mod_hooks = 0) {
+function mark_extra_roots(reach = 0, modules_map = 0, entry_module = 0, all_decls = 0, functions_by_key = 0, export_fns = 0, keep_all = 0, play_hook_set = 0, play_mod_hooks = 0, exported_qkeys = 0) {
     let entry_rec = map_get(modules_map, entry_module);
-    let $sc10$10 = false;
+    let $sc11$11 = false;
     if ((entry_rec !== 0)) {
-        $sc10$10 = (value_kind(entry_rec) === "map");
+        $sc11$11 = (value_kind(entry_rec) === "map");
     }
-    if ($sc10$10) {
+    if ($sc11$11) {
         let entry_body = map_get(map_get(entry_rec, "ast"), "body");
         let entry_has_exec = false;
         let e_i = 0;
         while ((e_i < (entry_body).length)) {
             let ekind = map_get(list_get(entry_body, e_i), "node_kind");
-            let $sc15$15 = false;
+            let $sc16$16 = false;
             if ((ekind !== "Function")) {
-                $sc15$15 = (ekind !== "Import");
+                $sc16$16 = (ekind !== "Import");
             }
-            if ($sc15$15) {
+            if ($sc16$16) {
                 entry_has_exec = true;
             }
             e_i = (e_i + 1);
@@ -4475,10 +4488,12 @@ function mark_extra_roots(reach = 0, modules_map = 0, entry_module = 0, all_decl
             e_i = 0;
             while ((e_i < (entry_body).length)) {
                 let estmt = list_get(entry_body, e_i);
-                let $t17$17 = map_get(estmt, "node_kind");
-                if (($t17$17 === "Function")) {
-                    let $t18$18 = (entry_module + "::");
-                    lower_mark_function_key(reach, ($t18$18 + map_get(estmt, "name")));
+                let $t18$18 = map_get(estmt, "node_kind");
+                if (($t18$18 === "Function")) {
+                    let $t19$19 = (entry_module + "::");
+                    let eqk = ($t19$19 + map_get(estmt, "name"));
+                    lower_mark_function_key(reach, eqk);
+                    map_set(exported_qkeys, eqk, true);
                 }
                 e_i = (e_i + 1);
             }
@@ -4490,18 +4505,22 @@ function mark_extra_roots(reach = 0, modules_map = 0, entry_module = 0, all_decl
         let ef_name = list_get(export_fns, ef_i);
         map_set(export_set, ef_name, true);
         if ($mini_bool(map_has(functions_by_key, ((entry_module + "::") + ef_name)))) {
-            lower_mark_function_key(reach, ((entry_module + "::") + ef_name));
+            let eqk$24 = ((entry_module + "::") + ef_name);
+            lower_mark_function_key(reach, eqk$24);
+            map_set(exported_qkeys, eqk$24, true);
         } else {
             let d_ef = 0;
             while ((d_ef < (all_decls).length)) {
                 let decl_ef = list_get(all_decls, d_ef);
-                let $t24$24 = map_get(decl_ef, "kind");
-                let $sc25$25 = false;
-                if (($t24$24 === "function")) {
-                    $sc25$25 = (map_get(decl_ef, "name") === ef_name);
+                let $t27$27 = map_get(decl_ef, "kind");
+                let $sc28$28 = false;
+                if (($t27$27 === "function")) {
+                    $sc28$28 = (map_get(decl_ef, "name") === ef_name);
                 }
-                if ($sc25$25) {
-                    lower_mark_function_key(reach, map_get(decl_ef, "qkey"));
+                if ($sc28$28) {
+                    let dqk = map_get(decl_ef, "qkey");
+                    lower_mark_function_key(reach, dqk);
+                    map_set(exported_qkeys, dqk, true);
                 }
                 d_ef = (d_ef + 1);
             }
@@ -4511,22 +4530,27 @@ function mark_extra_roots(reach = 0, modules_map = 0, entry_module = 0, all_decl
     let d_i = 0;
     while ((d_i < (all_decls).length)) {
         let d = list_get(all_decls, d_i);
-        let $t28$28 = map_get(d, "kind");
-        if (($t28$28 === "function")) {
+        let $t32$32 = map_get(d, "kind");
+        if (($t32$32 === "function")) {
             let d_name = map_get(d, "name");
             let lkey = ((map_get(d, "logical_module") + "::") + d_name);
-            let $sc31$31 = true;
+            let $sc35$35 = true;
+            if ($mini_bool(map_has(play_mod_hooks, lkey))) {
+            } else {
+                $sc35$35 = $mini_bool(map_has(play_hook_set, d_name));
+            }
+            let is_hook = $sc35$35;
+            let $sc37$37 = true;
             if ($mini_bool(keep_all)) {
             } else {
-                $sc31$31 = $mini_bool(map_has(play_mod_hooks, lkey));
+                $sc37$37 = is_hook;
             }
-            let $sc32$32 = true;
-            if ($sc31$31) {
-            } else {
-                $sc32$32 = $mini_bool(map_has(play_hook_set, d_name));
-            }
-            if ($sc32$32) {
-                lower_mark_function_key(reach, map_get(d, "qkey"));
+            if ($sc37$37) {
+                let dqk$38 = map_get(d, "qkey");
+                lower_mark_function_key(reach, dqk$38);
+                if (is_hook) {
+                    map_set(exported_qkeys, dqk$38, true);
+                }
             }
         }
         d_i = (d_i + 1);
@@ -4859,29 +4883,34 @@ function lower_program(checked = 0, options = 0) {
     }
     let play_hook_set = build_play_hook_set();
     let play_mod_hooks = build_play_mod_hooks();
-    let export_set = mark_extra_roots(reach, modules_map, entry_module, all_decls, functions_by_key, export_fns, keep_all, play_hook_set, play_mod_hooks);
+    let exported_qkeys = map_new();
+    let export_set = mark_extra_roots(reach, modules_map, entry_module, all_decls, functions_by_key, export_fns, keep_all, play_hook_set, play_mod_hooks, exported_qkeys);
     let mangle_keys = build_module_mangle_keys(order, modules_map, entry_module);
     let fn_mir_names = assign_mir_fn_names(all_decls, entry_module, export_set, play_hook_set, play_mod_hooks, mangle_keys);
     let ginfo = collect_reachable_globals(order, modules_map, entry_module, keep_all, map_get(reach, "used_globals"), mangle_keys);
-    let $t33$33 = map_get(ginfo, "globals");
-    let $t34$34 = map_get(ginfo, "global_ids");
-    let ctx = new_lower_ctx(functions_by_key, fn_mir_names, $t33$33, $t34$34, map_get(ginfo, "global_ids_by_key"), reference_mode, host_overrides);
+    let $t34$34 = map_get(ginfo, "globals");
+    let $t35$35 = map_get(ginfo, "global_ids");
+    let ctx = new_lower_ctx(functions_by_key, fn_mir_names, $t34$34, $t35$35, map_get(ginfo, "global_ids_by_key"), reference_mode, host_overrides);
     let mir_functions = list_new();
     let reachable_map = map_get(reach, "reachable");
     let emitted_fns = map_new();
     let d_i = 0;
     while ((d_i < (all_decls).length)) {
         let decl = list_get(all_decls, d_i);
-        let $t41$41 = map_get(decl, "kind");
-        if (($t41$41 === "function")) {
+        let $t42$42 = map_get(decl, "kind");
+        if (($t42$42 === "function")) {
             let qkey = map_get(decl, "qkey");
-            let $sc43$43 = false;
+            let $sc44$44 = false;
             if ($mini_bool(map_has(reachable_map, qkey))) {
-                $sc43$43 = (!$mini_bool(map_has(emitted_fns, qkey)));
+                $sc44$44 = (!$mini_bool(map_has(emitted_fns, qkey)));
             }
-            if ($sc43$43) {
+            if ($sc44$44) {
                 map_set(emitted_fns, qkey, true);
-                push_back(mir_functions, lower_function(ctx, map_get(functions_by_key, qkey)));
+                let mf = lower_function(ctx, map_get(functions_by_key, qkey));
+                if ($mini_bool(map_has(exported_qkeys, qkey))) {
+                    set_exported(mf, true);
+                }
+                push_back(mir_functions, mf);
             }
         }
         d_i = (d_i + 1);
@@ -4889,19 +4918,19 @@ function lower_program(checked = 0, options = 0) {
     let init_order = list_new();
     m = 0;
     while ((m < (order).length)) {
-        let canonical$45 = list_get(order, m);
-        let init_fn = lower_module_init(ctx, canonical$45, map_get(modules_map, canonical$45), m);
+        let canonical$47 = list_get(order, m);
+        let init_fn = lower_module_init(ctx, canonical$47, map_get(modules_map, canonical$47), m);
         if ((init_fn !== 0)) {
             push_back(mir_functions, init_fn);
             push_back(init_order, map_get(init_fn, "name"));
         }
         m = (m + 1);
     }
-    let $t47$47 = "0.1.0-alpha.1";
-    let $t48$48 = map_get(program, "main_source");
-    let $t49$49 = map_get(program, "has_shebang");
-    let $t50$50 = map_get(ginfo, "globals");
-    return mini_compiler_type_mir__new_program($t47$47, $t48$48, $t49$49, $t50$50, mir_functions, init_order, map_get(reach, "host_calls"));
+    let $t49$49 = "0.1.0-alpha.1";
+    let $t50$50 = map_get(program, "main_source");
+    let $t51$51 = map_get(program, "has_shebang");
+    let $t52$52 = map_get(ginfo, "globals");
+    return mini_compiler_type_mir__new_program($t49$49, $t50$50, $t51$51, $t52$52, mir_functions, init_order, map_get(reach, "host_calls"));
 }
 function mini_compiler_type_lexer__new_state(source = 0, source_name = 0, lines = 0) {
     let state = map_new();
@@ -6975,6 +7004,7 @@ function opt_fold_const_globals(program = 0, stats = 0) {
             let $t28$28 = map_get(f, "captures_args");
             let nf = new_function($t21$21, $t22$22, $t23$23, $t24$24, $t25$25, $t26$26, $t27$27, $t28$28, map_get(f, "is_init"), new_body);
             mini_compiler_type_mir__set_inline_hint(nf, mini_compiler_type_mir__is_inline_hint(f));
+            set_exported(nf, is_exported(f));
             push_back(new_fns, nf);
         }
         fi = (fi + 1);
@@ -7680,6 +7710,7 @@ function opt_inline_calls(program = 0, stats = 0) {
         let $t15$15 = map_get(f, "captures_args");
         let nf = new_function($t9$9, $t10$10, $t11$11, $t12$12, $t13$13, $t14$14, local_names, $t15$15, map_get(f, "is_init"), new_body);
         mini_compiler_type_mir__set_inline_hint(nf, mini_compiler_type_mir__is_inline_hint(f));
+        set_exported(nf, is_exported(f));
         push_back(new_fns, nf);
         i = (i + 1);
     }
@@ -7712,6 +7743,14 @@ function opt_prune_dead_functions(program = 0, keep_all = 0, export_fns = 0) {
         push_back(queue, list_get(inits, i));
         i = (i + 1);
     }
+    i = 0;
+    while ((i < (fns).length)) {
+        let f$11 = list_get(fns, i);
+        if (is_exported(f$11)) {
+            push_back(queue, map_get(f$11, "name"));
+        }
+        i = (i + 1);
+    }
     if ((value_kind(export_fns) === "list")) {
         i = 0;
         while ((i < (export_fns).length)) {
@@ -7741,18 +7780,18 @@ function opt_prune_dead_functions(program = 0, keep_all = 0, export_fns = 0) {
     let kept_fns = list_new();
     i = 0;
     while ((i < (fns).length)) {
-        let f$17 = list_get(fns, i);
-        if ($mini_bool(map_has(reachable, map_get(f$17, "name")))) {
-            push_back(kept_fns, f$17);
+        let f$18 = list_get(fns, i);
+        if ($mini_bool(map_has(reachable, map_get(f$18, "name")))) {
+            push_back(kept_fns, f$18);
         }
         i = (i + 1);
     }
-    let $t18$18 = map_get(program, "schema_version");
-    let $t19$19 = map_get(program, "main_source");
-    let $t20$20 = map_get(program, "has_shebang");
-    let $t21$21 = map_get(program, "globals");
-    let $t22$22 = map_get(program, "init_order");
-    return mini_compiler_type_mir__new_program($t18$18, $t19$19, $t20$20, $t21$21, kept_fns, $t22$22, map_get(program, "host_calls"));
+    let $t19$19 = map_get(program, "schema_version");
+    let $t20$20 = map_get(program, "main_source");
+    let $t21$21 = map_get(program, "has_shebang");
+    let $t22$22 = map_get(program, "globals");
+    let $t23$23 = map_get(program, "init_order");
+    return mini_compiler_type_mir__new_program($t19$19, $t20$20, $t21$21, $t22$22, kept_fns, $t23$23, map_get(program, "host_calls"));
 }
 function mini_compiler_opt__copy_line(src = 0, dst = 0) {
     if ($mini_bool(map_has(src, "line"))) {
@@ -8575,6 +8614,7 @@ function opt_functions_once(program = 0, stats = 0) {
         let $t17$17 = map_get(f, "captures_args");
         let nf = new_function($t10$10, $t11$11, $t12$12, $t13$13, $t14$14, $t15$15, $t16$16, $t17$17, map_get(f, "is_init"), new_body);
         mini_compiler_type_mir__set_inline_hint(nf, mini_compiler_type_mir__is_inline_hint(f));
+        set_exported(nf, is_exported(f));
         push_back(new_fns, nf);
         i = (i + 1);
     }

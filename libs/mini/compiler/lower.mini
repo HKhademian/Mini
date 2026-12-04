@@ -755,6 +755,7 @@ fn build_play_mod_hooks() {
 }
 
 /// Mark pure-library entry functions, --export-fn roots, Play hooks, and keep_all roots reachable.
+/// Populates `exported_qkeys` with every externally visible root so later MIR passes never prune them.
 fn mark_extra_roots(
     reach,
     modules_map,
@@ -764,7 +765,8 @@ fn mark_extra_roots(
     export_fns,
     keep_all,
     play_hook_set,
-    play_mod_hooks
+    play_mod_hooks,
+    exported_qkeys
 ) {
     entry_rec := map.get(modules_map, entry_module);
     if entry_rec != 0 && value.is_map(entry_rec) {
@@ -783,7 +785,9 @@ fn mark_extra_roots(
             while e_i < list.length(entry_body) {
                 estmt := list.get(entry_body, e_i);
                 if ast_type.get_kind(estmt) == ast_type.KIND_FUNCTION {
-                    lower_mark_function_key(reach, entry_module + "::" + ast_type.get_name(estmt));
+                    eqk := entry_module + "::" + ast_type.get_name(estmt);
+                    lower_mark_function_key(reach, eqk);
+                    map.set(exported_qkeys, eqk, true);
                 }
                 e_i = e_i + 1;
             }
@@ -795,14 +799,18 @@ fn mark_extra_roots(
         ef_name := list.get(export_fns, ef_i);
         map.set(export_set, ef_name, true);
         if map.has(functions_by_key, entry_module + "::" + ef_name) {
-            lower_mark_function_key(reach, entry_module + "::" + ef_name);
+            eqk := entry_module + "::" + ef_name;
+            lower_mark_function_key(reach, eqk);
+            map.set(exported_qkeys, eqk, true);
         } else {
             d_ef := 0;
             while d_ef < list.length(all_decls) {
                 decl_ef := list.get(all_decls, d_ef);
                 if module_type.get_decl_kind(decl_ef) == symbols.DECL_FUNCTION
                     && module_type.get_decl_name(decl_ef) == ef_name {
-                    lower_mark_function_key(reach, module_type.get_decl_qkey(decl_ef));
+                    dqk := module_type.get_decl_qkey(decl_ef);
+                    lower_mark_function_key(reach, dqk);
+                    map.set(exported_qkeys, dqk, true);
                 }
                 d_ef = d_ef + 1;
             }
@@ -815,8 +823,13 @@ fn mark_extra_roots(
         if module_type.get_decl_kind(d) == symbols.DECL_FUNCTION {
             d_name := module_type.get_decl_name(d);
             lkey := module_type.get_decl_logical_module(d) + "::" + d_name;
-            if keep_all || map.has(play_mod_hooks, lkey) || map.has(play_hook_set, d_name) {
-                lower_mark_function_key(reach, module_type.get_decl_qkey(d));
+            is_hook := map.has(play_mod_hooks, lkey) || map.has(play_hook_set, d_name);
+            if keep_all || is_hook {
+                dqk := module_type.get_decl_qkey(d);
+                lower_mark_function_key(reach, dqk);
+                if is_hook {
+                    map.set(exported_qkeys, dqk, true);
+                }
             }
         }
         d_i = d_i + 1;
@@ -1116,6 +1129,7 @@ fn lower_program(checked, options) {
 
     play_hook_set := build_play_hook_set();
     play_mod_hooks := build_play_mod_hooks();
+    exported_qkeys := map.new();
     export_set := mark_extra_roots(
         reach,
         modules_map,
@@ -1125,7 +1139,8 @@ fn lower_program(checked, options) {
         export_fns,
         keep_all,
         play_hook_set,
-        play_mod_hooks
+        play_mod_hooks,
+        exported_qkeys
     );
     mangle_keys := build_module_mangle_keys(order, modules_map, entry_module);
     fn_mir_names := assign_mir_fn_names(
@@ -1165,7 +1180,11 @@ fn lower_program(checked, options) {
             qkey := module_type.get_decl_qkey(decl);
             if map.has(reachable_map, qkey) && !map.has(emitted_fns, qkey) {
                 map.set(emitted_fns, qkey, true);
-                list.push_back(mir_functions, lower_function(ctx, map.get(functions_by_key, qkey)));
+                mf := lower_function(ctx, map.get(functions_by_key, qkey));
+                if map.has(exported_qkeys, qkey) {
+                    mir_type.set_exported(mf, true);
+                }
+                list.push_back(mir_functions, mf);
             }
         }
         d_i = d_i + 1;

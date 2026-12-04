@@ -56,7 +56,7 @@ fn canvas_on_update(dt) {
 }
 ```
 
-`canvas_play(title)` selects play mode and sets its title. Optional
+`canvas.play(title)` selects play mode and sets its title. Optional
 `canvas_on_init()` runs once after the program starts. Optional
 `canvas_on_update(dt)` receives elapsed seconds and produces frames; falling
 through returns zero and continues, while a nonzero result stops animation.
@@ -65,27 +65,26 @@ starting an animation loop. Optional input handlers are
 `canvas_on_key_down(key)`, `canvas_on_key_up(key)`,
 `canvas_on_pointer_move(column, row)`,
 `canvas_on_pointer_down(column, row, button)`, and
-`canvas_on_pointer_up(column, row, button)`. `canvas_draw(width, height, pixels)`
+`canvas_on_pointer_up(column, row, button)`. `canvas.draw(width, height, pixels)`
 stores one row-major frame with `width * height` packed RGB integers from
 `0x000000` to `0xffffff`. The host reads frame dimensions and pixels through
-`canvas_get_width()`, `canvas_get_height()`, and `canvas_get_pixels()`; the pixel
-getter returns the stored list without copying. `canvas_get_title()` returns the
-current title. Each update can call `canvas_draw(...)` again on the same canvas;
-the host uses that frame's current dimensions and pixels. `pixel_board_new`,
-`pixel_board_set`, `pixel_board_get`, and
-`pixel_rgb` help construct boards. The same Mini calls can
-be hosted by other renderers, such as Raylib; each host owns its frame loop and
-drawing.
+`canvas.get_width()`, `canvas.get_height()`, and `canvas.get_pixels()`; the pixel
+getter returns the stored list without copying. `canvas.get_title()` returns the
+current title. Each update can call `canvas.draw(...)` again on the same canvas;
+the host uses that frame's current dimensions and pixels. `board.new`,
+`board.set`, `board.get`, and `board.rgb` help construct boards. The same Mini
+calls can be hosted by other renderers, such as Raylib; each host owns its
+frame loop and drawing.
 
-Import `extra/audio` to request a tone with `audio_tone(frequency, duration_ms,
+Import `extra/audio` to request a tone with `audio.tone(frequency, duration_ms,
 volume_percent)`. Frequency is in hertz (20–20,000), duration is in milliseconds
 (up to 3,000), and volume is a percent (1–100); invalid values are ignored.
-The library queues tone triples for the host, which drains them with `audio_tone_drain()` after
+The library queues tone triples for the host, which drains them with `audio.tone_drain()` after
 each program or event callback. The browser host plays sine tones with a short
 gain fade and unlocks Web Audio on a user gesture.
 
-For a still image, build the pixel list and call `canvas_draw(...)` once at
-top level without declaring `canvas_play`; the playground
+For a still image, build the pixel list and call `canvas.draw(...)` once at
+top level without calling `canvas.play`; the playground
 shows the rendered frame without starting an animation loop.
 
 Opening `dist/site/index.html` from `file://` shows the landing page, but the
