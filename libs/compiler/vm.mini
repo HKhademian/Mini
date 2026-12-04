@@ -3,6 +3,7 @@
 
 import "core/display";
 import "core/hash";
+import "core/host";
 import "core/io";
 import "core/json";
 import "core/list";
@@ -252,8 +253,59 @@ fn minivm_call_host(name, args) {
     if name == "process_panic" {
         return process_panic(minivm_arg(args, 0));
     }
-    process_panic("MiniVM: unknown host function " + name);
+    ext := host_ext_call(name, args);
+    if value_is_map(ext) && map_get(ext, "ok") == true {
+        return map_get(ext, "value");
+    }
+    err_msg := "MiniVM: unknown host function " + name;
+    if value_is_map(ext) && map_has(ext, "error") {
+        err_msg = "MiniVM: " + map_get(ext, "error");
+    }
+    process_panic(err_msg);
     return 0;
+}
+
+/// Dispatch a MiniRT or external host call, returning {ok, value, error} so trap_errors works cleanly.
+fn minivm_call_host_safe(vm, name, args) {
+    out := map_new();
+    if name == "io_write" || name == "io_write_line" || name == "io_write_error" || name == "io_read_all"
+        || name == "io_read_line" || name == "io_read_bytes" || name == "list_new" || name == "list_of"
+        || name == "list_length" || name == "list_get" || name == "list_set" || name == "list_push_back"
+        || name == "list_push_front" || name == "list_pop_back" || name == "list_pop_front"
+        || name == "list_truncate" || name == "list_copy" || name == "list_join" || name == "map_new"
+        || name == "map_of" || name == "map_get" || name == "map_set" || name == "map_has"
+        || name == "map_keys" || name == "map_delete" || name == "map_copy" || name == "map_merge"
+        || name == "text_length" || name == "text_get" || name == "text_slice" || name == "text_find"
+        || name == "text_find_from" || name == "text_split" || name == "text_to_code"
+        || name == "text_from_code" || name == "text_to_bytes" || name == "text_from_bytes"
+        || name == "number_add" || name == "number_sub" || name == "number_mul" || name == "number_div"
+        || name == "number_mod" || name == "number_min" || name == "number_max" || name == "number_floor"
+        || name == "number_pow" || name == "number_to_text" || name == "number_from_text"
+        || name == "value_kind" || name == "value_to_text" || name == "value_join" || name == "value_merge"
+        || name == "json_text" || name == "json_value" || name == "hash_sha256" || name == "time_millis"
+        || name == "process_exit" || name == "process_panic" || name == "host_ext_call" {
+        if name == "host_ext_call" {
+            map_set(out, "ok", true);
+            map_set(out, "value", host_ext_call(minivm_arg(args, 0), minivm_arg(args, 1)));
+            return out;
+        }
+        map_set(out, "ok", true);
+        map_set(out, "value", minivm_call_host(name, args));
+        return out;
+    }
+    ext := host_ext_call(name, args);
+    if value_is_map(ext) && map_get(ext, "ok") == true {
+        map_set(out, "ok", true);
+        map_set(out, "value", map_get(ext, "value"));
+        return out;
+    }
+    err_msg := "MiniVM: unknown host function " + name;
+    if value_is_map(ext) && map_has(ext, "error") {
+        err_msg = "MiniVM: " + map_get(ext, "error");
+    }
+    map_set(out, "ok", false);
+    map_set(out, "error", err_msg);
+    return out;
 }
 
 /// Allocate one call frame for function fn_idx with call_args.
@@ -587,8 +639,11 @@ fn minivm_step_once(vm) {
             k = k + 1;
         }
         if op == OP_CALL_HOST {
-            res := minivm_call_host(list_get(hosts, target), argv);
-            list_push_back(stack, res);
+            hres := minivm_call_host_safe(vm, list_get(hosts, target), argv);
+            if map_get(hres, "ok") != true {
+                return minivm_fail(vm, map_get(hres, "error"));
+            }
+            list_push_back(stack, map_get(hres, "value"));
         } else {
             list_push_back(frames, minivm_make_frame(vm, target, argv));
         }
@@ -631,6 +686,72 @@ fn minivm_step(vm) {
     }
     minivm_step_once(vm);
     return minivm_snapshot(vm);
+}
+
+/// Advance a resumable MiniVM state by up to max_steps instructions and return a snapshot.
+fn minivm_step_n(vm, max_steps) {
+    if map_get(vm, "status") == "paused" {
+        map_set(vm, "status", "running");
+    }
+    done := 0;
+    while done < max_steps && minivm_step_once(vm) {
+        done = done + 1;
+    }
+    return minivm_snapshot(vm);
+}
+
+/// Find a function index by name in a loaded MiniVM, or return -1.
+fn minivm_find_function(vm, fn_name) {
+    fns := map_get(vm, "functions");
+    i := 0;
+    while i < list_length(fns) {
+        if map_get(list_get(fns, i), "name") == fn_name {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+/// Invoke an exported function by name on an already-initialized MiniVM without re-running inits.
+/// Preserves persistent globals/maps/lists across calls and enforces optional gas_limit (-1 = unlimited).
+fn minivm_call_function(vm, fn_name, call_args, gas_limit) {
+    out := map_new();
+    fn_idx := minivm_find_function(vm, fn_name);
+    if fn_idx < 0 {
+        msg := "MiniVM: unknown function " + fn_name;
+        map_set(vm, "status", "error");
+        map_set(vm, "error", msg);
+        map_set(out, "ok", false);
+        map_set(out, "status", "error");
+        map_set(out, "result", 0);
+        map_set(out, "steps", 0);
+        map_set(out, "error", msg);
+        return out;
+    }
+    args_list := call_args;
+    if !value_is_list(args_list) {
+        args_list = list_new();
+    }
+    inits := map_get(vm, "init_order");
+    map_set(vm, "init_pos", list_length(inits));
+    frames := list_new();
+    list_push_back(frames, minivm_make_frame(vm, fn_idx, args_list));
+    map_set(vm, "frames", frames);
+    map_set(vm, "steps", 0);
+    map_set(vm, "gas_limit", gas_limit);
+    map_set(vm, "result", 0);
+    map_set(vm, "error", "");
+    map_set(vm, "status", "running");
+    while minivm_step_once(vm) {
+    }
+    status := map_get(vm, "status");
+    map_set(out, "ok", status == "halted");
+    map_set(out, "status", status);
+    map_set(out, "result", map_get(vm, "result"));
+    map_set(out, "steps", map_get(vm, "steps"));
+    map_set(out, "error", map_get(vm, "error"));
+    return out;
 }
 
 /// Run a resumable MiniVM state until halt, breakpoint pause, gas exhaustion, or error.

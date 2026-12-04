@@ -1,0 +1,66 @@
+/// Multi-instance embeddable MiniVM library entry points (`--target c --library --export-fn ...`).
+/// Strictly MiniRT-only and zero module-level mutable state; each C host `MINI_ID(context)` owns its own VM.
+
+import "core/io";
+import "core/list";
+import "core/map";
+import "core/value";
+import "compiler/bytecode";
+import "compiler/vm";
+
+/// Load a precompiled `.mico` bytecode stream from the context's `host.read`, initialize module globals
+/// once with `init_gas` (-1 for unlimited), and return `{ ok, status, vm, steps, error }`.
+fn vm_api_load(init_gas, program_args) {
+    out := map_new();
+    bytes := list_new();
+    chunk := io_read_bytes(4096);
+    while list_length(chunk) > 0 {
+        j := 0;
+        while j < list_length(chunk) {
+            list_push_back(bytes, list_get(chunk, j));
+            j = j + 1;
+        }
+        chunk = io_read_bytes(4096);
+    }
+    decoded := minicode_decode(bytes);
+    if map_get(decoded, "ok") != true {
+        map_set(out, "ok", false);
+        map_set(out, "status", "error");
+        map_set(out, "vm", 0);
+        map_set(out, "steps", 0);
+        map_set(out, "error", map_get(decoded, "error"));
+        return out;
+    }
+    args_list := program_args;
+    if !value_is_list(args_list) {
+        args_list = list_new();
+    }
+    opts := map_new();
+    map_set(opts, "gas", init_gas);
+    map_set(opts, "trap_errors", true);
+    vm := minivm_init(decoded, args_list, opts);
+    while minivm_step_once(vm) {
+    }
+    status := map_get(vm, "status");
+    map_set(out, "ok", status == "halted");
+    map_set(out, "status", status);
+    map_set(out, "vm", vm);
+    map_set(out, "steps", map_get(vm, "steps"));
+    map_set(out, "error", map_get(vm, "error"));
+    return out;
+}
+
+/// Invoke an exported function by name on an already-loaded VM instance with a gas budget.
+fn vm_api_call(vm, fn_name, call_args, gas_limit) {
+    return minivm_call_function(vm, fn_name, call_args, gas_limit);
+}
+
+/// Step a resumable VM instance by up to `max_steps` instructions and return a snapshot map.
+fn vm_api_step(vm, max_steps) {
+    return minivm_step_n(vm, max_steps);
+}
+
+/// Return an inspectable debugger snapshot map for a VM instance.
+fn vm_api_snapshot(vm) {
+    return minivm_snapshot(vm);
+}
