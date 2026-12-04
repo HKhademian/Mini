@@ -109,7 +109,7 @@ test("Stage S5: multi-instance freestanding libminivm with custom C callbacks, g
         assert.ok(gameBytes.length > 0 && gameBytes.length < 2048, `unexpected game.mico size: ${gameBytes.length}`);
         assert.ok(counterBytes.length > 0 && counterBytes.length < 2048, `unexpected counter.mico size: ${counterBytes.length}`);
 
-        // 2. Compile tools/libminivm.mini into freestanding multi-instance C11 library
+        // 2. Compile embed/libminivm.mini into freestanding multi-instance C11 library
         const libBase = path.join(tmp, "libminivm");
         const libC = `${libBase}.c`;
         const libH = `${libBase}.h`;
@@ -129,7 +129,7 @@ test("Stage S5: multi-instance freestanding libminivm with custom C callbacks, g
                 "vm_api_step",
                 "--export-fn",
                 "vm_api_snapshot",
-                path.join(REPO_ROOT, "tools", "libminivm.mini"),
+                path.join(REPO_ROOT, "embed", "libminivm.mini"),
                 libC,
             ],
             { cwd: REPO_ROOT, stdio: "pipe" }

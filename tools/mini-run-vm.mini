@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/// Tier 3 portable MiniVM runner: precompiled MiniCode (.mico bytes from stdin) -> MiniVM.
+/// Tier 3 portable MiniVM runner (`mini run --vm` / `mini-run-vm`): precompiled MiniCode (.mico bytes from stdin) -> MiniVM.
 /// Smallest portable runtime tier; strictly MiniRT-only (compiles with -ffreestanding).
 
 import "core/io";
@@ -39,7 +39,7 @@ fn main(args) {
             parsing_flags = false;
         } else if parsing_flags && arg == "--gas" {
             if i + 1 >= list_length(args) || !minivm_is_uint(list_get(args, i + 1)) {
-                io_write_error("minivm: --gas requires a non-negative integer\n");
+                io_write_error("mini-run-vm: --gas requires a non-negative integer\n");
                 process_exit(2);
             }
             gas = number_from_text(list_get(args, i + 1));
@@ -47,7 +47,7 @@ fn main(args) {
         } else if parsing_flags && text_starts_with(arg, "--gas=") {
             raw := text_slice(arg, 6, text_length(arg));
             if !minivm_is_uint(raw) {
-                io_write_error("minivm: --gas requires a non-negative integer\n");
+                io_write_error("mini-run-vm: --gas requires a non-negative integer\n");
                 process_exit(2);
             }
             gas = number_from_text(raw);
@@ -70,14 +70,18 @@ fn main(args) {
     }
     decoded := minicode_decode(all);
     if map_get(decoded, "ok") != true {
-        io_write_error("minivm: " + map_get(decoded, "error") + "\n");
+        io_write_error("mini-run-vm: " + map_get(decoded, "error") + "\n");
         process_exit(1);
     }
     vm_opts := map_new();
     map_set(vm_opts, "gas", gas);
     res := minivm_run_with_options(decoded, prog_args, vm_opts);
+    if map_get(res, "status") == "out_of_gas" {
+        io_write_error("mini-run-vm: " + map_get(res, "error") + "\n");
+        process_exit(124);
+    }
     if map_get(res, "ok") != true {
-        io_write_error("minivm: " + map_get(res, "error") + "\n");
+        io_write_error("mini-run-vm: " + map_get(res, "error") + "\n");
         process_exit(1);
     }
     return 0;

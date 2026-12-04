@@ -169,6 +169,28 @@ fn main() {
         vm_test_fail("expected fused bytecode to execute fewer steps than unfused");
     }
 
+    // Cooperative yield_host_calls + minivm_resume_host (used by Tier 1 hosted mini-run).
+    yield_src := "#intrinsic fn custom_fetch(k);\n#intrinsic fn custom_ping(v);\ncustom_ping(1);\nout := custom_fetch(\"hello\") + 2;\n";
+    yield_mod := vm_test_compile(yield_src);
+    yield_opts := map_new();
+    map_set(yield_opts, "yield_host_calls", true);
+    vm_y := minivm_init(yield_mod, list_new(), yield_opts);
+    st1 := minivm_run_until_yield(vm_y);
+    if st1 != "host_call" || map_get(vm_y, "host_name") != "custom_ping" || map_get(vm_y, "host_discard") != true {
+        vm_test_fail("expected discarded host_call yield for custom_ping");
+    }
+    minivm_resume_host(vm_y, 0);
+    st2 := minivm_run_until_yield(vm_y);
+    if st2 != "host_call" || map_get(vm_y, "host_name") != "custom_fetch"
+        || list_get(map_get(vm_y, "host_args"), 0) != "hello" {
+        vm_test_fail("expected value host_call yield for custom_fetch");
+    }
+    minivm_resume_host(vm_y, 40);
+    st3 := minivm_run_until_yield(vm_y);
+    if st3 != "halted" || list_get(map_get(vm_y, "globals"), 0) != 42 {
+        vm_test_fail("expected resumed yield VM to halt with global 42");
+    }
+
     io_write("minivm ok\n");
     return 0;
 }

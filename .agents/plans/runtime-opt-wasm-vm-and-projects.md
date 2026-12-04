@@ -48,7 +48,7 @@ Add bounded execution, live stepping, and an interactive REPL on top of [`libs/c
   - Keep existing `minivm_run(mod, program_args)` as a thin wrapper with unlimited gas (`gas = -1`) for 100% backward compatibility.
 
 ### Step S1.2 — CLI `--gas`, Interactive `./bin/mini repl` & Playground Bytecode Stepper
-- **CLI gas flags:** Add `--gas N` to [`tools/minivm.mini`](../../tools/minivm.mini), [`tools/mini-ir-run.mini`](../../tools/mini-ir-run.mini), and [`tools/mini-eval.mini`](../../tools/mini-eval.mini) (exit non-zero with a clear diagnostic on budget exhaustion).
+- **CLI gas flags:** Add `--gas N` to `tools/minivm.mini`, `tools/mini-ir-run.mini`, and `tools/mini-eval.mini` (later consolidated into `tools/mini-run-vm.mini`, `tools/mini-run-ir.mini`, `tools/mini-run.mini`) (exit non-zero with a clear diagnostic on budget exhaustion).
 - **Interactive REPL (`tools/repl.mini` → `./bin/mini repl`):**
   - Read-eval-print loop powered by `MiniEval` / `MiniVM` supporting expressions, statements, persistent top-level functions & variables across inputs, and commands (`:ir`, `:code`, `:reset`, `:help`, `:quit`).
   - Register in [`tools/mini-tools.json`](../../tools/mini-tools.json) and [`tools/mini.mini`](../../tools/mini.mini).

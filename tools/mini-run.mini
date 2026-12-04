@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-/// Tier 1 portable Mini evaluator: source -> frontend -> MiniIR -> MiniCode -> MiniVM.
+/// Tier 1 hosted Mini source runner (`mini run` / `mini-run`).
+/// Compiles source -> MiniIR -> MiniCode and executes in-process on MiniVM
+/// with full hosted MiniSTD support (file, path, process) and optional `--gas N`.
 
 import "core/io";
 import "core/list";
@@ -16,9 +18,10 @@ import "compiler/lower";
 import "compiler/opt";
 import "compiler/bytecode";
 import "compiler/vm";
+import "compiler/vm-host-std";
 
 /// Return true if raw is a non-empty unsigned decimal integer string.
-fn eval_is_uint(raw) {
+fn run_is_uint(raw) {
     n := text_length(raw);
     if n == 0 {
         return false;
@@ -33,12 +36,7 @@ fn eval_is_uint(raw) {
     return true;
 }
 
-/// Return the standard library root directory.
-fn eval_libs_root(explicit_stdlib) {
-    return project_resolve_stdlib(explicit_stdlib);
-}
-
-/// Evaluate a Mini source file in-process via MiniVM.
+/// Evaluate a Mini source file in-process via MiniVM with hosted MiniSTD dispatch.
 fn main(args) {
     gas := -1;
     explicit_stdlib := "";
@@ -50,16 +48,16 @@ fn main(args) {
     while i < list_length(args) {
         arg := list_get(args, i);
         if source == "" && arg == "--gas" {
-            if i + 1 >= list_length(args) || !eval_is_uint(list_get(args, i + 1)) {
-                io_write_error("mini-eval: --gas requires a non-negative integer\n");
+            if i + 1 >= list_length(args) || !run_is_uint(list_get(args, i + 1)) {
+                io_write_error("mini-run: --gas requires a non-negative integer\n");
                 process_exit(2);
             }
             gas = number_from_text(list_get(args, i + 1));
             i = i + 1;
         } else if source == "" && text_starts_with(arg, "--gas=") {
             raw := text_slice(arg, 6, text_length(arg));
-            if !eval_is_uint(raw) {
-                io_write_error("mini-eval: --gas requires a non-negative integer\n");
+            if !run_is_uint(raw) {
+                io_write_error("mini-run: --gas requires a non-negative integer\n");
                 process_exit(2);
             }
             gas = number_from_text(raw);
@@ -72,18 +70,31 @@ fn main(args) {
         } else if source == "" && arg == "--pkg" && i + 1 < list_length(args) {
             parsed_pkg := project_parse_pkg_spec(list_get(args, i + 1));
             if !map_get(parsed_pkg, "ok") {
-                io_write_error("mini-eval: invalid --pkg argument (expected NAME=DIR)\n");
+                io_write_error("mini-run: invalid --pkg argument (expected NAME=DIR)\n");
                 process_exit(2);
             }
             map_set(cli_pkg_roots, map_get(parsed_pkg, "name"), map_get(parsed_pkg, "dir"));
             i = i + 1;
         } else if source == "" {
-            source = arg;
+            if text_ends_with(arg, ".mini") {
+                source = arg;
+            } else {
+                disc0 := project_discover_dir(project_dir, "");
+                mf0 := project_load_manifest(disc0);
+                if map_get(mf0, "ok") && map_get(mf0, "found") && map_get(mf0, "entry") != "" {
+                    source = map_get(mf0, "entry");
+                    list_push_back(prog_args, arg);
+                } else {
+                    io_write_error("mini source must use .mini\n");
+                    process_exit(1);
+                }
+            }
         } else {
             list_push_back(prog_args, arg);
         }
         i = i + 1;
     }
+
     disc := project_discover_dir(project_dir, source);
     mf := project_load_manifest(disc);
     if !map_get(mf, "ok") {
@@ -94,9 +105,12 @@ fn main(args) {
         source = map_get(mf, "entry");
     }
     if source == "" {
-        io_write_error("usage: mini-eval [--gas N] [--stdlib DIR] [--project DIR] [--pkg NAME=DIR] SOURCE.mini [ARGS...]\n");
+        io_write_error(
+            "usage: mini-run [--gas N] [--stdlib DIR] [--project DIR] [--pkg NAME=DIR] [SOURCE.mini] [ARGS...]\n"
+        );
         process_exit(1);
     }
+
     pkg_roots := map_copy(map_get(mf, "packages"));
     pkeys := map_keys(cli_pkg_roots);
     pk := 0;
@@ -107,7 +121,7 @@ fn main(args) {
     }
     opts := map_new();
     map_set(opts, "read_disk", true);
-    map_set(opts, "libs_root", eval_libs_root(explicit_stdlib));
+    map_set(opts, "libs_root", project_resolve_stdlib(explicit_stdlib));
     map_set(opts, "extra_libs", map_get(mf, "libs"));
     map_set(opts, "pkg_roots", pkg_roots);
     map_set(opts, "display_name", path_basename(source));
@@ -130,15 +144,38 @@ fn main(args) {
         io_write_error(diag_format_all(diags));
         process_exit(1);
     }
+
     lower_opts := map_new();
     map_set(lower_opts, "reference", false);
     mir_prog := mir_optimize(lower_program(checked_val, lower_opts));
     code_mod := minicode_compile(mir_prog);
+
     vm_opts := map_new();
     map_set(vm_opts, "gas", gas);
-    res := minivm_run_with_options(code_mod, prog_args, vm_opts);
-    if map_get(res, "ok") != true {
-        io_write_error("mini-eval: " + map_get(res, "error") + "\n");
+    map_set(vm_opts, "trap_errors", true);
+    map_set(vm_opts, "yield_host_calls", true);
+    vm := minivm_init(code_mod, prog_args, vm_opts);
+    script_path := path_normalize(source);
+
+    status := minivm_run_until_yield(vm);
+    while status == "host_call" {
+        hname := map_get(vm, "host_name");
+        hargs := map_get(vm, "host_args");
+        hres := vm_host_std_dispatch(hname, hargs, script_path);
+        if map_get(hres, "ok") != true {
+            io_write_error("mini-run: " + map_get(hres, "error") + "\n");
+            process_exit(1);
+        }
+        minivm_resume_host(vm, map_get(hres, "value"));
+        status = minivm_run_until_yield(vm);
+    }
+
+    if status == "out_of_gas" {
+        io_write_error("mini-run: " + map_get(vm, "error") + "\n");
+        process_exit(124);
+    }
+    if status != "halted" {
+        io_write_error("mini-run: " + map_get(vm, "error") + "\n");
         process_exit(1);
     }
     return 0;

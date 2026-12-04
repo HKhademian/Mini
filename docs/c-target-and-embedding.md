@@ -64,7 +64,7 @@ execution. Their target field selects C; future target gaps stay explicit.
 - Mini functions in [`libs/core`](../libs/core) define shared call behavior.
   Target emitters may replace same-name functions through their override
   registries when a native implementation is available.
-- [mini run](../tools/run.mini) compiles and launches JavaScript; no source
+- [mini run](../tools/mini-run.mini) executes Mini source directly via MiniVM; no source
   interpreter exists to port. Keep the [JS bootstrap](bootstrap.md) working.
 
 ## Incremental architecture

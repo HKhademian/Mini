@@ -8,23 +8,23 @@ import test from "node:test";
 const REPO_ROOT = process.cwd();
 const COMPILER = path.join(REPO_ROOT, "dist", "compile.js");
 
-test("Stage 7: 5-way differential parity (JS, AOT C11, Tier 1 mini-eval, Tier 2 mini-ir-run, Tier 3 minivm) + freestanding Tier 3", () => {
+test("Stage 7: 5-way differential parity (JS, AOT C11, Tier 1 mini-run, Tier 2 mini-run-ir, Tier 3 mini-run-vm) + freestanding Tier 3", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "mini-tiers-"));
     try {
         // Compile Tier 1, Tier 2, Tier 3 to C11 and build native binaries
-        const tier1C = path.join(tmp, "mini-eval.c");
-        const tier1Bin = path.join(tmp, "mini-eval");
-        const tier2C = path.join(tmp, "mini-ir-run.c");
-        const tier2Bin = path.join(tmp, "mini-ir-run");
-        const tier3C = path.join(tmp, "minivm.c");
-        const tier3Bin = path.join(tmp, "minivm");
-        const tier3LibC = path.join(tmp, "minivm-lib.c");
-        const tier3LibObj = path.join(tmp, "minivm-lib.o");
+        const tier1C = path.join(tmp, "mini-run.c");
+        const tier1Bin = path.join(tmp, "mini-run");
+        const tier2C = path.join(tmp, "mini-run-ir.c");
+        const tier2Bin = path.join(tmp, "mini-run-ir");
+        const tier3C = path.join(tmp, "mini-run-vm.c");
+        const tier3Bin = path.join(tmp, "mini-run-vm");
+        const tier3LibC = path.join(tmp, "mini-run-vm-lib.c");
+        const tier3LibObj = path.join(tmp, "mini-run-vm-lib.o");
 
-        execFileSync(process.execPath, [COMPILER, "--target", "c", "tools/mini-eval.mini", tier1C], { cwd: REPO_ROOT });
-        execFileSync(process.execPath, [COMPILER, "--target", "c", "tools/mini-ir-run.mini", tier2C], { cwd: REPO_ROOT });
-        execFileSync(process.execPath, [COMPILER, "--target", "c", "tools/minivm.mini", tier3C], { cwd: REPO_ROOT });
-        execFileSync(process.execPath, [COMPILER, "--target", "c", "--library", "tools/minivm.mini", tier3LibC], {
+        execFileSync(process.execPath, [COMPILER, "--target", "c", "tools/mini-run.mini", tier1C], { cwd: REPO_ROOT });
+        execFileSync(process.execPath, [COMPILER, "--target", "c", "tools/mini-run-ir.mini", tier2C], { cwd: REPO_ROOT });
+        execFileSync(process.execPath, [COMPILER, "--target", "c", "tools/mini-run-vm.mini", tier3C], { cwd: REPO_ROOT });
+        execFileSync(process.execPath, [COMPILER, "--target", "c", "--library", "tools/mini-run-vm.mini", tier3LibC], {
             cwd: REPO_ROOT,
         });
 

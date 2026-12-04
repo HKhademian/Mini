@@ -77,7 +77,7 @@ Turn `MiniVM` from a one-shot stdin runner (`mini_run_program`) into a **multi-i
   - In `OP_CALL_HOST`, if a host name is not one of the built-in `MiniRT` intrinsics and `vm` has external host dispatch enabled, route it through `host_ext_call(host_name, call_args)` (or JS `options["host_dispatch"]`).
   - Keep `minivm_run`, `minivm_run_with_options`, `minivm_init`, `minivm_step`, `minivm_snapshot` 100% backward compatible.
 - Create `tools/libminivm.mini` (strictly `MiniRT`-only, compiles with `-ffreestanding -DMINI_FREESTANDING`, zero module-level mutable state) exporting 5 clean entry points via `--target c --library --export-fn`:
-  - `vm_api_load(args)` → reads raw `.mico` bytes via `io_read_bytes(4096)` (reusing the exact same binary reader path as [`tools/minivm.mini`](../../tools/minivm.mini), adding zero new `emit-c` byte-list helpers), decodes `.mico`, runs module initializers once, and returns the VM state value stored inside that instance's `MINI_ID(context)`.
+  - `vm_api_load(args)` → reads raw `.mico` bytes via `io_read_bytes(4096)` (reusing the exact same binary reader path as `tools/minivm.mini`, adding zero new `emit-c` byte-list helpers), decodes `.mico`, runs module initializers once, and returns the VM state value stored inside that instance's `MINI_ID(context)`.
   - `vm_api_call(vm, fn_name, args, gas)` → calls exported Mini function `fn_name` with gas budget.
   - `vm_api_step(vm, max_steps)` → advances resumable VM by `max_steps`.
   - `vm_api_snapshot(vm)` → returns `{ status, fn_name, pc, call_depth, steps, gas_remaining, error }`.
@@ -187,7 +187,7 @@ Leverage Mini's `-O3` C11 self-compilation (`0.24s`) so users can build and run 
 - Extend [`libs/tools/build.mini`](../../libs/tools/build.mini) and [`tools/build.mini`](../../tools/build.mini) to support `--native [--out DIR]` (default output `dist/native/`), keeping `dist/build.js --check` strictly unchanged:
   - Compiles core CLI tools (`compiler.mini`, `check-source.mini`, `format.mini`, `repl.mini`, `new.mini`, `minivm.mini`, `mini-eval.mini`, `lang-server.mini`, `mini.mini`) via `--target c` + `cc -std=c11 -O3` into `dist/native/` binaries (skipping unchanged builds when source hashes match, or building cleanly in parallel).
   - Keeps existing JS `dist/*.js` and `./bin/bootstrap` 100% untouched as the portable seed.
-- Make [`libs/tools/mini.mini`](../../libs/tools/mini.mini) & [`libs/tools/run.mini`](../../libs/tools/run.mini) runtime-aware:
+- Make [`libs/tools/mini.mini`](../../libs/tools/mini.mini) & `libs/tools/run.mini` runtime-aware:
   - Detect whether the dispatcher itself is running as a native binary (no `.js` suffix / `process_exec_path()` equals `process_script_path()` or sibling `dist/native/compile` exists next to executable):
     - In **JS mode** (default `./bin/mini`): spawns `node dist/<tool>.js` (unchanged!).
     - In **Native mode** (`dist/native/mini`): spawns sibling native binaries (`<dir>/compile`, `<dir>/check-source`, `<dir>/format`, `<dir>/repl`, `<dir>/new`, `<dir>/mini-eval`, `<dir>/minivm`) directly with zero `node` invocation!

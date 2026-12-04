@@ -449,9 +449,9 @@ function buildBrowserFormatter(): string {
 
 /// Return the generated MiniVM runtime as a browser module for live bytecode stepping.
 function buildBrowserVm(): string {
-    const path = join(root, "dist", "minivm.js");
+    const path = join(root, "dist", "mini-run-vm.js");
     if (!existsSync(path)) {
-        throw new Error("dist/minivm.js is missing; run ./bin/bootstrap first");
+        throw new Error("dist/mini-run-vm.js is missing; run ./bin/bootstrap first");
     }
     const source = readFileSync(path, "utf8");
     if (!source.includes("    main(process.argv.slice(2));\n") || !source.includes("function minivm_init(")) {

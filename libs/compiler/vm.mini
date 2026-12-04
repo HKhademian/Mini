@@ -293,6 +293,11 @@ fn minivm_call_host_safe(vm, name, args) {
         map_set(out, "value", minivm_call_host(name, args));
         return out;
     }
+    if map_get(vm, "yield_host_calls") == true {
+        map_set(out, "ok", true);
+        map_set(out, "yield", true);
+        return out;
+    }
     ext := host_ext_call(name, args);
     if value_is_map(ext) && map_get(ext, "ok") == true {
         map_set(out, "ok", true);
@@ -430,6 +435,7 @@ fn minivm_init(mod, program_args, options) {
     gas_limit := -1;
     breakpoints := map_new();
     trap_errors := false;
+    yield_host_calls := false;
     if value_is_map(options) {
         if map_has(options, "gas") {
             gas_limit = map_get(options, "gas");
@@ -440,11 +446,18 @@ fn minivm_init(mod, program_args, options) {
         if map_has(options, "trap_errors") {
             trap_errors = map_get(options, "trap_errors") == true;
         }
+        if map_has(options, "yield_host_calls") {
+            yield_host_calls = map_get(options, "yield_host_calls") == true;
+        }
     }
     map_set(vm, "gas_limit", gas_limit);
     map_set(vm, "breakpoints", breakpoints);
     map_set(vm, "has_breakpoints", list_length(map_keys(breakpoints)) > 0);
     map_set(vm, "trap_errors", trap_errors);
+    map_set(vm, "yield_host_calls", yield_host_calls);
+    map_set(vm, "host_name", "");
+    map_set(vm, "host_args", list_new());
+    map_set(vm, "host_discard", false);
     map_set(vm, "steps", 0);
     map_set(vm, "result", 0);
     map_set(vm, "error", "");
@@ -678,9 +691,17 @@ fn minivm_step_once(vm) {
             k = k + 1;
         }
         if op == OP_CALL_HOST {
-            hres := minivm_call_host_safe(vm, list_get(hosts, target), argv);
+            host_name := list_get(hosts, target);
+            hres := minivm_call_host_safe(vm, host_name, argv);
             if map_get(hres, "ok") != true {
                 return minivm_fail(vm, map_get(hres, "error"));
+            }
+            if map_has(hres, "yield") && map_get(hres, "yield") == true {
+                map_set(vm, "status", "host_call");
+                map_set(vm, "host_name", host_name);
+                map_set(vm, "host_args", argv);
+                map_set(vm, "host_discard", false);
+                return false;
             }
             list_push_back(stack, map_get(hres, "value"));
         } else {
@@ -743,9 +764,17 @@ fn minivm_step_once(vm) {
             list_push_front(argv, list_pop_back(stack));
             k = k + 1;
         }
-        hres := minivm_call_host_safe(vm, list_get(hosts, target), argv);
+        host_name := list_get(hosts, target);
+        hres := minivm_call_host_safe(vm, host_name, argv);
         if map_get(hres, "ok") != true {
             return minivm_fail(vm, map_get(hres, "error"));
+        }
+        if map_has(hres, "yield") && map_get(hres, "yield") == true {
+            map_set(vm, "status", "host_call");
+            map_set(vm, "host_name", host_name);
+            map_set(vm, "host_args", argv);
+            map_set(vm, "host_discard", true);
+            return false;
         }
     } else {
         return minivm_fail(vm, "MiniVM: unknown opcode " + number_to_text(op));
@@ -761,6 +790,30 @@ fn minivm_step_once(vm) {
         }
     }
     return true;
+}
+
+/// Resume a MiniVM paused in "host_call" status by supplying the host call's return value.
+fn minivm_resume_host(vm, value) {
+    if map_get(vm, "status") != "host_call" {
+        return false;
+    }
+    frames := map_get(vm, "frames");
+    if map_get(vm, "host_discard") != true && list_length(frames) > 0 {
+        top := list_get(frames, list_length(frames) - 1);
+        list_push_back(map_get(top, "stack"), value);
+    }
+    map_set(vm, "host_name", "");
+    map_set(vm, "host_args", list_new());
+    map_set(vm, "host_discard", false);
+    map_set(vm, "status", "running");
+    return true;
+}
+
+/// Run a MiniVM until it halts, errors, runs out of gas, pauses at a breakpoint, or yields a host_call.
+fn minivm_run_until_yield(vm) {
+    while minivm_step_once(vm) {
+    }
+    return map_get(vm, "status");
 }
 
 /// Step one MiniCode opcode (resuming from "paused" if needed) and return a debugger snapshot.

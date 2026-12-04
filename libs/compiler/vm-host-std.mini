@@ -1,0 +1,110 @@
+/// Hosted MiniSTD host-call dispatcher for Tier 1 `mini-run`.
+/// Kept separate from `compiler/vm` so `compiler/vm`, `mini-run-ir`, `mini-run-vm`,
+/// and `embed/libminivm` remain strictly freestanding (`MiniRT`-only).
+
+import "core/file";
+import "core/list";
+import "core/map";
+import "core/path";
+import "core/process";
+
+/// Read argument i or return 0 when omitted.
+fn vm_host_std_arg(args, i) {
+    if i < list_length(args) {
+        return list_get(args, i);
+    }
+    return 0;
+}
+
+/// Dispatch one hosted MiniSTD intrinsic yielded by MiniVM.
+/// Returns `{ ok: true, value }` or `{ ok: false, error }`.
+fn vm_host_std_dispatch(name, args, script_path) {
+    out := map_new();
+    if name == "file_read" {
+        map_set(out, "ok", true);
+        map_set(out, "value", file_read(vm_host_std_arg(args, 0)));
+        return out;
+    }
+    if name == "file_read_bytes" {
+        map_set(out, "ok", true);
+        map_set(out, "value", file_read_bytes(vm_host_std_arg(args, 0)));
+        return out;
+    }
+    if name == "file_write" {
+        map_set(out, "ok", true);
+        map_set(out, "value", file_write(vm_host_std_arg(args, 0), vm_host_std_arg(args, 1)));
+        return out;
+    }
+    if name == "file_write_bytes" {
+        map_set(out, "ok", true);
+        map_set(out, "value", file_write_bytes(vm_host_std_arg(args, 0), vm_host_std_arg(args, 1)));
+        return out;
+    }
+    if name == "directory_create" {
+        map_set(out, "ok", true);
+        map_set(out, "value", directory_create(vm_host_std_arg(args, 0)));
+        return out;
+    }
+    if name == "directory_list" {
+        map_set(out, "ok", true);
+        map_set(out, "value", directory_list(vm_host_std_arg(args, 0)));
+        return out;
+    }
+    if name == "path_copy" {
+        map_set(out, "ok", true);
+        map_set(out, "value", path_copy(vm_host_std_arg(args, 0), vm_host_std_arg(args, 1)));
+        return out;
+    }
+    if name == "path_is_directory" {
+        map_set(out, "ok", true);
+        map_set(out, "value", path_is_directory(vm_host_std_arg(args, 0)));
+        return out;
+    }
+    if name == "path_is_exists" {
+        map_set(out, "ok", true);
+        map_set(out, "value", path_is_exists(vm_host_std_arg(args, 0)));
+        return out;
+    }
+    if name == "path_is_file" {
+        map_set(out, "ok", true);
+        map_set(out, "value", path_is_file(vm_host_std_arg(args, 0)));
+        return out;
+    }
+    if name == "path_remove" {
+        map_set(out, "ok", true);
+        map_set(out, "value", path_remove(vm_host_std_arg(args, 0)));
+        return out;
+    }
+    if name == "path_temp_directory" {
+        map_set(out, "ok", true);
+        map_set(out, "value", path_temp_directory());
+        return out;
+    }
+    if name == "process_env" {
+        map_set(out, "ok", true);
+        map_set(out, "value", process_env(vm_host_std_arg(args, 0)));
+        return out;
+    }
+    if name == "process_exec_path" {
+        map_set(out, "ok", true);
+        map_set(out, "value", process_exec_path());
+        return out;
+    }
+    if name == "process_script_path" {
+        map_set(out, "ok", true);
+        if script_path != "" {
+            map_set(out, "value", script_path);
+        } else {
+            map_set(out, "value", process_script_path());
+        }
+        return out;
+    }
+    if name == "process_spawn" {
+        map_set(out, "ok", true);
+        map_set(out, "value", process_spawn(vm_host_std_arg(args, 0)));
+        return out;
+    }
+    map_set(out, "ok", false);
+    map_set(out, "error", "MiniVM: unknown host function " + name);
+    return out;
+}

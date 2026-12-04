@@ -92,9 +92,9 @@ Instead of AOT-compiling every script to C11, Mini ships three self-hosted porta
 
 | Tier | Entry Point | Input | Freestanding `--library`? | Typical Native Binary (`-O3`) | Ideal Use Case |
 |---|---|---|---|---:|---|
-| **Tier 3 — `MiniVM`** | [`tools/minivm.mini`](../tools/minivm.mini) | Precompiled `.mico` bytecode (stdin) | **Yes** (`MiniRT`-only) | **~174 KB** | Embedded scripting, Lua-like game logic, mods, plugins, WASM/MCU targets |
-| **Tier 2 — `MiniIR Runner`** | [`tools/mini-ir-run.mini`](../tools/mini-ir-run.mini) | Serialized `.mir.json` (stdin) | **Yes** (`MiniRT`-only) | **~227 KB** | Cross-version IR execution, inspector pipelines, hybrid AOT/VM tooling |
-| **Tier 1 — `MiniEval`** | [`tools/mini-eval.mini`](../tools/mini-eval.mini) | Raw `.mini` source file + imports | Hosted (`core/file`) | **~546 KB** | Live source evaluation, REPLs, rapid scripting without C toolchain |
+| **Tier 3 — `mini-run-vm`** | [`tools/mini-run-vm.mini`](../tools/mini-run-vm.mini) | Precompiled `.mico` bytecode (stdin) | **Yes** (`MiniRT`-only) | **~174 KB** | Embedded scripting, Lua-like game logic, mods, plugins, WASM/MCU targets |
+| **Tier 2 — `mini-run-ir`** | [`tools/mini-run-ir.mini`](../tools/mini-run-ir.mini) | Serialized `.mir.json` (stdin) | **Yes** (`MiniRT`-only) | **~227 KB** | Cross-version IR execution, inspector pipelines, hybrid AOT/VM tooling |
+| **Tier 1 — `mini-run`** | [`tools/mini-run.mini`](../tools/mini-run.mini) | Raw `.mini` source file + imports | Hosted (`MiniSTD` via yield) | **~546 KB** | Live source evaluation, REPLs, rapid scripting without C toolchain |
 
 ### Running Each Tier
 
@@ -132,7 +132,7 @@ For game engines, plugin hosts, or multi-tenant runtimes that need **multiple in
 
 - **Per-instance allocator & host vtable (`-DMINI_MULTI_INSTANCE`):** Every `MINI_ID(context)` owns its own `MINI_ID(arena)` freelist (`ctx->arena_ptr`) and per-instance `MINI_ID(host_ops)` vtable (`write`, `read`, `exit`, `clock_ms`, `mem_grow`, `ext_call`, `userdata`). Compiling with `-DMINI_FREESTANDING -DMINI_MULTI_INSTANCE` strips legacy file-scope global arena state entirely.
 - **Exported C entry points (`--library --export-fn <name>`):** Emits `MINI_ID(context_new/init/reset_arena/set_host/host/free)` plus direct C wrappers `MINI_ID(call_<name>)(ctx, params, result)` and `host_ext_call(name, args)` in [`libs/core/host.mini`](../libs/core/host.mini).
-- **Single-header C11 facade ([`embed/minivm.h`](../embed/minivm.h)) + library driver ([`tools/libminivm.mini`](../tools/libminivm.mini)):**
+- **Single-header C11 facade ([`embed/minivm.h`](../embed/minivm.h)) + library driver ([`embed/libminivm.mini`](../embed/libminivm.mini)):**
 
 ```text
 # Build embeddable libminivm.c + libminivm.h

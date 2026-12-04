@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/// Tier 2 portable MiniIR runner: MiniIR JSON (from stdin) -> MiniCode -> MiniVM.
+/// Tier 2 portable MiniIR runner (`mini run --ir` / `mini-run-ir`): MiniIR JSON (from stdin) -> MiniCode -> MiniVM.
 /// Strictly MiniRT-only (zero filesystem dependencies; compiles with -ffreestanding).
 
 import "core/io";
@@ -41,7 +41,7 @@ fn main(args) {
             parsing_flags = false;
         } else if parsing_flags && arg == "--gas" {
             if i + 1 >= list_length(args) || !ir_run_is_uint(list_get(args, i + 1)) {
-                io_write_error("mini-ir-run: --gas requires a non-negative integer\n");
+                io_write_error("mini-run-ir: --gas requires a non-negative integer\n");
                 process_exit(2);
             }
             gas = number_from_text(list_get(args, i + 1));
@@ -49,7 +49,7 @@ fn main(args) {
         } else if parsing_flags && text_starts_with(arg, "--gas=") {
             raw := text_slice(arg, 6, text_length(arg));
             if !ir_run_is_uint(raw) {
-                io_write_error("mini-ir-run: --gas requires a non-negative integer\n");
+                io_write_error("mini-run-ir: --gas requires a non-negative integer\n");
                 process_exit(2);
             }
             gas = number_from_text(raw);
@@ -63,7 +63,7 @@ fn main(args) {
     raw := io_read_all();
     parsed := mir_deserialize(raw);
     if map_get(parsed, "ok") != true {
-        io_write_error("mini-ir-run: " + map_get(parsed, "error") + "\n");
+        io_write_error("mini-run-ir: " + map_get(parsed, "error") + "\n");
         process_exit(1);
     }
     mir_prog := map_get(parsed, "program");
@@ -71,8 +71,12 @@ fn main(args) {
     vm_opts := map_new();
     map_set(vm_opts, "gas", gas);
     res := minivm_run_with_options(code_mod, prog_args, vm_opts);
+    if map_get(res, "status") == "out_of_gas" {
+        io_write_error("mini-run-ir: " + map_get(res, "error") + "\n");
+        process_exit(124);
+    }
     if map_get(res, "ok") != true {
-        io_write_error("mini-ir-run: " + map_get(res, "error") + "\n");
+        io_write_error("mini-run-ir: " + map_get(res, "error") + "\n");
         process_exit(1);
     }
     return 0;

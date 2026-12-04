@@ -150,10 +150,6 @@ fn mini_run_project_tests(root, args) {
     }
     entries := directory_list("test");
     native_dir := mini_native_bin_dir();
-    compiler := "";
-    if native_dir == "" {
-        compiler = path_join(root, mini_compiler(root));
-    }
     passed := 0;
     total := 0;
     i := 0;
@@ -164,9 +160,9 @@ fn mini_run_project_tests(root, args) {
             test_path := path_join("test", entry);
             status := 0;
             if native_dir != "" {
-                status = mini_spawn_native(path_join(native_dir, "mini-eval"), list_of(test_path));
+                status = mini_spawn_native(path_join(native_dir, "mini-run"), list_of(test_path));
             } else {
-                status = mini_spawn_cwd(root, "dist/run.js", list_of(compiler, test_path));
+                status = mini_spawn_cwd(root, "dist/mini-run.js", list_of(test_path));
             }
             if status == 0 {
                 passed = passed + 1;
@@ -198,10 +194,10 @@ fn mini_usage(message) {
 fn mini_help() {
     io_write("mini: self-hosting foundation for building your own language\n");
     io_write(
-        "Usage: mini new NAME | check [--docs | SOURCE.mini | -] | fmt [--write | --check] SOURCE.mini | run [SOURCE.mini] [ARG]... | repl [--gas N] | doc [--json] [TARGET] | help [TOPIC] | test [--jobs N] [--verbose | --mute] [--unit] [FILTER] | bench OUTPUT [FILTER] | verify [--verbose] [CASE.json] | release OUTPUT [TAG] | compile [--target js|c] [SOURCE.mini] [OUTPUT] | build [--check | --native] | ci TASK_FILE\n"
+        "Usage: mini new NAME | check [--docs | SOURCE.mini | -] | fmt [--write | --check] SOURCE.mini | run [--ir | --vm] [--gas N] [SOURCE.mini] [ARG]... | repl [--gas N] | doc [--json] [TARGET] | help [TOPIC] | lsp | test [--jobs N] [--verbose | --mute] [--unit] [FILTER] | bench OUTPUT [FILTER] | verify [--verbose] [CASE.json] | release OUTPUT [TAG] | compile [--target js|c] [SOURCE.mini] [OUTPUT] | build [--check | --native] | ci TASK_FILE\n"
     );
     io_write(
-        "Aliases: mini-check, mini-format, mini-run, mini-test, mini-bench, mini-verify, mini-release, mini-compile, minic, mini-document, mini-help\n"
+        "Aliases: mini-check, mini-format, mini-run, mini-run-ir, mini-run-vm, mini-test, mini-bench, mini-verify, mini-release, mini-compile, minic, mini-document, mini-help, mini-lang-server\n"
     );
     return 0;
 }
@@ -240,16 +236,42 @@ fn mini_command(root, command, args) {
         return mini_spawn_cwd(root, "dist/format.js", args);
     }
     if command == "run" {
+        if list_length(args) > 0 && list_get(args, 0) == "--ir" {
+            ir_args := mini_rest(args, 1);
+            if native_dir != "" {
+                return mini_spawn_native(path_join(native_dir, "mini-run-ir"), ir_args);
+            }
+            return mini_spawn_cwd(root, "dist/mini-run-ir.js", ir_args);
+        }
+        if list_length(args) > 0 && list_get(args, 0) == "--vm" {
+            vm_args := mini_rest(args, 1);
+            if native_dir != "" {
+                return mini_spawn_native(path_join(native_dir, "mini-run-vm"), vm_args);
+            }
+            return mini_spawn_cwd(root, "dist/mini-run-vm.js", vm_args);
+        }
         if native_dir != "" {
-            return mini_spawn_native(path_join(native_dir, "mini-eval"), args);
+            return mini_spawn_native(path_join(native_dir, "mini-run"), args);
         }
-        run_args := list_of(path_join(root, mini_compiler(root)));
-        position := 0;
-        while position < list_length(args) {
-            list_set(run_args, list_length(run_args), list_get(args, position));
-            position = position + 1;
+        return mini_spawn_cwd(root, "dist/mini-run.js", args);
+    }
+    if command == "run-ir" {
+        if native_dir != "" {
+            return mini_spawn_native(path_join(native_dir, "mini-run-ir"), args);
         }
-        return mini_spawn_cwd(root, "dist/run.js", run_args);
+        return mini_spawn_cwd(root, "dist/mini-run-ir.js", args);
+    }
+    if command == "run-vm" {
+        if native_dir != "" {
+            return mini_spawn_native(path_join(native_dir, "mini-run-vm"), args);
+        }
+        return mini_spawn_cwd(root, "dist/mini-run-vm.js", args);
+    }
+    if command == "lsp" {
+        if native_dir != "" {
+            return mini_spawn_native(path_join(native_dir, "mini-lang-server"), args);
+        }
+        return mini_spawn_cwd(root, "dist/lang-server.js", args);
     }
     if command == "repl" {
         if native_dir != "" {
