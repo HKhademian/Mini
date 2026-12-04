@@ -72,13 +72,7 @@ fn emit_js_build_slot_names(fn_rec, reserved_names) {
 
 /// Return indentation spaces for JS output.
 fn emit_js_indent(depth) {
-    parts := list.new();
-    i := 0;
-    while i < depth {
-        list.push_back(parts, "    ");
-        i = i + 1;
-    }
-    return list.join("", parts);
+    return text.repeat("    ", depth);
 }
 
 /// Return whether an inline lowering template uses each {i} placeholder at most once.
@@ -361,52 +355,12 @@ fn emit_js_append_host(emitted, out, logical_module, name, ref_mode) {
     return 0;
 }
 
-/// Emit complete Node/browser-compatible JavaScript from a MiniIR program.
-fn emit_js_from_mir(mir_program, options) {
-    ref_mode := false;
-    program_only := false;
-    if value.is_map(options) {
-        if map.has(options, "reference") {
-            ref_mode = map.get(options, "reference");
-        }
-        if map.has(options, "program_only") {
-            program_only = map.get(options, "program_only");
-        }
-    }
-
-    globals := map.get(mir_program, "globals");
-    global_names := list.new();
-    reserved := map.new();
+/// Emit JS function definitions for all selected MIR functions into fn_lines.
+fn emit_js_functions(ctx, functions, reserved, main_source, program_only, fn_lines) {
     i := 0;
-    while i < list.length(globals) {
-        gname := emit_js_ident(map.get(list.get(globals, i), "name"));
-        list.push_back(global_names, gname);
-        map.set(reserved, gname, true);
-        i = i + 1;
-    }
-
-    functions := map.get(mir_program, "functions");
-    i = 0;
-    while i < list.length(functions) {
-        fname := emit_js_ident(map.get(list.get(functions, i), "name"));
-        map.set(reserved, fname, true);
-        i = i + 1;
-    }
-
-    ctx := map.new();
-    map.set(ctx, "globals", globals);
-    map.set(ctx, "global_names", global_names);
-    map.set(ctx, "reference", ref_mode);
-    map.set(ctx, "needs_bool_check", false);
-    map.set(ctx, "needs_global_check", false);
-
-    fn_lines := list.new();
-    main_source := map.get(mir_program, "main_source");
-    i = 0;
     while i < list.length(functions) {
         fn_rec := list.get(functions, i);
-        include_fn := !program_only || text.ends_with(map.get(fn_rec, "canonical_module"), main_source);
-        if include_fn {
+        if !program_only || text.ends_with(map.get(fn_rec, "canonical_module"), main_source) {
             slot_names := emit_js_build_slot_names(fn_rec, reserved);
             param_count := map.get(fn_rec, "param_count");
             param_defs := list.new();
@@ -425,62 +379,103 @@ fn emit_js_from_mir(mir_program, options) {
         }
         i = i + 1;
     }
+    return 0;
+}
+
+/// Emit JS header, runtime guards, global declarations, and host helpers into out.
+fn emit_js_runtime_header(ctx, mir_program, globals, global_names, functions, ref_mode, out) {
+    if map.get(mir_program, "has_shebang") {
+        list.push_back(out, "#!/usr/bin/env node");
+    }
+    list.push_back(out, "\"use strict\";");
+    if map.get(ctx, "needs_bool_check") {
+        list.push_back(
+            out,
+            "function $mini_bool(v) { if (typeof v !== \"boolean\") throw new Error(\"condition must be boolean\"); return v; }"
+        );
+    }
+    if map.get(ctx, "needs_global_check") {
+        list.push_back(
+            out,
+            "function $mini_global(ready, value, name) { if (!ready) throw new Error(\"binding \" + name + \" used before initialization\"); return value; }"
+        );
+    }
+    i := 0;
+    while i < list.length(globals) {
+        g := list.get(globals, i);
+        list.push_back(out, "let " + list.get(global_names, i) + ";");
+        if map.get(g, "needs_init_guard") {
+            list.push_back(out, "let $init_" + number.to_text(i) + " = false;");
+        }
+        i = i + 1;
+    }
+    emitted_hosts := map.new();
+    i = 0;
+    while i < list.length(functions) {
+        map.set(emitted_hosts, map.get(list.get(functions, i), "name"), true);
+        i = i + 1;
+    }
+    host_calls := map.get(mir_program, "host_calls");
+    i = 0;
+    while i < list.length(host_calls) {
+        hc := list.get(host_calls, i);
+        emit_js_append_host(
+            emitted_hosts,
+            out,
+            map.get(hc, "logical_module"),
+            map.get(hc, "name"),
+            ref_mode
+        );
+        i = i + 1;
+    }
+    return 0;
+}
+
+/// Emit complete Node/browser-compatible JavaScript from a MiniIR program.
+fn emit_js_from_mir(mir_program, options) {
+    ref_mode := false;
+    program_only := false;
+    if value.is_map(options) {
+        if map.has(options, "reference") {
+            ref_mode = map.get(options, "reference");
+        }
+        if map.has(options, "program_only") {
+            program_only = map.get(options, "program_only");
+        }
+    }
+
+    globals := map.get(mir_program, "globals");
+    functions := map.get(mir_program, "functions");
+    global_names := list.new();
+    reserved := map.new();
+    i := 0;
+    while i < list.length(globals) {
+        gname := emit_js_ident(map.get(list.get(globals, i), "name"));
+        list.push_back(global_names, gname);
+        map.set(reserved, gname, true);
+        i = i + 1;
+    }
+    i = 0;
+    while i < list.length(functions) {
+        map.set(reserved, emit_js_ident(map.get(list.get(functions, i), "name")), true);
+        i = i + 1;
+    }
+
+    ctx := map.new();
+    map.set(ctx, "globals", globals);
+    map.set(ctx, "global_names", global_names);
+    map.set(ctx, "reference", ref_mode);
+    map.set(ctx, "needs_bool_check", false);
+    map.set(ctx, "needs_global_check", false);
+
+    fn_lines := list.new();
+    emit_js_functions(ctx, functions, reserved, map.get(mir_program, "main_source"), program_only, fn_lines);
 
     out := list.new();
     if !program_only {
-        if map.get(mir_program, "has_shebang") {
-            list.push_back(out, "#!/usr/bin/env node");
-        }
-        list.push_back(out, "\"use strict\";");
-        if map.get(ctx, "needs_bool_check") {
-            list.push_back(
-                out,
-                "function $mini_bool(v) { if (typeof v !== \"boolean\") throw new Error(\"condition must be boolean\"); return v; }"
-            );
-        }
-        if map.get(ctx, "needs_global_check") {
-            list.push_back(
-                out,
-                "function $mini_global(ready, value, name) { if (!ready) throw new Error(\"binding \" + name + \" used before initialization\"); return value; }"
-            );
-        }
-        i = 0;
-        while i < list.length(globals) {
-            g := list.get(globals, i);
-            gname := list.get(global_names, i);
-            list.push_back(out, "let " + gname + ";");
-            if map.get(g, "needs_init_guard") {
-                list.push_back(out, "let $init_" + number.to_text(i) + " = false;");
-            }
-            i = i + 1;
-        }
-        emitted_hosts := map.new();
-        // Avoid emitting a host helper if a user/MiniSTD function with the same name is already emitted.
-        i = 0;
-        while i < list.length(functions) {
-            map.set(emitted_hosts, map.get(list.get(functions, i), "name"), true);
-            i = i + 1;
-        }
-        host_calls := map.get(mir_program, "host_calls");
-        i = 0;
-        while i < list.length(host_calls) {
-            hc := list.get(host_calls, i);
-            emit_js_append_host(
-                emitted_hosts,
-                out,
-                map.get(hc, "logical_module"),
-                map.get(hc, "name"),
-                ref_mode
-            );
-            i = i + 1;
-        }
+        emit_js_runtime_header(ctx, mir_program, globals, global_names, functions, ref_mode, out);
     }
-
-    i = 0;
-    while i < list.length(fn_lines) {
-        list.push_back(out, list.get(fn_lines, i));
-        i = i + 1;
-    }
+    list.push_back_list(out, fn_lines);
 
     if !program_only {
         init_order := map.get(mir_program, "init_order");
@@ -547,15 +542,15 @@ fn emit_js_ast_expr(node) {
             list.push_back(chain, cur);
             cur = map.get(cur, "left");
         }
-        acc := emit_js_ast_expr(cur);
+        parts := list.of(emit_js_ast_expr(cur));
         idx := list.length(chain) - 1;
         while idx >= 0 {
             bnode := list.get(chain, idx);
-            op := emit_js_operator(map.get(bnode, "operator"));
-            acc = acc + " " + op + " " + emit_js_ast_expr(map.get(bnode, "right"));
+            list.push_back(parts, emit_js_operator(map.get(bnode, "operator")));
+            list.push_back(parts, emit_js_ast_expr(map.get(bnode, "right")));
             idx = idx - 1;
         }
-        return acc;
+        return list.join(" ", parts);
     }
     if kind == ast_mod.AST_CALL {
         args := map.get(node, "arguments");
@@ -574,105 +569,92 @@ fn emit_js_ast_expr(node) {
     return "0";
 }
 
+/// Emit one MiniAST statement into clean source-shape JS.
+fn emit_js_ast_stmt(stmt, depth, pad, out) {
+    kind := map.get(stmt, "node_kind");
+    if kind == ast_mod.AST_IMPORT {
+        return 0;
+    }
+    if kind == ast_mod.AST_FUNCTION {
+        if map.get(stmt, "intrinsic_kind") == "hard" || map.get(stmt, "body") == 0 {
+            return 0;
+        }
+        params := map.get(stmt, "parameters");
+        pstrs := list.new();
+        p := 0;
+        while p < list.length(params) {
+            list.push_back(pstrs, emit_js_ident(map.get(list.get(params, p), "name")) + " = 0");
+            p = p + 1;
+        }
+        list.push_back(
+            out,
+            pad + "function " + emit_js_ident(map.get(stmt, "name")) + "(" + list.join(", ", pstrs) + ") {"
+        );
+        if map.has(stmt, "captures_arguments") && map.get(stmt, "captures_arguments") {
+            list.push_back(out, emit_js_indent(depth + 1) + "const $mini_fn_args = Array.prototype.slice.call(arguments);");
+        }
+        emit_js_ast_stmts(map.get(map.get(stmt, "body"), "statements"), depth + 1, out);
+        list.push_back(out, pad + "}");
+        return 0;
+    }
+    if kind == ast_mod.AST_BINDING {
+        list.push_back(
+            out,
+            pad + "let " + emit_js_ident(map.get(stmt, "name")) + " = " + emit_js_ast_expr(map.get(stmt, "initializer"))
+            + ";"
+        );
+        return 0;
+    }
+    if kind == ast_mod.AST_ASSIGNMENT {
+        list.push_back(
+            out,
+            pad + emit_js_ident(map.get(stmt, "name")) + " = " + emit_js_ast_expr(map.get(stmt, "value")) + ";"
+        );
+        return 0;
+    }
+    if kind == ast_mod.AST_CALL_STATEMENT {
+        list.push_back(out, pad + emit_js_ast_expr(map.get(stmt, "expression")) + ";");
+        return 0;
+    }
+    if kind == ast_mod.AST_RETURN {
+        list.push_back(out, pad + "return " + emit_js_ast_expr(map.get(stmt, "value")) + ";");
+        return 0;
+    }
+    if kind == ast_mod.AST_IF {
+        list.push_back(out, pad + "if (" + emit_js_ast_expr(map.get(stmt, "condition")) + ") {");
+        emit_js_ast_stmts(map.get(map.get(stmt, "consequent"), "statements"), depth + 1, out);
+        if map.has(stmt, "alternate") && map.get(stmt, "alternate") != 0 {
+            alt := map.get(stmt, "alternate");
+            list.push_back(out, pad + "} else {");
+            if map.get(alt, "node_kind") == ast_mod.AST_BLOCK {
+                emit_js_ast_stmts(map.get(alt, "statements"), depth + 1, out);
+            } else {
+                emit_js_ast_stmts(list.of(alt), depth + 1, out);
+            }
+        }
+        list.push_back(out, pad + "}");
+        return 0;
+    }
+    if kind == ast_mod.AST_WHILE {
+        list.push_back(out, pad + "while (" + emit_js_ast_expr(map.get(stmt, "condition")) + ") {");
+        emit_js_ast_stmts(map.get(map.get(stmt, "body"), "statements"), depth + 1, out);
+        list.push_back(out, pad + "}");
+        return 0;
+    }
+    if kind == ast_mod.AST_BLOCK {
+        list.push_back(out, pad + "{");
+        emit_js_ast_stmts(map.get(stmt, "statements"), depth + 1, out);
+        list.push_back(out, pad + "}");
+    }
+    return 0;
+}
+
 /// Emit a list of MiniAST statements into clean source-shape JS.
 fn emit_js_ast_stmts(stmts, depth, out) {
     pad := emit_js_indent(depth);
     i := 0;
     while i < list.length(stmts) {
-        stmt := list.get(stmts, i);
-        kind := map.get(stmt, "node_kind");
-        if kind == ast_mod.AST_IMPORT {
-            skip_imp := 0;
-        } else {
-            if kind == ast_mod.AST_FUNCTION {
-                if map.get(stmt, "intrinsic_kind") != "hard" && map.get(stmt, "body") != 0 {
-                    params := map.get(stmt, "parameters");
-                    pstrs := list.new();
-                    p := 0;
-                    while p < list.length(params) {
-                        list.push_back(pstrs, emit_js_ident(map.get(list.get(params, p), "name")) + " = 0");
-                        p = p + 1;
-                    }
-                    list.push_back(
-                        out,
-                        pad + "function " + emit_js_ident(map.get(stmt, "name")) + "(" + list.join(", ", pstrs) + ") {"
-                    );
-                    if map.has(stmt, "captures_arguments") && map.get(stmt, "captures_arguments") {
-                        list.push_back(
-                            out,
-                            emit_js_indent(depth + 1) + "const $mini_fn_args = Array.prototype.slice.call(arguments);"
-                        );
-                    }
-                    emit_js_ast_stmts(map.get(map.get(stmt, "body"), "statements"), depth + 1, out);
-                    list.push_back(out, pad + "}");
-                }
-            } else {
-                if kind == ast_mod.AST_BINDING {
-                    list.push_back(
-                        out,
-                        pad + "let " + emit_js_ident(map.get(stmt, "name")) + " = "
-                        + emit_js_ast_expr(map.get(stmt, "initializer")) + ";"
-                    );
-                } else {
-                    if kind == ast_mod.AST_ASSIGNMENT {
-                        list.push_back(
-                            out,
-                            pad + emit_js_ident(map.get(stmt, "name")) + " = "
-                            + emit_js_ast_expr(map.get(stmt, "value")) + ";"
-                        );
-                    } else {
-                        if kind == ast_mod.AST_CALL_STATEMENT {
-                            list.push_back(out, pad + emit_js_ast_expr(map.get(stmt, "expression")) + ";");
-                        } else {
-                            if kind == ast_mod.AST_RETURN {
-                                list.push_back(out, pad + "return " + emit_js_ast_expr(map.get(stmt, "value")) + ";");
-                            } else {
-                                if kind == ast_mod.AST_IF {
-                                    list.push_back(
-                                        out,
-                                        pad + "if (" + emit_js_ast_expr(map.get(stmt, "condition")) + ") {"
-                                    );
-                                    emit_js_ast_stmts(
-                                        map.get(map.get(stmt, "consequent"), "statements"),
-                                        depth + 1,
-                                        out
-                                    );
-                                    if map.has(stmt, "alternate") && map.get(stmt, "alternate") != 0 {
-                                        alt := map.get(stmt, "alternate");
-                                        list.push_back(out, pad + "} else {");
-                                        if map.get(alt, "node_kind") == ast_mod.AST_BLOCK {
-                                            emit_js_ast_stmts(map.get(alt, "statements"), depth + 1, out);
-                                        } else {
-                                            emit_js_ast_stmts(list.of(alt), depth + 1, out);
-                                        }
-                                    }
-                                    list.push_back(out, pad + "}");
-                                } else {
-                                    if kind == ast_mod.AST_WHILE {
-                                        list.push_back(
-                                            out,
-                                            pad + "while (" + emit_js_ast_expr(map.get(stmt, "condition")) + ") {"
-                                        );
-                                        emit_js_ast_stmts(
-                                            map.get(map.get(stmt, "body"), "statements"),
-                                            depth + 1,
-                                            out
-                                        );
-                                        list.push_back(out, pad + "}");
-                                    } else {
-                                        if kind == ast_mod.AST_BLOCK {
-                                            list.push_back(out, pad + "{");
-                                            emit_js_ast_stmts(map.get(stmt, "statements"), depth + 1, out);
-                                            list.push_back(out, pad + "}");
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        emit_js_ast_stmt(list.get(stmts, i), depth, pad, out);
         i = i + 1;
     }
     return 0;

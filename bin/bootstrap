@@ -726,6 +726,57 @@ function trim(text = 0) {
     }
     return text_slice(text, start, end);
 }
+function repeat(chunk = 0, count = 0) {
+    let $sc2$2 = true;
+    if ((!core_value__is_text(chunk))) {
+    } else {
+        $sc2$2 = (!is_number(count));
+    }
+    let $sc3$3 = true;
+    if ($sc2$2) {
+    } else {
+        $sc3$3 = (count <= 0);
+    }
+    let $sc4$4 = true;
+    if ($sc3$3) {
+    } else {
+        $sc4$4 = (chunk === "");
+    }
+    if ($sc4$4) {
+        return "";
+    }
+    let powers = list_new();
+    let chunks = list_new();
+    let bit = 1;
+    let piece = chunk;
+    while ((bit <= count)) {
+        push_back(powers, bit);
+        push_back(chunks, piece);
+        if ((bit <= (count - bit))) {
+            bit = (bit + bit);
+            piece = (piece + piece);
+        } else {
+            bit = (count + 1);
+        }
+    }
+    let parts = list_new();
+    let rem = count;
+    let i = ((powers).length - 1);
+    for (;;) {
+        let $sc12$12 = false;
+        if ((i >= 0)) {
+            $sc12$12 = (rem > 0);
+        }
+        if (!($sc12$12)) break;
+        let step = list_get(powers, i);
+        if ((rem >= step)) {
+            push_back(parts, list_get(chunks, i));
+            rem = (rem - step);
+        }
+        i = (i - 1);
+    }
+    return list_join("", parts);
+}
 function replace(source = 0, needle = 0, replacement = 0) {
     let $sc3$3 = true;
     if ((!core_value__is_text(source))) {
@@ -759,6 +810,24 @@ function push_back(items = 0, value = 0) {
 function core_list__of() {
     const $mini_fn_args = Array.prototype.slice.call(arguments);
     return $mini_fn_args;
+}
+function push_back_list(destination = 0) {
+    const $mini_fn_args = Array.prototype.slice.call(arguments);
+    let lists = $mini_fn_args;
+    let list_index = 1;
+    while ((list_index < (lists).length)) {
+        let source = list_get(lists, list_index);
+        if (is_list(source)) {
+            let source_length = (source).length;
+            let item_index = 0;
+            while ((item_index < source_length)) {
+                push_back(destination, list_get(source, item_index));
+                item_index = (item_index + 1);
+            }
+        }
+        list_index = (list_index + 1);
+    }
+    return 0;
 }
 function write_line() {
     const $mini_fn_args = Array.prototype.slice.call(arguments);
@@ -5187,13 +5256,7 @@ function emit_js_build_slot_names(fn_rec = 0, reserved_names = 0) {
     return slot_names;
 }
 function emit_js_indent(depth = 0) {
-    let parts = list_new();
-    let i = 0;
-    while ((i < depth)) {
-        push_back(parts, "    ");
-        i = (i + 1);
-    }
-    return list_join("", parts);
+    return repeat("    ", depth);
 }
 function emit_js_lowering_safe(form = 0, arg_count = 0) {
     if ((text_find(form, "{...}") >= 0)) {
@@ -5517,6 +5580,73 @@ function emit_js_append_host(emitted = 0, out = 0, logical_module = 0, name = 0,
     }
     return 0;
 }
+function emit_js_functions(ctx = 0, functions = 0, reserved = 0, main_source = 0, program_only = 0, fn_lines = 0) {
+    let i = 0;
+    while ((i < (functions).length)) {
+        let fn_rec = list_get(functions, i);
+        let $sc8$8 = true;
+        if ((!$mini_bool(program_only))) {
+        } else {
+            $sc8$8 = ends_with(map_get(fn_rec, "canonical_module"), main_source);
+        }
+        if ($sc8$8) {
+            let slot_names = emit_js_build_slot_names(fn_rec, reserved);
+            let param_count = map_get(fn_rec, "param_count");
+            let param_defs = list_new();
+            let p = 0;
+            while ((p < param_count)) {
+                push_back(param_defs, (list_get(slot_names, p) + " = 0"));
+                p = (p + 1);
+            }
+            let fname = emit_js_ident(map_get(fn_rec, "name"));
+            let $t14$14 = (("function " + fname) + "(");
+            push_back(fn_lines, (($t14$14 + list_join(", ", param_defs)) + ") {"));
+            if ($mini_bool(map_get(fn_rec, "captures_args"))) {
+                push_back(fn_lines, "    const $mini_fn_args = Array.prototype.slice.call(arguments);");
+            }
+            emit_js_stmts(ctx, map_get(fn_rec, "body"), slot_names, 1, fn_lines);
+            push_back(fn_lines, "}");
+        }
+        i = (i + 1);
+    }
+    return 0;
+}
+function emit_js_runtime_header(ctx = 0, mir_program = 0, globals = 0, global_names = 0, functions = 0, ref_mode = 0, out = 0) {
+    if ($mini_bool(map_get(mir_program, "has_shebang"))) {
+        push_back(out, "#!/usr/bin/env node");
+    }
+    push_back(out, "\"use strict\";");
+    if ($mini_bool(map_get(ctx, "needs_bool_check"))) {
+        push_back(out, "function $mini_bool(v) { if (typeof v !== \"boolean\") throw new Error(\"condition must be boolean\"); return v; }");
+    }
+    if ($mini_bool(map_get(ctx, "needs_global_check"))) {
+        push_back(out, "function $mini_global(ready, value, name) { if (!ready) throw new Error(\"binding \" + name + \" used before initialization\"); return value; }");
+    }
+    let i = 0;
+    while ((i < (globals).length)) {
+        let g = list_get(globals, i);
+        push_back(out, (("let " + list_get(global_names, i)) + ";"));
+        if ($mini_bool(map_get(g, "needs_init_guard"))) {
+            push_back(out, (("let $init_" + number_to_text(i)) + " = false;"));
+        }
+        i = (i + 1);
+    }
+    let emitted_hosts = map_new();
+    i = 0;
+    while ((i < (functions).length)) {
+        map_set(emitted_hosts, map_get(list_get(functions, i), "name"), true);
+        i = (i + 1);
+    }
+    let host_calls = map_get(mir_program, "host_calls");
+    i = 0;
+    while ((i < (host_calls).length)) {
+        let hc = list_get(host_calls, i);
+        let $t12$12 = map_get(hc, "logical_module");
+        emit_js_append_host(emitted_hosts, out, $t12$12, map_get(hc, "name"), ref_mode);
+        i = (i + 1);
+    }
+    return 0;
+}
 function emit_js_from_mir(mir_program = 0, options = 0) {
     let ref_mode = false;
     let program_only = false;
@@ -5529,6 +5659,7 @@ function emit_js_from_mir(mir_program = 0, options = 0) {
         }
     }
     let globals = map_get(mir_program, "globals");
+    let functions = map_get(mir_program, "functions");
     let global_names = list_new();
     let reserved = map_new();
     let i = 0;
@@ -5538,11 +5669,9 @@ function emit_js_from_mir(mir_program = 0, options = 0) {
         map_set(reserved, gname, true);
         i = (i + 1);
     }
-    let functions = map_get(mir_program, "functions");
     i = 0;
     while ((i < (functions).length)) {
-        let fname = emit_js_ident(map_get(list_get(functions, i), "name"));
-        map_set(reserved, fname, true);
+        map_set(reserved, emit_js_ident(map_get(list_get(functions, i), "name")), true);
         i = (i + 1);
     }
     let ctx = map_new();
@@ -5552,78 +5681,12 @@ function emit_js_from_mir(mir_program = 0, options = 0) {
     map_set(ctx, "needs_bool_check", false);
     map_set(ctx, "needs_global_check", false);
     let fn_lines = list_new();
-    let main_source = map_get(mir_program, "main_source");
-    i = 0;
-    while ((i < (functions).length)) {
-        let fn_rec = list_get(functions, i);
-        let $sc15$15 = true;
-        if ((!program_only)) {
-        } else {
-            $sc15$15 = ends_with(map_get(fn_rec, "canonical_module"), main_source);
-        }
-        let include_fn = $sc15$15;
-        if (include_fn) {
-            let slot_names = emit_js_build_slot_names(fn_rec, reserved);
-            let param_count = map_get(fn_rec, "param_count");
-            let param_defs = list_new();
-            let p = 0;
-            while ((p < param_count)) {
-                push_back(param_defs, (list_get(slot_names, p) + " = 0"));
-                p = (p + 1);
-            }
-            let fname$21 = emit_js_ident(map_get(fn_rec, "name"));
-            let $t22$22 = (("function " + fname$21) + "(");
-            push_back(fn_lines, (($t22$22 + list_join(", ", param_defs)) + ") {"));
-            if ($mini_bool(map_get(fn_rec, "captures_args"))) {
-                push_back(fn_lines, "    const $mini_fn_args = Array.prototype.slice.call(arguments);");
-            }
-            emit_js_stmts(ctx, map_get(fn_rec, "body"), slot_names, 1, fn_lines);
-            push_back(fn_lines, "}");
-        }
-        i = (i + 1);
-    }
+    emit_js_functions(ctx, functions, reserved, map_get(mir_program, "main_source"), program_only, fn_lines);
     let out = list_new();
     if ((!program_only)) {
-        if ($mini_bool(map_get(mir_program, "has_shebang"))) {
-            push_back(out, "#!/usr/bin/env node");
-        }
-        push_back(out, "\"use strict\";");
-        if ($mini_bool(map_get(ctx, "needs_bool_check"))) {
-            push_back(out, "function $mini_bool(v) { if (typeof v !== \"boolean\") throw new Error(\"condition must be boolean\"); return v; }");
-        }
-        if ($mini_bool(map_get(ctx, "needs_global_check"))) {
-            push_back(out, "function $mini_global(ready, value, name) { if (!ready) throw new Error(\"binding \" + name + \" used before initialization\"); return value; }");
-        }
-        i = 0;
-        while ((i < (globals).length)) {
-            let g = list_get(globals, i);
-            let gname$25 = list_get(global_names, i);
-            push_back(out, (("let " + gname$25) + ";"));
-            if ($mini_bool(map_get(g, "needs_init_guard"))) {
-                push_back(out, (("let $init_" + number_to_text(i)) + " = false;"));
-            }
-            i = (i + 1);
-        }
-        let emitted_hosts = map_new();
-        i = 0;
-        while ((i < (functions).length)) {
-            map_set(emitted_hosts, map_get(list_get(functions, i), "name"), true);
-            i = (i + 1);
-        }
-        let host_calls = map_get(mir_program, "host_calls");
-        i = 0;
-        while ((i < (host_calls).length)) {
-            let hc = list_get(host_calls, i);
-            let $t29$29 = map_get(hc, "logical_module");
-            emit_js_append_host(emitted_hosts, out, $t29$29, map_get(hc, "name"), ref_mode);
-            i = (i + 1);
-        }
+        emit_js_runtime_header(ctx, mir_program, globals, global_names, functions, ref_mode, out);
     }
-    i = 0;
-    while ((i < (fn_lines).length)) {
-        push_back(out, list_get(fn_lines, i));
-        i = (i + 1);
-    }
+    push_back_list(out, fn_lines);
     if ((!program_only)) {
         let init_order = map_get(mir_program, "init_order");
         if (((init_order).length > 0)) {

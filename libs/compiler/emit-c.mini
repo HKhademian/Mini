@@ -125,8 +125,22 @@ fn emit_c_is_safe_int_text(raw) {
     return true;
 }
 
+/// Validate a top-level global read against module initialization order.
+fn validate_read_order(vctx, node, key) {
+    global_mod_idx := map.get(vctx, "global_mod_idx");
+    mod_idx := map.get(vctx, "mod_idx");
+    if map.has(global_mod_idx, key) && map.get(global_mod_idx, key) > mod_idx
+        && !map.has(map.get(vctx, "assigned_globals"), key) {
+        list.push_back(
+            map.get(vctx, "diags"),
+            diag.diag_error("emit-c", node, "C target cannot read a binding before its file runs")
+        );
+    }
+    return 0;
+}
+
 /// Walk an AST node for C-target compile-time restrictions (safe integers and top-level init order).
-fn emit_c_validate_node(node, in_top_level, mod_idx, global_mod_idx, assigned_globals, diags) {
+fn emit_c_validate_node(node, in_top_level, vctx) {
     if node == 0 || !value.is_map(node) {
         return 0;
     }
@@ -136,12 +150,8 @@ fn emit_c_validate_node(node, in_top_level, mod_idx, global_mod_idx, assigned_gl
             raw := map.get(node, "raw");
             if value.is_text(raw) && !emit_c_is_safe_int_text(raw) {
                 list.push_back(
-                    diags,
-                    diag.diag_error(
-                        "emit-c",
-                        node,
-                        "C target supports only safe integer literals"
-                    )
+                    map.get(vctx, "diags"),
+                    diag.diag_error("emit-c", node, "C target supports only safe integer literals")
                 );
             }
         }
@@ -149,34 +159,20 @@ fn emit_c_validate_node(node, in_top_level, mod_idx, global_mod_idx, assigned_gl
     }
     if kind == ast.AST_MEMBER {
         if in_top_level && map.has(node, "resolved_qkey") {
-            qkey := map.get(node, "resolved_qkey");
-            if map.has(global_mod_idx, qkey) && map.get(global_mod_idx, qkey) > mod_idx
-                && !map.has(assigned_globals, qkey) {
-                list.push_back(
-                    diags,
-                    diag.diag_error("emit-c", node, "C target cannot read a binding before its file runs")
-                );
-            }
+            validate_read_order(vctx, node, map.get(node, "resolved_qkey"));
         }
         return 0;
     }
     if kind == ast.AST_NAME {
         if in_top_level {
-            name := map.get(node, "name");
-            if map.has(global_mod_idx, name) && map.get(global_mod_idx, name) > mod_idx
-                && !map.has(assigned_globals, name) {
-                list.push_back(
-                    diags,
-                    diag.diag_error("emit-c", node, "C target cannot read a binding before its file runs")
-                );
-            }
+            validate_read_order(vctx, node, map.get(node, "name"));
         }
         return 0;
     }
     if kind == ast.AST_FUNCTION {
         body := map.get(node, "body");
         if body != 0 {
-            emit_c_validate_node(body, false, mod_idx, global_mod_idx, assigned_globals, diags);
+            emit_c_validate_node(body, false, vctx);
         }
         return 0;
     }
@@ -184,170 +180,56 @@ fn emit_c_validate_node(node, in_top_level, mod_idx, global_mod_idx, assigned_gl
         stmts := map.get(node, "statements");
         i := 0;
         while i < list.length(stmts) {
-            emit_c_validate_node(
-                list.get(stmts, i),
-                in_top_level,
-                mod_idx,
-                global_mod_idx,
-                assigned_globals,
-                diags
-            );
+            emit_c_validate_node(list.get(stmts, i), in_top_level, vctx);
             i = i + 1;
         }
         return 0;
     }
-    if kind == ast.AST_BINDING {
-        emit_c_validate_node(
-            map.get(node, "initializer"),
-            in_top_level,
-            mod_idx,
-            global_mod_idx,
-            assigned_globals,
-            diags
-        );
-        if in_top_level {
-            map.set(assigned_globals, map.get(node, "name"), true);
+    if kind == ast.AST_BINDING || kind == ast.AST_ASSIGNMENT {
+        field := "value";
+        if kind == ast.AST_BINDING {
+            field = "initializer";
         }
-        return 0;
-    }
-    if kind == ast.AST_ASSIGNMENT {
-        emit_c_validate_node(
-            map.get(node, "value"),
-            in_top_level,
-            mod_idx,
-            global_mod_idx,
-            assigned_globals,
-            diags
-        );
+        emit_c_validate_node(map.get(node, field), in_top_level, vctx);
         if in_top_level {
-            map.set(assigned_globals, map.get(node, "name"), true);
+            map.set(map.get(vctx, "assigned_globals"), map.get(node, "name"), true);
         }
         return 0;
     }
     if kind == ast.AST_RETURN {
-        emit_c_validate_node(
-            map.get(node, "value"),
-            in_top_level,
-            mod_idx,
-            global_mod_idx,
-            assigned_globals,
-            diags
-        );
-        return 0;
+        return emit_c_validate_node(map.get(node, "value"), in_top_level, vctx);
     }
-    if kind == ast.AST_CALL_STATEMENT {
-        emit_c_validate_node(
-            map.get(node, "expression"),
-            in_top_level,
-            mod_idx,
-            global_mod_idx,
-            assigned_globals,
-            diags
-        );
-        return 0;
-    }
-    if kind == ast.AST_GROUP {
-        emit_c_validate_node(
-            map.get(node, "expression"),
-            in_top_level,
-            mod_idx,
-            global_mod_idx,
-            assigned_globals,
-            diags
-        );
-        return 0;
+    if kind == ast.AST_CALL_STATEMENT || kind == ast.AST_GROUP {
+        return emit_c_validate_node(map.get(node, "expression"), in_top_level, vctx);
     }
     if kind == ast.AST_IF {
-        emit_c_validate_node(
-            map.get(node, "condition"),
-            in_top_level,
-            mod_idx,
-            global_mod_idx,
-            assigned_globals,
-            diags
-        );
-        emit_c_validate_node(
-            map.get(node, "consequent"),
-            false,
-            mod_idx,
-            global_mod_idx,
-            assigned_globals,
-            diags
-        );
+        emit_c_validate_node(map.get(node, "condition"), in_top_level, vctx);
+        emit_c_validate_node(map.get(node, "consequent"), false, vctx);
         if map.has(node, "alternate") {
-            emit_c_validate_node(
-                map.get(node, "alternate"),
-                false,
-                mod_idx,
-                global_mod_idx,
-                assigned_globals,
-                diags
-            );
+            emit_c_validate_node(map.get(node, "alternate"), false, vctx);
         }
         return 0;
     }
     if kind == ast.AST_WHILE {
-        emit_c_validate_node(
-            map.get(node, "condition"),
-            in_top_level,
-            mod_idx,
-            global_mod_idx,
-            assigned_globals,
-            diags
-        );
-        emit_c_validate_node(map.get(node, "body"), false, mod_idx, global_mod_idx, assigned_globals, diags);
-        return 0;
+        emit_c_validate_node(map.get(node, "condition"), in_top_level, vctx);
+        return emit_c_validate_node(map.get(node, "body"), false, vctx);
     }
     if kind == ast.AST_UNARY {
-        emit_c_validate_node(
-            map.get(node, "operand"),
-            in_top_level,
-            mod_idx,
-            global_mod_idx,
-            assigned_globals,
-            diags
-        );
-        return 0;
+        return emit_c_validate_node(map.get(node, "operand"), in_top_level, vctx);
     }
     if kind == ast.AST_BINARY {
         op := map.get(node, "operator");
-        emit_c_validate_node(
-            map.get(node, "left"),
-            in_top_level,
-            mod_idx,
-            global_mod_idx,
-            assigned_globals,
-            diags
-        );
-        rhs_unguarded := in_top_level;
-        if op == "&&" || op == "||" {
-            rhs_unguarded = false;
-        }
-        emit_c_validate_node(
-            map.get(node, "right"),
-            rhs_unguarded,
-            mod_idx,
-            global_mod_idx,
-            assigned_globals,
-            diags
-        );
-        return 0;
+        emit_c_validate_node(map.get(node, "left"), in_top_level, vctx);
+        rhs_unguarded := in_top_level && op != "&&" && op != "||";
+        return emit_c_validate_node(map.get(node, "right"), rhs_unguarded, vctx);
     }
     if kind == ast.AST_CALL {
         args := map.get(node, "arguments");
         i := 0;
         while i < list.length(args) {
-            emit_c_validate_node(
-                list.get(args, i),
-                in_top_level,
-                mod_idx,
-                global_mod_idx,
-                assigned_globals,
-                diags
-            );
+            emit_c_validate_node(list.get(args, i), in_top_level, vctx);
             i = i + 1;
         }
-        return 0;
     }
     return 0;
 }
@@ -362,8 +244,7 @@ fn emit_c_validate_checked(checked) {
     m := 0;
     while m < list.length(order) {
         canonical := list.get(order, m);
-        mod_rec := map.get(modules_map, canonical);
-        body := map.get(map.get(mod_rec, "ast"), "body");
+        body := map.get(map.get(map.get(modules_map, canonical), "ast"), "body");
         i := 0;
         while i < list.length(body) {
             stmt := list.get(body, i);
@@ -381,14 +262,17 @@ fn emit_c_validate_checked(checked) {
         }
         m = m + 1;
     }
-    assigned_globals := map.new();
+    vctx := map.new();
+    map.set(vctx, "global_mod_idx", global_mod_idx);
+    map.set(vctx, "assigned_globals", map.new());
+    map.set(vctx, "diags", diags);
     m = 0;
     while m < list.length(order) {
-        mod_rec := map.get(modules_map, list.get(order, m));
-        body := map.get(map.get(mod_rec, "ast"), "body");
+        map.set(vctx, "mod_idx", m);
+        body := map.get(map.get(map.get(modules_map, list.get(order, m)), "ast"), "body");
         i := 0;
         while i < list.length(body) {
-            emit_c_validate_node(list.get(body, i), true, m, global_mod_idx, assigned_globals, diags);
+            emit_c_validate_node(list.get(body, i), true, vctx);
             i = i + 1;
         }
         m = m + 1;
@@ -743,13 +627,7 @@ fn emit_c_value_constructor() {
 
 /// Return indentation spaces for C output.
 fn emit_c_pad(depth) {
-    parts := list.new();
-    i := 0;
-    while i < depth {
-        list.push_back(parts, "    ");
-        i = i + 1;
-    }
-    return list.join("", parts);
+    return str.repeat("    ", depth);
 }
 
 /// Allocate a fresh C temporary variable name in the current function.
@@ -836,43 +714,148 @@ fn emit_c_string_pool_lines(pool_bytes) {
     return out;
 }
 
+/// Emit C11 code assigning a MIR_CONST literal into dest.
+fn emit_c_const_expr(ctx, expr, dest, pad, out) {
+    k := map.get(expr, "kind");
+    v := map.get(expr, "value");
+    if k == "boolean" {
+        b := "0";
+        if v {
+            b = "1";
+        }
+        list.push_back(out, pad + dest + " = (MINI_ID(value)) MINI_VALUE_BOOLEAN(" + b + ");");
+        return 0;
+    }
+    if k == "number" {
+        list.push_back(out, pad + dest + " = (MINI_ID(value)) MINI_VALUE_NUMBER((double)(" + v + "));");
+        return 0;
+    }
+    entry := emit_c_intern_string(ctx, v);
+    list.push_back(
+        out,
+        pad + dest + " = (MINI_ID(value)) MINI_VALUE_TEXT_STATIC(&MINI_ID(str_pool), "
+        + number.to_text(map.get(entry, "offset")) + "u, "
+        + number.to_text(map.get(entry, "length")) + "u, "
+        + number.to_text(map.get(entry, "scalars")) + "u, "
+        + number.to_text(map.get(entry, "ascii")) + ");"
+    );
+    return 0;
+}
+
+/// Emit C11 code evaluating a MIR_BINARY expression into dest.
+fn emit_c_binary_expr(ctx, expr, dest, depth, pad, out) {
+    bop := map.get(expr, "operator");
+    l_hint := map.get(expr, "left_hint");
+    r_hint := map.get(expr, "right_hint");
+    left_tmp := emit_c_next_tmp(ctx);
+    right_tmp := emit_c_next_tmp(ctx);
+    list.push_back(out, pad + "MINI_ID(value) " + left_tmp + ";");
+    emit_c_expr(ctx, map.get(expr, "left"), left_tmp, depth, out);
+    list.push_back(out, pad + "MINI_ID(value) " + right_tmp + ";");
+    emit_c_expr(ctx, map.get(expr, "right"), right_tmp, depth, out);
+    if bop == "+" {
+        if l_hint == "num" && r_hint == "num" {
+            list.push_back(
+                out,
+                pad + dest + " = (MINI_ID(value)) MINI_VALUE_NUMBER(" + left_tmp + ".number + " + right_tmp + ".number);"
+            );
+        } else {
+            list.push_back(out, pad + "if (MINI_ID(add)(buffer, &" + left_tmp + ", " + right_tmp + ") != 0) return 1;");
+            list.push_back(out, pad + dest + " = " + left_tmp + ";");
+        }
+        return 0;
+    }
+    if bop == "-" || bop == "<" || bop == "<=" || bop == ">" || bop == ">=" {
+        if l_hint != "num" || r_hint != "num" {
+            list.push_back(
+                out,
+                pad + "if (" + left_tmp + ".kind != MINI_ID(kind_number) || " + right_tmp
+                + ".kind != MINI_ID(kind_number)) return 1;"
+            );
+        }
+        ctor := "MINI_VALUE_BOOLEAN";
+        if bop == "-" {
+            ctor = "MINI_VALUE_NUMBER";
+        }
+        list.push_back(
+            out,
+            pad + dest + " = (MINI_ID(value)) " + ctor + "(" + left_tmp + ".number " + bop + " " + right_tmp + ".number);"
+        );
+        return 0;
+    }
+    if bop == "==" || bop == "!=" {
+        if l_hint == "num" && r_hint == "num" {
+            list.push_back(
+                out,
+                pad + dest + " = (MINI_ID(value)) MINI_VALUE_BOOLEAN(" + left_tmp + ".number " + bop + " " + right_tmp
+                + ".number);"
+            );
+        } else if l_hint == "bool" && r_hint == "bool" {
+            list.push_back(
+                out,
+                pad + dest + " = (MINI_ID(value)) MINI_VALUE_BOOLEAN(" + left_tmp + ".boolean " + bop + " " + right_tmp
+                + ".boolean);"
+            );
+        } else {
+            eq_tmp := emit_c_next_tmp(ctx);
+            list.push_back(out, pad + "int " + eq_tmp + " = MINI_ID(equal)(" + left_tmp + ", " + right_tmp + ");");
+            if bop == "!=" {
+                list.push_back(out, pad + dest + " = (MINI_ID(value)) MINI_VALUE_BOOLEAN(!" + eq_tmp + ");");
+            } else {
+                list.push_back(out, pad + dest + " = (MINI_ID(value)) MINI_VALUE_BOOLEAN(" + eq_tmp + ");");
+            }
+        }
+    }
+    return 0;
+}
+
+/// Emit C11 code evaluating a MIR_CALL expression into dest.
+fn emit_c_call_expr(ctx, expr, dest, depth, pad, out) {
+    callee := map.get(expr, "callee");
+    args := map.get(expr, "args");
+    supplied := list.length(args);
+    call_count := supplied;
+    if map.get(expr, "is_host") || c_reg.emit_c_host_function_exists(callee) {
+        map.set(map.get(ctx, "used_hosts"), callee, true);
+    }
+    if map.get(expr, "is_host") {
+        host_arities := map.get(ctx, "host_arities");
+        if map.has(host_arities, callee) && call_count < map.get(host_arities, callee) {
+            call_count = map.get(host_arities, callee);
+        }
+    }
+    if call_count == 0 {
+        list.push_back(
+            out,
+            pad + "if (MINI_ID(fn_" + callee + ")(context, MINI_ID(params_make)(0, NULL), &" + dest + ") != 0) return 1;"
+        );
+        return 0;
+    }
+    arr := emit_c_next_tmp(ctx);
+    list.push_back(out, pad + "MINI_ID(value) " + arr + "[" + number.to_text(call_count) + "];");
+    i := 0;
+    while i < supplied {
+        emit_c_expr(ctx, list.get(args, i), arr + "[" + number.to_text(i) + "]", depth, out);
+        i = i + 1;
+    }
+    while i < call_count {
+        list.push_back(out, pad + arr + "[" + number.to_text(i) + "] = (MINI_ID(value)) MINI_VALUE_NUMBER(0);");
+        i = i + 1;
+    }
+    list.push_back(
+        out,
+        pad + "if (MINI_ID(fn_" + callee + ")(context, MINI_ID(params_make)(" + number.to_text(call_count) + ", " + arr
+        + "), &" + dest + ") != 0) return 1;"
+    );
+    return 0;
+}
+
 /// Emit code evaluating one MIR expression into C lvalue destination.
 fn emit_c_expr(ctx, expr, dest, depth, out) {
     pad := emit_c_pad(depth);
     op := map.get(expr, "op");
     if op == mir.MIR_CONST {
-        k := map.get(expr, "kind");
-        v := map.get(expr, "value");
-        if k == "boolean" {
-            b := "0";
-            if v {
-                b = "1";
-            }
-            list.push_back(out, pad + dest + " = (MINI_ID(value)) MINI_VALUE_BOOLEAN(" + b + ");");
-            return 0;
-        }
-        if k == "number" {
-            list.push_back(out, pad + dest + " = (MINI_ID(value)) MINI_VALUE_NUMBER((double)(" + v + "));");
-            return 0;
-        }
-        entry := emit_c_intern_string(ctx, v);
-        list.push_back(
-            out,
-            pad + dest + " = (MINI_ID(value)) MINI_VALUE_TEXT_STATIC(&MINI_ID(str_pool), "
-            + number.to_text(map.get(entry, "offset")) + "u, " + number.to_text(
-                map.get(
-                    entry,
-                    "length"
-                )
-            ) + "u, "
-            + number.to_text(map.get(entry, "scalars")) + "u, " + number.to_text(
-                map.get(
-                    entry,
-                    "ascii"
-                )
-            ) + ");"
-        );
-        return 0;
+        return emit_c_const_expr(ctx, expr, dest, pad, out);
     }
     if op == mir.MIR_LOCAL {
         src := "slot_" + number.to_text(map.get(expr, "slot"));
@@ -911,131 +894,10 @@ fn emit_c_expr(ctx, expr, dest, depth, out) {
         return 0;
     }
     if op == mir.MIR_BINARY {
-        bop := map.get(expr, "operator");
-        l_hint := map.get(expr, "left_hint");
-        r_hint := map.get(expr, "right_hint");
-        left_tmp := emit_c_next_tmp(ctx);
-        right_tmp := emit_c_next_tmp(ctx);
-        list.push_back(out, pad + "MINI_ID(value) " + left_tmp + ";");
-        emit_c_expr(ctx, map.get(expr, "left"), left_tmp, depth, out);
-        list.push_back(out, pad + "MINI_ID(value) " + right_tmp + ";");
-        emit_c_expr(ctx, map.get(expr, "right"), right_tmp, depth, out);
-        if bop == "+" {
-            if l_hint == "num" && r_hint == "num" {
-                list.push_back(
-                    out,
-                    pad + dest + " = (MINI_ID(value)) MINI_VALUE_NUMBER(" + left_tmp + ".number + " + right_tmp + ".number);"
-                );
-            } else {
-                list.push_back(
-                    out,
-                    pad + "if (MINI_ID(add)(buffer, &" + left_tmp + ", " + right_tmp + ") != 0) return 1;"
-                );
-                list.push_back(out, pad + dest + " = " + left_tmp + ";");
-            }
-            return 0;
-        }
-        if bop == "-" {
-            if l_hint != "num" || r_hint != "num" {
-                list.push_back(
-                    out,
-                    pad + "if (" + left_tmp + ".kind != MINI_ID(kind_number) || " + right_tmp
-                    + ".kind != MINI_ID(kind_number)) return 1;"
-                );
-            }
-            list.push_back(
-                out,
-                pad + dest + " = (MINI_ID(value)) MINI_VALUE_NUMBER(" + left_tmp + ".number - " + right_tmp + ".number);"
-            );
-            return 0;
-        }
-        if bop == "<" || bop == "<=" || bop == ">" || bop == ">=" {
-            if l_hint != "num" || r_hint != "num" {
-                list.push_back(
-                    out,
-                    pad + "if (" + left_tmp + ".kind != MINI_ID(kind_number) || " + right_tmp
-                    + ".kind != MINI_ID(kind_number)) return 1;"
-                );
-            }
-            list.push_back(
-                out,
-                pad + dest + " = (MINI_ID(value)) MINI_VALUE_BOOLEAN(" + left_tmp + ".number " + bop + " " + right_tmp
-                + ".number);"
-            );
-            return 0;
-        }
-        if bop == "==" || bop == "!=" {
-            if l_hint == "num" && r_hint == "num" {
-                list.push_back(
-                    out,
-                    pad + dest + " = (MINI_ID(value)) MINI_VALUE_BOOLEAN(" + left_tmp + ".number " + bop + " " + right_tmp
-                    + ".number);"
-                );
-            } else {
-                if l_hint == "bool" && r_hint == "bool" {
-                    list.push_back(
-                        out,
-                        pad + dest + " = (MINI_ID(value)) MINI_VALUE_BOOLEAN(" + left_tmp + ".boolean " + bop + " "
-                        + right_tmp + ".boolean);"
-                    );
-                } else {
-                    eq_tmp := emit_c_next_tmp(ctx);
-                    list.push_back(
-                        out,
-                        pad + "int " + eq_tmp + " = MINI_ID(equal)(" + left_tmp + ", " + right_tmp + ");"
-                    );
-                    if bop == "!=" {
-                        list.push_back(out, pad + dest + " = (MINI_ID(value)) MINI_VALUE_BOOLEAN(!" + eq_tmp + ");");
-                    } else {
-                        list.push_back(out, pad + dest + " = (MINI_ID(value)) MINI_VALUE_BOOLEAN(" + eq_tmp + ");");
-                    }
-                }
-            }
-            return 0;
-        }
-        return 0;
+        return emit_c_binary_expr(ctx, expr, dest, depth, pad, out);
     }
     if op == mir.MIR_CALL {
-        callee := map.get(expr, "callee");
-        args := map.get(expr, "args");
-        supplied := list.length(args);
-        call_count := supplied;
-        if map.get(expr, "is_host") || c_reg.emit_c_host_function_exists(callee) {
-            map.set(map.get(ctx, "used_hosts"), callee, true);
-        }
-        if map.get(expr, "is_host") {
-            host_arities := map.get(ctx, "host_arities");
-            if map.has(host_arities, callee) {
-                min_arity := map.get(host_arities, callee);
-                if call_count < min_arity {
-                    call_count = min_arity;
-                }
-            }
-        }
-        if call_count == 0 {
-            list.push_back(
-                out,
-                pad + "if (MINI_ID(fn_" + callee + ")(context, MINI_ID(params_make)(0, NULL), &" + dest + ") != 0) return 1;"
-            );
-            return 0;
-        }
-        arr := emit_c_next_tmp(ctx);
-        list.push_back(out, pad + "MINI_ID(value) " + arr + "[" + number.to_text(call_count) + "];");
-        i := 0;
-        while i < supplied {
-            emit_c_expr(ctx, list.get(args, i), arr + "[" + number.to_text(i) + "]", depth, out);
-            i = i + 1;
-        }
-        while i < call_count {
-            list.push_back(out, pad + arr + "[" + number.to_text(i) + "] = (MINI_ID(value)) MINI_VALUE_NUMBER(0);");
-            i = i + 1;
-        }
-        list.push_back(
-            out,
-            pad + "if (MINI_ID(fn_" + callee + ")(context, MINI_ID(params_make)(" + number.to_text(call_count) + ", "
-            + arr + "), &" + dest + ") != 0) return 1;"
-        );
-        return 0;
+        return emit_c_call_expr(ctx, expr, dest, depth, pad, out);
     }
     return 0;
 }
@@ -1128,6 +990,312 @@ fn emit_c_stmts(ctx, stmts, depth, out) {
     return 0;
 }
 
+/// Emit C11 prototypes and function bodies for all MIR functions.
+fn emit_c_function_defs(ctx, functions, prototypes, fn_defs) {
+    i := 0;
+    while i < list.length(functions) {
+        fn_rec := list.get(functions, i);
+        is_init := map.get(fn_rec, "is_init");
+        c_ident := emit_c_fn_ident(map.get(fn_rec, "name"));
+        map.set(ctx, "tmp", 0);
+        map.set(ctx, "is_init", is_init);
+
+        sig := "int MINI_ID(" + c_ident + ")(MINI_ID(context) *context, MINI_ID(params) params, MINI_ID(value) *result)";
+        if is_init {
+            sig = "static int MINI_ID(" + c_ident + ")(MINI_ID(context) *context)";
+        }
+        list.push_back(prototypes, sig + ";");
+        list.push_back(fn_defs, sig + " {");
+        if !is_init {
+            list.push_back(fn_defs, "    if (params.count && !params.args) return 1;");
+            list.push_back(fn_defs, "    (void)params;");
+        }
+        list.push_back(fn_defs, "    MINI_ID(text_buffer) *buffer = &context->buffer;");
+        list.push_back(fn_defs, "    (void)buffer;");
+        local_count := map.get(fn_rec, "local_count");
+        param_count := map.get(fn_rec, "param_count");
+        slot := 0;
+        while slot < local_count {
+            slot_s := number.to_text(slot);
+            if !is_init && slot < param_count {
+                list.push_back(
+                    fn_defs,
+                    "    MINI_ID(value) slot_" + slot_s + " = params.count > " + slot_s + " ? params.args[" + slot_s
+                    + "] : (MINI_ID(value)) MINI_VALUE_NUMBER(0);"
+                );
+            } else {
+                list.push_back(fn_defs, "    MINI_ID(value) slot_" + slot_s + " = (MINI_ID(value)) MINI_VALUE_NUMBER(0);");
+            }
+            list.push_back(fn_defs, "    (void)slot_" + slot_s + ";");
+            slot = slot + 1;
+        }
+        emit_c_stmts(ctx, map.get(fn_rec, "body"), 1, fn_defs);
+        list.push_back(fn_defs, "}");
+        list.push_back(fn_defs, "");
+        i = i + 1;
+    }
+    return 0;
+}
+
+/// Emit C11 file headers, core runtime, struct context definition, and per-context host dispatchers.
+fn emit_c_headers_and_context(lines, header_name, global_decls) {
+    emit_c_collect_lines(lines, "// Generated by the mini C target.");
+    emit_c_collect_lines(lines, "#if !defined(MINI_FREESTANDING)");
+    emit_c_collect_lines(lines, c_reg.emit_c_host_preambles());
+    emit_c_collect_lines(lines, "#endif");
+    emit_c_collect_lines(lines, "#include \"" + header_name + "\"");
+    emit_c_collect_lines(lines, "#include <stdint.h>");
+    emit_c_collect_lines(lines, "#if !defined(MINI_FREESTANDING)");
+    emit_c_collect_lines(lines, "#include <stdio.h>");
+    emit_c_collect_lines(lines, "#include <stdlib.h>");
+    emit_c_collect_lines(lines, "#include <string.h>");
+    emit_c_collect_lines(lines, "#include <time.h>");
+    emit_c_collect_lines(lines, c_reg.emit_c_host_includes());
+    emit_c_collect_lines(lines, "#endif");
+    list.push_back(lines, "");
+    emit_c_collect_lines(lines, freestanding.emit_c_freestanding_core());
+    emit_c_collect_lines(lines, emit_c_vec_runtime());
+    emit_c_collect_lines(lines, emit_c_value_constructor());
+    emit_c_collect_lines(
+        lines,
+        list.of(
+            "static int64_t MINI_ID(ctx_write)(MINI_ID(context) *ctx, int fd, const unsigned char *ptr, size_t len);",
+            "static int64_t MINI_ID(ctx_read)(MINI_ID(context) *ctx, int fd, unsigned char *ptr, size_t cap);",
+            "static void MINI_ID(ctx_exit)(MINI_ID(context) *ctx, int code);",
+            "static int64_t MINI_ID(ctx_clock_ms)(MINI_ID(context) *ctx);"
+        )
+    );
+    emit_c_collect_fragments(lines, c_reg.emit_c_host_runtime_definitions());
+    emit_c_collect_lines(
+        lines,
+        list.of(
+            "typedef struct {",
+            "    const MINI_ID(text_buffer) *buffer;",
+            "    size_t offset;",
+            "    size_t length;",
+            "    size_t last_scalar;",
+            "    size_t last_byte;",
+            "} MINI_ID(utf8_cursor);",
+            "struct MINI_ID(context) {",
+            "    MINI_ID(arena) arena;",
+            "    MINI_ID(arena) *arena_ptr;",
+            "    MINI_ID(host_ops) host;",
+            "    MINI_ID(text_buffer) buffer;",
+            "    MINI_ID(value) arguments;",
+            "    MINI_ID(value) script_path;",
+            "    MINI_ID(vec) lists;",
+            "    MINI_ID(vec) maps;",
+            "    MINI_ID(utf8_cursor) utf8_cache[256];",
+            "    int utf8_mru;",
+            "    unsigned int utf8_clock;"
+        )
+    );
+    emit_c_collect_lines(lines, global_decls);
+    emit_c_collect_lines(
+        lines,
+        list.of(
+            "};",
+            "static int64_t MINI_ID(ctx_write)(MINI_ID(context) *ctx, int fd, const unsigned char *ptr, size_t len) {",
+            "    if (ctx && ctx->host.write) return ctx->host.write(fd, ptr, len, ctx->host.userdata);",
+            "    return mini_host_write(fd, ptr, len);",
+            "}",
+            "static int64_t MINI_ID(ctx_read)(MINI_ID(context) *ctx, int fd, unsigned char *ptr, size_t cap) {",
+            "    if (ctx && ctx->host.read) return ctx->host.read(fd, ptr, cap, ctx->host.userdata);",
+            "    return mini_host_read(fd, ptr, cap);",
+            "}",
+            "static void MINI_ID(ctx_exit)(MINI_ID(context) *ctx, int code) {",
+            "    if (ctx && ctx->host.exit) { ctx->host.exit(code, ctx->host.userdata); return; }",
+            "    mini_host_exit(code);",
+            "}",
+            "static int64_t MINI_ID(ctx_clock_ms)(MINI_ID(context) *ctx) {",
+            "    if (ctx && ctx->host.clock_ms) return ctx->host.clock_ms(ctx->host.userdata);",
+            "#if defined(MINI_FREESTANDING)",
+            "    return mini_host_clock_ms();",
+            "#else",
+            "    struct timespec now;",
+            "    if (timespec_get(&now, TIME_UTC) != TIME_UTC) return 0;",
+            "    return (int64_t)now.tv_sec * 1000 + (int64_t)(now.tv_nsec / 1000000);",
+            "#endif",
+            "}",
+            ""
+        )
+    );
+    return 0;
+}
+
+/// Emit C11 context lifecycle, value interop helpers, and --export-fn wrappers.
+fn emit_c_context_api(lines, init_calls, export_fns) {
+    emit_c_collect_lines(
+        lines,
+        list.of(
+            "MINI_ID(value) MINI_ID(value_text_copy)(MINI_ID(context) *ctx, const unsigned char *bytes, size_t length) {",
+            "    if (!ctx) return MINI_ID(text_make_sso)(NULL, 0);",
+            "    return MINI_ID(value_text_bytes)(&ctx->buffer, bytes, length);",
+            "}",
+            "int MINI_ID(value_text_read)(const MINI_ID(value) *value, const unsigned char **data, size_t *length) {",
+            "    if (!value || value->kind != MINI_ID(kind_text)) return 0;",
+            "    return MINI_ID(text_view)(&value->text, data, length);",
+            "}",
+            "MINI_ID(value) MINI_ID(context_list_new)(MINI_ID(context) *ctx) {",
+            "    if (!ctx) return (MINI_ID(value))MINI_VALUE_NUMBER(0);",
+            "    return MINI_ID(list_new)(ctx);",
+            "}",
+            "void MINI_ID(context_list_push)(MINI_ID(value) list, MINI_ID(value) item) {",
+            "    if (list.kind == MINI_ID(kind_list) && list.list) MINI_ID(list_push)(list.list, item, 0);",
+            "}",
+            "MINI_ID(value) MINI_ID(context_map_get)(MINI_ID(value) map, const unsigned char *key, size_t key_len) {",
+            "    if (map.kind != MINI_ID(kind_map) || !map.map || !key) return (MINI_ID(value))MINI_VALUE_NUMBER(0);",
+            "    MINI_ID(text_buffer) tb = { .items = (unsigned char *)(uintptr_t)key, .count = key_len, .capacity = key_len, .item_size = 1, .arena = NULL };",
+            "    MINI_ID(value) kv = key_len <= 14u ? MINI_ID(text_make_sso)(key, key_len) : (MINI_ID(value))MINI_VALUE_TEXT(&tb, 0, key_len);",
+            "    return MINI_ID(map_get_value)(map, kv);",
+            "}",
+            "MINI_ID(context) *MINI_ID(context_new)(const MINI_ID(host_ops) *host) {",
+            "    MINI_ID(context) *ctx = NULL;",
+            "    if (host && host->mem_grow) {",
+            "        ctx = (MINI_ID(context) *)host->mem_grow(sizeof(MINI_ID(context)), host->userdata);",
+            "    } else {",
+            "#if defined(MINI_FREESTANDING)",
+            "        ctx = (MINI_ID(context) *)mini_host_mem_grow(sizeof(MINI_ID(context)));",
+            "#else",
+            "        ctx = (MINI_ID(context) *)malloc(sizeof(MINI_ID(context)));",
+            "#endif",
+            "    }",
+            "    if (!ctx) return NULL;",
+            "    MINI_ID(memset)(ctx, 0, sizeof(*ctx));",
+            "    if (host) ctx->host = *host;",
+            "    ctx->arena_ptr = &ctx->arena;",
+            "    ctx->arena.mem_grow = ctx->host.mem_grow;",
+            "    ctx->arena.exit_fn = ctx->host.exit;",
+            "    ctx->arena.userdata = ctx->host.userdata;",
+            "    ctx->buffer.arena = ctx->arena_ptr;",
+            "    ctx->lists.arena = ctx->arena_ptr;",
+            "    ctx->maps.arena = ctx->arena_ptr;",
+            "    return ctx;",
+            "}",
+            "void MINI_ID(context_set_host)(MINI_ID(context) *ctx, const MINI_ID(host_ops) *host) {",
+            "    if (!ctx) return;",
+            "    if (host) { ctx->host = *host; } else { MINI_ID(memset)(&ctx->host, 0, sizeof(ctx->host)); }",
+            "    ctx->arena.mem_grow = ctx->host.mem_grow;",
+            "    ctx->arena.exit_fn = ctx->host.exit;",
+            "    ctx->arena.userdata = ctx->host.userdata;",
+            "}",
+            "MINI_ID(host_ops) *MINI_ID(context_host)(MINI_ID(context) *ctx) {",
+            "    return ctx ? &ctx->host : NULL;",
+            "}",
+            "void MINI_ID(context_reset_arena)(MINI_ID(context) *ctx) {",
+            "    if (!ctx) return;",
+            "    MINI_ID(map_cleanup)(ctx);",
+            "    MINI_ID(list_cleanup)(ctx);",
+            "    MINI_ID(text_buffer_free)(&ctx->buffer);",
+            "    MINI_ID(arena) saved_arena = ctx->arena;",
+            "    MINI_ID(host_ops) saved_host = ctx->host;",
+            "    MINI_ID(arena_reset_instance)(&saved_arena);",
+            "    MINI_ID(memset)(ctx, 0, sizeof(*ctx));",
+            "    ctx->arena = saved_arena;",
+            "    ctx->arena_ptr = &ctx->arena;",
+            "    ctx->host = saved_host;",
+            "    ctx->buffer.arena = ctx->arena_ptr;",
+            "    ctx->lists.arena = ctx->arena_ptr;",
+            "    ctx->maps.arena = ctx->arena_ptr;",
+            "}",
+            "void MINI_ID(context_free)(MINI_ID(context) *ctx) {",
+            "    if (!ctx) return;",
+            "    MINI_ID(map_cleanup)(ctx);",
+            "    MINI_ID(list_cleanup)(ctx);",
+            "    MINI_ID(text_buffer_free)(&ctx->buffer);",
+            "#if !defined(MINI_FREESTANDING)",
+            "    if (!ctx->host.mem_grow) free(ctx);",
+            "#endif",
+            "}",
+            "int MINI_ID(context_init)(MINI_ID(context) *ctx, int argc, char **argv) {",
+            "    if (!ctx) return 1;",
+            "    const char *script = argc > 0 && argv && argv[0] ? argv[0] : \"\";",
+            "    size_t script_offset = ctx->buffer.count, script_length = MINI_ID(strlen)(script);",
+            "    if (MINI_ID(text_buffer_append)(&ctx->buffer, (const unsigned char *)script, script_length) != 0) return 1;",
+            "    ctx->script_path = MINI_ID(value_text)(&ctx->buffer, script_offset, script_length);",
+            "    ctx->arguments = MINI_ID(list_new)(ctx);",
+            "    for (int argument = 1; argument < argc; ++argument) {",
+            "        size_t offset = ctx->buffer.count, length = MINI_ID(strlen)(argv[argument]);",
+            "        if (MINI_ID(text_buffer_append)(&ctx->buffer, (const unsigned char *)argv[argument], length) != 0) return 1;",
+            "        MINI_ID(list_push)(ctx->arguments.list, MINI_ID(value_text)(&ctx->buffer, offset, length), 0);",
+            "    }"
+        )
+    );
+    emit_c_collect_lines(lines, init_calls);
+    emit_c_collect_lines(lines, list.of("    return 0;", "}"));
+
+    ei := 0;
+    while ei < list.length(export_fns) {
+        efn := list.get(export_fns, ei);
+        c_ident := emit_c_fn_ident(efn);
+        emit_c_collect_lines(
+            lines,
+            list.of(
+                "int MINI_ID(call_" + efn + ")(MINI_ID(context) *ctx, MINI_ID(params) params, MINI_ID(value) *result) {",
+                "    if (!ctx || !result) return 1;",
+                "    return MINI_ID(" + c_ident + ")(ctx, params, result);",
+                "}"
+            )
+        );
+        ei = ei + 1;
+    }
+    return 0;
+}
+
+/// Emit C11 run_program() driver and optional main() wrapper.
+fn emit_c_run_program_fn(lines, is_library) {
+    emit_c_collect_lines(
+        lines,
+        list.of(
+            "int MINI_ID(run_program)(int argc, char **argv) {",
+            "    MINI_ID(context) context = {0};",
+            "#if defined(MINI_FREESTANDING) && !defined(MINI_MULTI_INSTANCE)",
+            "    context.arena_ptr = &MINI_ID(default_arena);",
+            "#else",
+            "    context.arena_ptr = &context.arena;",
+            "#endif",
+            "    context.buffer.arena = context.arena_ptr;",
+            "    context.lists.arena = context.arena_ptr;",
+            "    context.maps.arena = context.arena_ptr;",
+            "    int status = 0;",
+            "    (void)MINI_ID(list_new); (void)MINI_ID(list_push); (void)MINI_ID(list_pop); (void)MINI_ID(list_truncate);",
+            "    (void)MINI_ID(add); (void)MINI_ID(equal); (void)MINI_ID(fn_args_value);",
+            "    (void)MINI_ID(list_length); (void)MINI_ID(list_get); (void)MINI_ID(list_set);",
+            "    (void)MINI_ID(list_copy); (void)MINI_ID(list_join); (void)MINI_ID(text_buffer_append_view);",
+            "    (void)MINI_ID(num_trunc); (void)MINI_ID(num_floor);",
+            "    (void)MINI_ID(alloc); (void)MINI_ID(calloc); (void)MINI_ID(realloc); (void)MINI_ID(free); (void)MINI_ID(trap); (void)MINI_ID(arena_alloc); (void)MINI_ID(arena_calloc); (void)MINI_ID(arena_realloc); (void)MINI_ID(arena_free); (void)MINI_ID(arena_trap); (void)MINI_ID(arena_reset_instance);",
+            "    (void)MINI_ID(memcpy); (void)MINI_ID(memmove); (void)MINI_ID(memset); (void)MINI_ID(memcmp); (void)MINI_ID(strlen); (void)MINI_ID(memchr); (void)MINI_ID(memmem);",
+            "    (void)MINI_ID(i64_to_str); (void)MINI_ID(str_to_i64); (void)MINI_ID(str_pool); (void)mini_host_write; (void)mini_host_read; (void)mini_host_exit; (void)mini_host_mem_grow; (void)MINI_ID(ctx_write); (void)MINI_ID(ctx_read); (void)MINI_ID(ctx_exit); (void)MINI_ID(ctx_clock_ms);",
+            "    (void)MINI_ID(io_write); (void)MINI_ID(io_write_error); (void)MINI_ID(io_write_ctx); (void)MINI_ID(utf8_count_cps); (void)MINI_ID(text_scalar_length); (void)MINI_ID(text_make_sso); (void)MINI_ID(text_view); (void)MINI_ID(text_is_ascii); (void)MINI_ID(text_eq); (void)MINI_ID(value_text_bytes); (void)MINI_ID(map_new); (void)MINI_ID(map_set_value); (void)MINI_ID(map_get_value); (void)MINI_ID(map_has_value); (void)MINI_ID(map_delete_value); (void)MINI_ID(map_keys_value);",
+            "    if (MINI_ID(context_init)(&context, argc, argv) != 0) { status = 1; goto cleanup; }",
+            "#if !defined(MINI_FREESTANDING)",
+            "    if (fflush(stdout) != 0) { status = 1; }",
+            "#endif",
+            "    goto cleanup;",
+            "cleanup:",
+            "    MINI_ID(map_cleanup)(&context);",
+            "    MINI_ID(list_cleanup)(&context);",
+            "    MINI_ID(text_buffer_free)(&context.buffer);",
+            "    return status;",
+            "}"
+        )
+    );
+    if !is_library {
+        list.push_back(lines, "");
+        emit_c_collect_lines(
+            lines,
+            list.of(
+                "#ifndef MINI_NO_MAIN",
+                "int main(int argc, char **argv) {",
+                "    return MINI_ID(run_program)(argc, argv);",
+                "}",
+                "#endif"
+            )
+        );
+    }
+    return 0;
+}
+
 /// Emit a complete C11 source file from a validated MiniIR program.
 /// options: {library?: bool, export_fns?: list}
 fn emit_c_from_mir(mir_program, header_name, options) {
@@ -1177,51 +1345,7 @@ fn emit_c_from_mir(mir_program, header_name, options) {
 
     prototypes := list.new();
     fn_defs := list.new();
-    i = 0;
-    while i < list.length(functions) {
-        fn_rec := list.get(functions, i);
-        fname := map.get(fn_rec, "name");
-        is_init := map.get(fn_rec, "is_init");
-        c_ident := emit_c_fn_ident(fname);
-        map.set(ctx, "tmp", 0);
-        map.set(ctx, "is_init", is_init);
-
-        sig := "";
-        if is_init {
-            sig = "static int MINI_ID(" + c_ident + ")(MINI_ID(context) *context)";
-        } else {
-            sig = "int MINI_ID(" + c_ident + ")(MINI_ID(context) *context, MINI_ID(params) params, MINI_ID(value) *result)";
-        }
-        list.push_back(prototypes, sig + ";");
-        list.push_back(fn_defs, sig + " {");
-        if !is_init {
-            list.push_back(fn_defs, "    if (params.count && !params.args) return 1;");
-            list.push_back(fn_defs, "    (void)params;");
-        }
-        list.push_back(fn_defs, "    MINI_ID(text_buffer) *buffer = &context->buffer;");
-        list.push_back(fn_defs, "    (void)buffer;");
-        local_count := map.get(fn_rec, "local_count");
-        param_count := map.get(fn_rec, "param_count");
-        slot := 0;
-        while slot < local_count {
-            slot_s := number.to_text(slot);
-            if !is_init && slot < param_count {
-                list.push_back(
-                    fn_defs,
-                    "    MINI_ID(value) slot_" + slot_s + " = params.count > " + slot_s + " ? params.args[" + slot_s
-                    + "] : (MINI_ID(value)) MINI_VALUE_NUMBER(0);"
-                );
-            } else {
-                list.push_back(fn_defs, "    MINI_ID(value) slot_" + slot_s + " = (MINI_ID(value)) MINI_VALUE_NUMBER(0);");
-            }
-            list.push_back(fn_defs, "    (void)slot_" + slot_s + ";");
-            slot = slot + 1;
-        }
-        emit_c_stmts(ctx, map.get(fn_rec, "body"), 1, fn_defs);
-        list.push_back(fn_defs, "}");
-        list.push_back(fn_defs, "");
-        i = i + 1;
-    }
+    emit_c_function_defs(ctx, functions, prototypes, fn_defs);
 
     init_calls := list.new();
     i = 0;
@@ -1232,90 +1356,7 @@ fn emit_c_from_mir(mir_program, header_name, options) {
     }
 
     lines := list.new();
-    emit_c_collect_lines(lines, "// Generated by the mini C target.");
-    emit_c_collect_lines(lines, "#if !defined(MINI_FREESTANDING)");
-    emit_c_collect_lines(lines, c_reg.emit_c_host_preambles());
-    emit_c_collect_lines(lines, "#endif");
-    emit_c_collect_lines(lines, "#include \"" + header_name + "\"");
-    emit_c_collect_lines(lines, "#include <stdint.h>");
-    emit_c_collect_lines(lines, "#if !defined(MINI_FREESTANDING)");
-    emit_c_collect_lines(lines, "#include <stdio.h>");
-    emit_c_collect_lines(lines, "#include <stdlib.h>");
-    emit_c_collect_lines(lines, "#include <string.h>");
-    emit_c_collect_lines(lines, "#include <time.h>");
-    emit_c_collect_lines(lines, c_reg.emit_c_host_includes());
-    emit_c_collect_lines(lines, "#endif");
-    list.push_back(lines, "");
-    emit_c_collect_lines(lines, freestanding.emit_c_freestanding_core());
-    emit_c_collect_lines(lines, emit_c_vec_runtime());
-    emit_c_collect_lines(lines, emit_c_value_constructor());
-    emit_c_collect_lines(
-        lines,
-        "static int64_t MINI_ID(ctx_write)(MINI_ID(context) *ctx, int fd, const unsigned char *ptr, size_t len);"
-    );
-    emit_c_collect_lines(
-        lines,
-        "static int64_t MINI_ID(ctx_read)(MINI_ID(context) *ctx, int fd, unsigned char *ptr, size_t cap);"
-    );
-    emit_c_collect_lines(lines, "static void MINI_ID(ctx_exit)(MINI_ID(context) *ctx, int code);");
-    emit_c_collect_lines(lines, "static int64_t MINI_ID(ctx_clock_ms)(MINI_ID(context) *ctx);");
-    emit_c_collect_fragments(lines, c_reg.emit_c_host_runtime_definitions());
-    emit_c_collect_lines(lines, "typedef struct {");
-    emit_c_collect_lines(lines, "    const MINI_ID(text_buffer) *buffer;");
-    emit_c_collect_lines(lines, "    size_t offset;");
-    emit_c_collect_lines(lines, "    size_t length;");
-    emit_c_collect_lines(lines, "    size_t last_scalar;");
-    emit_c_collect_lines(lines, "    size_t last_byte;");
-    emit_c_collect_lines(lines, "} MINI_ID(utf8_cursor);");
-    emit_c_collect_lines(lines, "struct MINI_ID(context) {");
-    emit_c_collect_lines(lines, "    MINI_ID(arena) arena;");
-    emit_c_collect_lines(lines, "    MINI_ID(arena) *arena_ptr;");
-    emit_c_collect_lines(lines, "    MINI_ID(host_ops) host;");
-    emit_c_collect_lines(lines, "    MINI_ID(text_buffer) buffer;");
-    emit_c_collect_lines(lines, "    MINI_ID(value) arguments;");
-    emit_c_collect_lines(lines, "    MINI_ID(value) script_path;");
-    emit_c_collect_lines(lines, "    MINI_ID(vec) lists;");
-    emit_c_collect_lines(lines, "    MINI_ID(vec) maps;");
-    emit_c_collect_lines(lines, "    MINI_ID(utf8_cursor) utf8_cache[256];");
-    emit_c_collect_lines(lines, "    int utf8_mru;");
-    emit_c_collect_lines(lines, "    unsigned int utf8_clock;");
-    emit_c_collect_lines(lines, global_decls);
-    emit_c_collect_lines(lines, "};");
-    emit_c_collect_lines(
-        lines,
-        "static int64_t MINI_ID(ctx_write)(MINI_ID(context) *ctx, int fd, const unsigned char *ptr, size_t len) {"
-    );
-    emit_c_collect_lines(
-        lines,
-        "    if (ctx && ctx->host.write) return ctx->host.write(fd, ptr, len, ctx->host.userdata);"
-    );
-    emit_c_collect_lines(lines, "    return mini_host_write(fd, ptr, len);");
-    emit_c_collect_lines(lines, "}");
-    emit_c_collect_lines(
-        lines,
-        "static int64_t MINI_ID(ctx_read)(MINI_ID(context) *ctx, int fd, unsigned char *ptr, size_t cap) {"
-    );
-    emit_c_collect_lines(
-        lines,
-        "    if (ctx && ctx->host.read) return ctx->host.read(fd, ptr, cap, ctx->host.userdata);"
-    );
-    emit_c_collect_lines(lines, "    return mini_host_read(fd, ptr, cap);");
-    emit_c_collect_lines(lines, "}");
-    emit_c_collect_lines(lines, "static void MINI_ID(ctx_exit)(MINI_ID(context) *ctx, int code) {");
-    emit_c_collect_lines(lines, "    if (ctx && ctx->host.exit) { ctx->host.exit(code, ctx->host.userdata); return; }");
-    emit_c_collect_lines(lines, "    mini_host_exit(code);");
-    emit_c_collect_lines(lines, "}");
-    emit_c_collect_lines(lines, "static int64_t MINI_ID(ctx_clock_ms)(MINI_ID(context) *ctx) {");
-    emit_c_collect_lines(lines, "    if (ctx && ctx->host.clock_ms) return ctx->host.clock_ms(ctx->host.userdata);");
-    emit_c_collect_lines(lines, "#if defined(MINI_FREESTANDING)");
-    emit_c_collect_lines(lines, "    return mini_host_clock_ms();");
-    emit_c_collect_lines(lines, "#else");
-    emit_c_collect_lines(lines, "    struct timespec now;");
-    emit_c_collect_lines(lines, "    if (timespec_get(&now, TIME_UTC) != TIME_UTC) return 0;");
-    emit_c_collect_lines(lines, "    return (int64_t)now.tv_sec * 1000 + (int64_t)(now.tv_nsec / 1000000);");
-    emit_c_collect_lines(lines, "#endif");
-    emit_c_collect_lines(lines, "}");
-    list.push_back(lines, "");
+    emit_c_headers_and_context(lines, header_name, global_decls);
     used_hosts := map.get(ctx, "used_hosts");
     emit_c_collect_fragments(lines, c_reg.emit_c_host_runtime_after_context_definitions_for(used_hosts));
     emit_c_collect_fragments(lines, c_reg.emit_c_host_function_definitions_for(used_hosts));
@@ -1323,223 +1364,7 @@ fn emit_c_from_mir(mir_program, header_name, options) {
     emit_c_collect_lines(lines, prototypes);
     list.push_back(lines, "");
     emit_c_collect_lines(lines, fn_defs);
-
-    emit_c_collect_lines(
-        lines,
-        "MINI_ID(value) MINI_ID(value_text_copy)(MINI_ID(context) *ctx, const unsigned char *bytes, size_t length) {"
-    );
-    emit_c_collect_lines(lines, "    if (!ctx) return MINI_ID(text_make_sso)(NULL, 0);");
-    emit_c_collect_lines(lines, "    return MINI_ID(value_text_bytes)(&ctx->buffer, bytes, length);");
-    emit_c_collect_lines(lines, "}");
-    emit_c_collect_lines(
-        lines,
-        "int MINI_ID(value_text_read)(const MINI_ID(value) *value, const unsigned char **data, size_t *length) {"
-    );
-    emit_c_collect_lines(lines, "    if (!value || value->kind != MINI_ID(kind_text)) return 0;");
-    emit_c_collect_lines(lines, "    return MINI_ID(text_view)(&value->text, data, length);");
-    emit_c_collect_lines(lines, "}");
-    emit_c_collect_lines(lines, "MINI_ID(value) MINI_ID(context_list_new)(MINI_ID(context) *ctx) {");
-    emit_c_collect_lines(lines, "    if (!ctx) return (MINI_ID(value))MINI_VALUE_NUMBER(0);");
-    emit_c_collect_lines(lines, "    return MINI_ID(list_new)(ctx);");
-    emit_c_collect_lines(lines, "}");
-    emit_c_collect_lines(lines, "void MINI_ID(context_list_push)(MINI_ID(value) list, MINI_ID(value) item) {");
-    emit_c_collect_lines(
-        lines,
-        "    if (list.kind == MINI_ID(kind_list) && list.list) MINI_ID(list_push)(list.list, item, 0);"
-    );
-    emit_c_collect_lines(lines, "}");
-    emit_c_collect_lines(
-        lines,
-        "MINI_ID(value) MINI_ID(context_map_get)(MINI_ID(value) map, const unsigned char *key, size_t key_len) {"
-    );
-    emit_c_collect_lines(
-        lines,
-        "    if (map.kind != MINI_ID(kind_map) || !map.map || !key) return (MINI_ID(value))MINI_VALUE_NUMBER(0);"
-    );
-    emit_c_collect_lines(
-        lines,
-        "    MINI_ID(text_buffer) tb = { .items = (unsigned char *)(uintptr_t)key, .count = key_len, .capacity = key_len, .item_size = 1, .arena = NULL };"
-    );
-    emit_c_collect_lines(
-        lines,
-        "    MINI_ID(value) kv = key_len <= 14u ? MINI_ID(text_make_sso)(key, key_len) : (MINI_ID(value))MINI_VALUE_TEXT(&tb, 0, key_len);"
-    );
-    emit_c_collect_lines(lines, "    return MINI_ID(map_get_value)(map, kv);");
-    emit_c_collect_lines(lines, "}");
-    emit_c_collect_lines(lines, "MINI_ID(context) *MINI_ID(context_new)(const MINI_ID(host_ops) *host) {");
-    emit_c_collect_lines(lines, "    MINI_ID(context) *ctx = NULL;");
-    emit_c_collect_lines(lines, "    if (host && host->mem_grow) {");
-    emit_c_collect_lines(
-        lines,
-        "        ctx = (MINI_ID(context) *)host->mem_grow(sizeof(MINI_ID(context)), host->userdata);"
-    );
-    emit_c_collect_lines(lines, "    } else {");
-    emit_c_collect_lines(lines, "#if defined(MINI_FREESTANDING)");
-    emit_c_collect_lines(lines, "        ctx = (MINI_ID(context) *)mini_host_mem_grow(sizeof(MINI_ID(context)));");
-    emit_c_collect_lines(lines, "#else");
-    emit_c_collect_lines(lines, "        ctx = (MINI_ID(context) *)malloc(sizeof(MINI_ID(context)));");
-    emit_c_collect_lines(lines, "#endif");
-    emit_c_collect_lines(lines, "    }");
-    emit_c_collect_lines(lines, "    if (!ctx) return NULL;");
-    emit_c_collect_lines(lines, "    MINI_ID(memset)(ctx, 0, sizeof(*ctx));");
-    emit_c_collect_lines(lines, "    if (host) ctx->host = *host;");
-    emit_c_collect_lines(lines, "    ctx->arena_ptr = &ctx->arena;");
-    emit_c_collect_lines(lines, "    ctx->arena.mem_grow = ctx->host.mem_grow;");
-    emit_c_collect_lines(lines, "    ctx->arena.exit_fn = ctx->host.exit;");
-    emit_c_collect_lines(lines, "    ctx->arena.userdata = ctx->host.userdata;");
-    emit_c_collect_lines(lines, "    ctx->buffer.arena = ctx->arena_ptr;");
-    emit_c_collect_lines(lines, "    ctx->lists.arena = ctx->arena_ptr;");
-    emit_c_collect_lines(lines, "    ctx->maps.arena = ctx->arena_ptr;");
-    emit_c_collect_lines(lines, "    return ctx;");
-    emit_c_collect_lines(lines, "}");
-    emit_c_collect_lines(
-        lines,
-        "void MINI_ID(context_set_host)(MINI_ID(context) *ctx, const MINI_ID(host_ops) *host) {"
-    );
-    emit_c_collect_lines(lines, "    if (!ctx) return;");
-    emit_c_collect_lines(
-        lines,
-        "    if (host) { ctx->host = *host; } else { MINI_ID(memset)(&ctx->host, 0, sizeof(ctx->host)); }"
-    );
-    emit_c_collect_lines(lines, "    ctx->arena.mem_grow = ctx->host.mem_grow;");
-    emit_c_collect_lines(lines, "    ctx->arena.exit_fn = ctx->host.exit;");
-    emit_c_collect_lines(lines, "    ctx->arena.userdata = ctx->host.userdata;");
-    emit_c_collect_lines(lines, "}");
-    emit_c_collect_lines(lines, "MINI_ID(host_ops) *MINI_ID(context_host)(MINI_ID(context) *ctx) {");
-    emit_c_collect_lines(lines, "    return ctx ? &ctx->host : NULL;");
-    emit_c_collect_lines(lines, "}");
-    emit_c_collect_lines(lines, "void MINI_ID(context_reset_arena)(MINI_ID(context) *ctx) {");
-    emit_c_collect_lines(lines, "    if (!ctx) return;");
-    emit_c_collect_lines(lines, "    MINI_ID(map_cleanup)(ctx);");
-    emit_c_collect_lines(lines, "    MINI_ID(list_cleanup)(ctx);");
-    emit_c_collect_lines(lines, "    MINI_ID(text_buffer_free)(&ctx->buffer);");
-    emit_c_collect_lines(lines, "    MINI_ID(arena) saved_arena = ctx->arena;");
-    emit_c_collect_lines(lines, "    MINI_ID(host_ops) saved_host = ctx->host;");
-    emit_c_collect_lines(lines, "    MINI_ID(arena_reset_instance)(&saved_arena);");
-    emit_c_collect_lines(lines, "    MINI_ID(memset)(ctx, 0, sizeof(*ctx));");
-    emit_c_collect_lines(lines, "    ctx->arena = saved_arena;");
-    emit_c_collect_lines(lines, "    ctx->arena_ptr = &ctx->arena;");
-    emit_c_collect_lines(lines, "    ctx->host = saved_host;");
-    emit_c_collect_lines(lines, "    ctx->buffer.arena = ctx->arena_ptr;");
-    emit_c_collect_lines(lines, "    ctx->lists.arena = ctx->arena_ptr;");
-    emit_c_collect_lines(lines, "    ctx->maps.arena = ctx->arena_ptr;");
-    emit_c_collect_lines(lines, "}");
-    emit_c_collect_lines(lines, "void MINI_ID(context_free)(MINI_ID(context) *ctx) {");
-    emit_c_collect_lines(lines, "    if (!ctx) return;");
-    emit_c_collect_lines(lines, "    MINI_ID(map_cleanup)(ctx);");
-    emit_c_collect_lines(lines, "    MINI_ID(list_cleanup)(ctx);");
-    emit_c_collect_lines(lines, "    MINI_ID(text_buffer_free)(&ctx->buffer);");
-    emit_c_collect_lines(lines, "#if !defined(MINI_FREESTANDING)");
-    emit_c_collect_lines(lines, "    if (!ctx->host.mem_grow) free(ctx);");
-    emit_c_collect_lines(lines, "#endif");
-    emit_c_collect_lines(lines, "}");
-    emit_c_collect_lines(lines, "int MINI_ID(context_init)(MINI_ID(context) *ctx, int argc, char **argv) {");
-    emit_c_collect_lines(lines, "    if (!ctx) return 1;");
-    emit_c_collect_lines(lines, "    const char *script = argc > 0 && argv && argv[0] ? argv[0] : \"\";");
-    emit_c_collect_lines(
-        lines,
-        "    size_t script_offset = ctx->buffer.count, script_length = MINI_ID(strlen)(script);"
-    );
-    emit_c_collect_lines(
-        lines,
-        "    if (MINI_ID(text_buffer_append)(&ctx->buffer, (const unsigned char *)script, script_length) != 0) return 1;"
-    );
-    emit_c_collect_lines(
-        lines,
-        "    ctx->script_path = MINI_ID(value_text)(&ctx->buffer, script_offset, script_length);"
-    );
-    emit_c_collect_lines(lines, "    ctx->arguments = MINI_ID(list_new)(ctx);");
-    emit_c_collect_lines(lines, "    for (int argument = 1; argument < argc; ++argument) {");
-    emit_c_collect_lines(lines, "        size_t offset = ctx->buffer.count, length = MINI_ID(strlen)(argv[argument]);");
-    emit_c_collect_lines(
-        lines,
-        "        if (MINI_ID(text_buffer_append)(&ctx->buffer, (const unsigned char *)argv[argument], length) != 0) return 1;"
-    );
-    emit_c_collect_lines(
-        lines,
-        "        MINI_ID(list_push)(ctx->arguments.list, MINI_ID(value_text)(&ctx->buffer, offset, length), 0);"
-    );
-    emit_c_collect_lines(lines, "    }");
-    emit_c_collect_lines(lines, init_calls);
-    emit_c_collect_lines(lines, "    return 0;");
-    emit_c_collect_lines(lines, "}");
-
-    // Emit public call_<name> wrappers for every requested --export-fn
-    ei := 0;
-    while ei < list.length(export_fns) {
-        efn := list.get(export_fns, ei);
-        c_ident := emit_c_fn_ident(efn);
-        emit_c_collect_lines(
-            lines,
-            "int MINI_ID(call_" + efn + ")(MINI_ID(context) *ctx, MINI_ID(params) params, MINI_ID(value) *result) {"
-        );
-        emit_c_collect_lines(lines, "    if (!ctx || !result) return 1;");
-        emit_c_collect_lines(lines, "    return MINI_ID(" + c_ident + ")(ctx, params, result);");
-        emit_c_collect_lines(lines, "}");
-        ei = ei + 1;
-    }
-
-    emit_c_collect_lines(lines, "int MINI_ID(run_program)(int argc, char **argv) {");
-    emit_c_collect_lines(lines, "    MINI_ID(context) context = {0};");
-    emit_c_collect_lines(lines, "#if defined(MINI_FREESTANDING) && !defined(MINI_MULTI_INSTANCE)");
-    emit_c_collect_lines(lines, "    context.arena_ptr = &MINI_ID(default_arena);");
-    emit_c_collect_lines(lines, "#else");
-    emit_c_collect_lines(lines, "    context.arena_ptr = &context.arena;");
-    emit_c_collect_lines(lines, "#endif");
-    emit_c_collect_lines(lines, "    context.buffer.arena = context.arena_ptr;");
-    emit_c_collect_lines(lines, "    context.lists.arena = context.arena_ptr;");
-    emit_c_collect_lines(lines, "    context.maps.arena = context.arena_ptr;");
-    emit_c_collect_lines(lines, "    int status = 0;");
-    emit_c_collect_lines(
-        lines,
-        "    (void)MINI_ID(list_new); (void)MINI_ID(list_push); (void)MINI_ID(list_pop); (void)MINI_ID(list_truncate);"
-    );
-    emit_c_collect_lines(lines, "    (void)MINI_ID(add); (void)MINI_ID(equal); (void)MINI_ID(fn_args_value);");
-    emit_c_collect_lines(lines, "    (void)MINI_ID(list_length); (void)MINI_ID(list_get); (void)MINI_ID(list_set);");
-    emit_c_collect_lines(
-        lines,
-        "    (void)MINI_ID(list_copy); (void)MINI_ID(list_join); (void)MINI_ID(text_buffer_append_view);"
-    );
-    emit_c_collect_lines(lines, "    (void)MINI_ID(num_trunc); (void)MINI_ID(num_floor);");
-    emit_c_collect_lines(
-        lines,
-        "    (void)MINI_ID(alloc); (void)MINI_ID(calloc); (void)MINI_ID(realloc); (void)MINI_ID(free); (void)MINI_ID(trap); (void)MINI_ID(arena_alloc); (void)MINI_ID(arena_calloc); (void)MINI_ID(arena_realloc); (void)MINI_ID(arena_free); (void)MINI_ID(arena_trap); (void)MINI_ID(arena_reset_instance);"
-    );
-    emit_c_collect_lines(
-        lines,
-        "    (void)MINI_ID(memcpy); (void)MINI_ID(memmove); (void)MINI_ID(memset); (void)MINI_ID(memcmp); (void)MINI_ID(strlen); (void)MINI_ID(memchr); (void)MINI_ID(memmem);"
-    );
-    emit_c_collect_lines(
-        lines,
-        "    (void)MINI_ID(i64_to_str); (void)MINI_ID(str_to_i64); (void)MINI_ID(str_pool); (void)mini_host_write; (void)mini_host_read; (void)mini_host_exit; (void)mini_host_mem_grow; (void)MINI_ID(ctx_write); (void)MINI_ID(ctx_read); (void)MINI_ID(ctx_exit); (void)MINI_ID(ctx_clock_ms);"
-    );
-    emit_c_collect_lines(
-        lines,
-        "    (void)MINI_ID(io_write); (void)MINI_ID(io_write_error); (void)MINI_ID(io_write_ctx); (void)MINI_ID(utf8_count_cps); (void)MINI_ID(text_scalar_length); (void)MINI_ID(text_make_sso); (void)MINI_ID(text_view); (void)MINI_ID(text_is_ascii); (void)MINI_ID(text_eq); (void)MINI_ID(value_text_bytes); (void)MINI_ID(map_new); (void)MINI_ID(map_set_value); (void)MINI_ID(map_get_value); (void)MINI_ID(map_has_value); (void)MINI_ID(map_delete_value); (void)MINI_ID(map_keys_value);"
-    );
-    emit_c_collect_lines(
-        lines,
-        "    if (MINI_ID(context_init)(&context, argc, argv) != 0) { status = 1; goto cleanup; }"
-    );
-    emit_c_collect_lines(lines, "#if !defined(MINI_FREESTANDING)");
-    emit_c_collect_lines(lines, "    if (fflush(stdout) != 0) { status = 1; }");
-    emit_c_collect_lines(lines, "#endif");
-    emit_c_collect_lines(lines, "    goto cleanup;");
-    emit_c_collect_lines(lines, "cleanup:");
-    emit_c_collect_lines(lines, "    MINI_ID(map_cleanup)(&context);");
-    emit_c_collect_lines(lines, "    MINI_ID(list_cleanup)(&context);");
-    emit_c_collect_lines(lines, "    MINI_ID(text_buffer_free)(&context.buffer);");
-    emit_c_collect_lines(lines, "    return status;");
-    emit_c_collect_lines(lines, "}");
-
-    if !is_library {
-        list.push_back(lines, "");
-        emit_c_collect_lines(lines, "#ifndef MINI_NO_MAIN");
-        emit_c_collect_lines(lines, "int main(int argc, char **argv) {");
-        emit_c_collect_lines(lines, "    return MINI_ID(run_program)(argc, argv);");
-        emit_c_collect_lines(lines, "}");
-        emit_c_collect_lines(lines, "#endif");
-    }
-
+    emit_c_context_api(lines, init_calls, export_fns);
+    emit_c_run_program_fn(lines, is_library);
     return emit_c_join_lines(lines, 1);
 }
