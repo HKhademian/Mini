@@ -760,8 +760,66 @@ fn mark_extra_roots(
     return export_set;
 }
 
+/// Return the trailing path component after the last '/'.
+fn path_stem(p) {
+    last := -1;
+    i := 0;
+    n := text.length(p);
+    while i < n {
+        if text.get(p, i) == "/" {
+            last = i;
+        }
+        i = i + 1;
+    }
+    if last < 0 {
+        return p;
+    }
+    return text.slice(p, last + 1, n);
+}
+
+/// Return the directory prefix of p including its trailing '/', or "" if none.
+fn path_dir_prefix(p) {
+    last := -1;
+    i := 0;
+    n := text.length(p);
+    while i < n {
+        if text.get(p, i) == "/" {
+            last = i;
+        }
+        i = i + 1;
+    }
+    if last < 0 {
+        return "";
+    }
+    return text.slice(p, 0, last + 1);
+}
+
+/// Build deterministic, host-path-independent mangling keys for every loaded module.
+fn build_module_mangle_keys(order, modules_map, entry_module) {
+    keys := map.new();
+    entry_dir := path_dir_prefix(entry_module);
+    m := 0;
+    while m < list.length(order) {
+        canonical := list.get(order, m);
+        logical := map.get(map.get(modules_map, canonical), "logical_path");
+        key := logical;
+        if canonical == entry_module {
+            key = path_stem(logical);
+        } else if text.starts_with(logical, "/") || text.find(logical, ":") >= 0 {
+            if entry_dir != "" && text.starts_with(logical, entry_dir) {
+                key = text.slice(logical, text.length(entry_dir), text.length(logical));
+            } else {
+                key = "m" + number.to_text(m) + "_" + path_stem(logical);
+            }
+        }
+        map.set(keys, canonical, key);
+        m = m + 1;
+    }
+    return keys;
+}
+
 /// Assign collision-free MIR function names, preserving bare names when unambiguous or exported.
-fn assign_mir_fn_names(all_decls, entry_module, export_set, play_hook_set, play_mod_hooks) {
+fn assign_mir_fn_names(all_decls, entry_module, export_set, play_hook_set, play_mod_hooks, mangle_keys) {
     fn_name_counts := map.new();
     d_i := 0;
     while d_i < list.length(all_decls) {
@@ -792,7 +850,11 @@ fn assign_mir_fn_names(all_decls, entry_module, export_set, play_hook_set, play_
                 || map.has(play_hook_set, fname) {
                 map.set(fn_mir_names, qkey, fname);
             } else {
-                map.set(fn_mir_names, qkey, lower_mangle_name(logical, fname));
+                mkey := logical;
+                if map.has(mangle_keys, canon) {
+                    mkey = map.get(mangle_keys, canon);
+                }
+                map.set(fn_mir_names, qkey, lower_mangle_name(mkey, fname));
             }
         }
         d_i = d_i + 1;
@@ -801,15 +863,14 @@ fn assign_mir_fn_names(all_decls, entry_module, export_set, play_hook_set, play_
 }
 
 /// Collect reachable depth-0 global descriptors in deterministic module postorder.
-fn collect_reachable_globals(order, modules_map, entry_module, keep_all, used_globals) {
-    globals := list.new();
-    global_ids := map.new();
-    global_ids_by_key := map.new();
+fn collect_reachable_globals(order, modules_map, entry_module, keep_all, used_globals, mangle_keys) {
+    kept := list.new();
+    seen_qkeys := map.new();
+    gname_counts := map.new();
     m := 0;
     while m < list.length(order) {
         canonical := list.get(order, m);
         rec := map.get(modules_map, canonical);
-        logical := map.get(rec, "logical_path");
         body := map.get(map.get(rec, "ast"), "body");
         s := 0;
         while s < list.length(body) {
@@ -820,28 +881,52 @@ fn collect_reachable_globals(order, modules_map, entry_module, keep_all, used_gl
                 keep_global := canonical == entry_module || keep_all
                     || !lower_is_pure_literal(map.get(stmt, "initializer"))
                     || map.has(used_globals, qkey);
-                if keep_global && !map.has(global_ids_by_key, qkey) {
-                    gid := list.length(globals);
-                    emit_name := gname;
-                    if map.has(global_ids, gname) {
-                        emit_name = lower_mangle_name(logical, gname);
+                if keep_global && !map.has(seen_qkeys, qkey) {
+                    map.set(seen_qkeys, qkey, true);
+                    if map.has(gname_counts, gname) {
+                        map.set(gname_counts, gname, map.get(gname_counts, gname) + 1);
                     } else {
-                        map.set(global_ids, gname, gid);
+                        map.set(gname_counts, gname, 1);
                     }
-                    g := map.new();
-                    map.set(g, "id", gid);
-                    map.set(g, "name", emit_name);
-                    map.set(g, "source_name", gname);
-                    map.set(g, "file_order", m);
-                    map.set(g, "canonical_module", canonical);
-                    map.set(g, "needs_init_guard", false);
-                    list.push_back(globals, g);
-                    map.set(global_ids_by_key, qkey, gid);
+                    entry := map.new();
+                    map.set(entry, "gname", gname);
+                    map.set(entry, "qkey", qkey);
+                    map.set(entry, "canonical", canonical);
+                    map.set(entry, "file_order", m);
+                    list.push_back(kept, entry);
                 }
             }
             s = s + 1;
         }
         m = m + 1;
+    }
+    globals := list.new();
+    global_ids := map.new();
+    global_ids_by_key := map.new();
+    k := 0;
+    while k < list.length(kept) {
+        entry := list.get(kept, k);
+        gname := map.get(entry, "gname");
+        qkey := map.get(entry, "qkey");
+        canonical := map.get(entry, "canonical");
+        gid := list.length(globals);
+        emit_name := gname;
+        if map.get(gname_counts, gname) > 1 && canonical != entry_module {
+            emit_name = lower_mangle_name(map.get(mangle_keys, canonical), gname);
+        }
+        if !map.has(global_ids, gname) || canonical == entry_module {
+            map.set(global_ids, gname, gid);
+        }
+        g := map.new();
+        map.set(g, "id", gid);
+        map.set(g, "name", emit_name);
+        map.set(g, "source_name", gname);
+        map.set(g, "file_order", map.get(entry, "file_order"));
+        map.set(g, "canonical_module", canonical);
+        map.set(g, "needs_init_guard", false);
+        list.push_back(globals, g);
+        map.set(global_ids_by_key, qkey, gid);
+        k = k + 1;
     }
     out := map.new();
     map.set(out, "globals", globals);
@@ -968,8 +1053,16 @@ fn lower_program(checked, options) {
         play_hook_set,
         play_mod_hooks
     );
-    fn_mir_names := assign_mir_fn_names(all_decls, entry_module, export_set, play_hook_set, play_mod_hooks);
-    ginfo := collect_reachable_globals(order, modules_map, entry_module, keep_all, map.get(reach, "used_globals"));
+    mangle_keys := build_module_mangle_keys(order, modules_map, entry_module);
+    fn_mir_names := assign_mir_fn_names(all_decls, entry_module, export_set, play_hook_set, play_mod_hooks, mangle_keys);
+    ginfo := collect_reachable_globals(
+        order,
+        modules_map,
+        entry_module,
+        keep_all,
+        map.get(reach, "used_globals"),
+        mangle_keys
+    );
 
     ctx := map.new();
     map.set(ctx, "functions_by_key", functions_by_key);
