@@ -10,6 +10,7 @@ import "core/text";
 import "util/path";
 import "compiler/diagnostic";
 import "compiler/modules";
+import "compiler/project-config";
 import "compiler/check";
 import "compiler/lower";
 import "compiler/opt";
@@ -33,16 +34,16 @@ fn eval_is_uint(raw) {
 }
 
 /// Return the standard library root directory.
-fn eval_libs_root() {
-    if path_is_directory("libs") {
-        return "libs";
-    }
-    return "libs";
+fn eval_libs_root(explicit_stdlib) {
+    return project_resolve_stdlib(explicit_stdlib);
 }
 
 /// Evaluate a Mini source file in-process via MiniVM.
 fn main(args) {
     gas := -1;
+    explicit_stdlib := "";
+    project_dir := "";
+    cli_pkg_roots := map_new();
     source := "";
     prog_args := list_new();
     i := 0;
@@ -62,6 +63,20 @@ fn main(args) {
                 process_exit(2);
             }
             gas = number_from_text(raw);
+        } else if source == "" && arg == "--stdlib" && i + 1 < list_length(args) {
+            explicit_stdlib = list_get(args, i + 1);
+            i = i + 1;
+        } else if source == "" && arg == "--project" && i + 1 < list_length(args) {
+            project_dir = list_get(args, i + 1);
+            i = i + 1;
+        } else if source == "" && arg == "--pkg" && i + 1 < list_length(args) {
+            parsed_pkg := project_parse_pkg_spec(list_get(args, i + 1));
+            if !map_get(parsed_pkg, "ok") {
+                io_write_error("mini-eval: invalid --pkg argument (expected NAME=DIR)\n");
+                process_exit(2);
+            }
+            map_set(cli_pkg_roots, map_get(parsed_pkg, "name"), map_get(parsed_pkg, "dir"));
+            i = i + 1;
         } else if source == "" {
             source = arg;
         } else {
@@ -69,13 +84,32 @@ fn main(args) {
         }
         i = i + 1;
     }
-    if source == "" {
-        io_write_error("usage: mini-eval [--gas N] SOURCE.mini [ARGS...]\n");
+    disc := project_discover_dir(project_dir, source);
+    mf := project_load_manifest(disc);
+    if !map_get(mf, "ok") {
+        io_write_error(map_get(mf, "error") + "\n");
         process_exit(1);
+    }
+    if source == "" && map_get(mf, "found") && map_get(mf, "entry") != "" {
+        source = map_get(mf, "entry");
+    }
+    if source == "" {
+        io_write_error("usage: mini-eval [--gas N] [--stdlib DIR] [--project DIR] [--pkg NAME=DIR] SOURCE.mini [ARGS...]\n");
+        process_exit(1);
+    }
+    pkg_roots := map_copy(map_get(mf, "packages"));
+    pkeys := map_keys(cli_pkg_roots);
+    pk := 0;
+    while pk < list_length(pkeys) {
+        key := list_get(pkeys, pk);
+        map_set(pkg_roots, key, map_get(cli_pkg_roots, key));
+        pk = pk + 1;
     }
     opts := map_new();
     map_set(opts, "read_disk", true);
-    map_set(opts, "libs_root", eval_libs_root());
+    map_set(opts, "libs_root", eval_libs_root(explicit_stdlib));
+    map_set(opts, "extra_libs", map_get(mf, "libs"));
+    map_set(opts, "pkg_roots", pkg_roots);
     map_set(opts, "display_name", path_basename(source));
     loaded := modules_load(source, map_new(), opts);
     diags := list_copy(map_get(loaded, "diagnostics"));

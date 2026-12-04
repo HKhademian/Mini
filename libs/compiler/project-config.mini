@@ -1,0 +1,165 @@
+/// Shared multi-root project manifest (`mini.json`) and stdlib resolution helpers.
+
+import "core/file";
+import "core/json";
+import "core/list";
+import "core/map";
+import "core/path";
+import "core/process";
+import "core/text";
+import "core/value";
+import "util/path";
+import "util/project";
+import "util/result";
+
+/// Resolve the Mini standard library root directory in priority order:
+/// 1. Explicit `--stdlib <dir>` flag
+/// 2. `MINI_STDLIB_DIR` environment variable
+/// 3. Local `./libs` directory (when running inside the Mini repo)
+/// 4. `<mini-install-root>/libs` (derived from `project_root()`)
+fn project_resolve_stdlib(explicit_stdlib) {
+    if explicit_stdlib != "" {
+        return path_normalize(explicit_stdlib);
+    }
+    env_dir := process_env("MINI_STDLIB_DIR");
+    if value_is_text(env_dir) && env_dir != "" {
+        return path_normalize(env_dir);
+    }
+    if path_is_directory("libs") && path_is_directory("libs/core") {
+        return "libs";
+    }
+    candidate := path_join(project_root(), "libs");
+    if path_is_directory(candidate) {
+        return path_normalize(candidate);
+    }
+    if path_is_directory("libs") {
+        return "libs";
+    }
+    return candidate;
+}
+
+/// Parse one `--pkg name=dir` specification into {ok, name, dir}.
+fn project_parse_pkg_spec(spec) {
+    out := map_new();
+    eq := text_find(spec, "=");
+    if eq <= 0 || eq + 1 >= text_length(spec) {
+        map_set(out, "ok", false);
+        map_set(out, "name", "");
+        map_set(out, "dir", "");
+        return out;
+    }
+    name := text_slice(spec, 0, eq);
+    dir := text_slice(spec, eq + 1, text_length(spec));
+    map_set(out, "ok", true);
+    map_set(out, "name", name);
+    map_set(out, "dir", path_normalize(dir));
+    return out;
+}
+
+/// Resolve a path relative to a base project directory unless already absolute.
+fn project_resolve_rel(base_dir, rel_path) {
+    if rel_path == "" {
+        return "";
+    }
+    if path_is_absolute(rel_path) || base_dir == "" || base_dir == "." {
+        return path_normalize(rel_path);
+    }
+    return path_normalize(path_join(base_dir, rel_path));
+}
+
+/// Discover `mini.json` starting from a directory (or parent of a source file).
+fn project_discover_dir(project_dir, source_path) {
+    if project_dir != "" {
+        return path_normalize(project_dir);
+    }
+    if path_is_file("mini.json") {
+        return ".";
+    }
+    if source_path != "" {
+        parent := path_parent(path_normalize(source_path));
+        if parent != "" && path_is_file(path_join(parent, "mini.json")) {
+            return parent;
+        }
+        grand := path_parent(parent);
+        if grand != "" && path_is_file(path_join(grand, "mini.json")) {
+            return grand;
+        }
+    }
+    return "";
+}
+
+/// Load an optional `mini.json` manifest from `project_dir`.
+/// Returns {ok, found, dir, name, entry, libs, target, packages, error}.
+fn project_load_manifest(project_dir) {
+    out := map_new();
+    map_set(out, "ok", true);
+    map_set(out, "found", false);
+    map_set(out, "dir", project_dir);
+    map_set(out, "name", "");
+    map_set(out, "entry", "");
+    map_set(out, "libs", list_new());
+    map_set(out, "target", "");
+    map_set(out, "packages", map_new());
+    map_set(out, "error", "");
+    if project_dir == "" {
+        return out;
+    }
+    manifest_path := "mini.json";
+    if project_dir != "." {
+        manifest_path = path_join(project_dir, "mini.json");
+    }
+    if !path_is_file(manifest_path) {
+        return out;
+    }
+    parsed := json_value(file_read(manifest_path));
+    if result_is_fail(parsed) {
+        map_set(out, "ok", false);
+        map_set(out, "error", "invalid JSON in " + manifest_path);
+        return out;
+    }
+    data := result_get_value(parsed);
+    if !value_is_map(data) {
+        map_set(out, "ok", false);
+        map_set(out, "error", manifest_path + " must contain a JSON object");
+        return out;
+    }
+    map_set(out, "found", true);
+    if map_has(data, "name") && value_is_text(map_get(data, "name")) {
+        map_set(out, "name", map_get(data, "name"));
+    }
+    if map_has(data, "entry") && value_is_text(map_get(data, "entry")) {
+        map_set(out, "entry", project_resolve_rel(project_dir, map_get(data, "entry")));
+    }
+    if map_has(data, "target") && value_is_text(map_get(data, "target")) {
+        map_set(out, "target", map_get(data, "target"));
+    }
+    if map_has(data, "libs") && value_is_list(map_get(data, "libs")) {
+        raw_libs := map_get(data, "libs");
+        resolved_libs := list_new();
+        i := 0;
+        while i < list_length(raw_libs) {
+            item := list_get(raw_libs, i);
+            if value_is_text(item) && item != "" {
+                list_push_back(resolved_libs, project_resolve_rel(project_dir, item));
+            }
+            i = i + 1;
+        }
+        map_set(out, "libs", resolved_libs);
+    }
+    if map_has(data, "packages") && value_is_map(map_get(data, "packages")) {
+        raw_pkgs := map_get(data, "packages");
+        pkgs := map_new();
+        keys := map_keys(raw_pkgs);
+        i := 0;
+        while i < list_length(keys) {
+            k := list_get(keys, i);
+            v := map_get(raw_pkgs, k);
+            if value_is_text(v) && v != "" {
+                map_set(pkgs, k, project_resolve_rel(project_dir, v));
+            }
+            i = i + 1;
+        }
+        map_set(out, "packages", pkgs);
+    }
+    return out;
+}

@@ -9,6 +9,7 @@ import "core/path";
 import "core/process";
 import "core/text";
 import "compiler/diagnostic";
+import "compiler/project-config";
 import "tools/check-source";
 
 /// Report a command error and stop.
@@ -20,10 +21,48 @@ fn check_source_fail(message) {
 
 /// Validate arguments and check the selected source in-process.
 fn main(args) {
-    if list_length(args) != 1 {
+    explicit_stdlib := "";
+    project_dir := "";
+    pkg_roots := map_new();
+    positional := list_new();
+    i := 0;
+    while i < list_length(args) {
+        arg := list_get(args, i);
+        if arg == "--stdlib" && i + 1 < list_length(args) {
+            explicit_stdlib = list_get(args, i + 1);
+            i = i + 2;
+        } else if arg == "--project" && i + 1 < list_length(args) {
+            project_dir = list_get(args, i + 1);
+            i = i + 2;
+        } else if arg == "--pkg" && i + 1 < list_length(args) {
+            parsed_pkg := project_parse_pkg_spec(list_get(args, i + 1));
+            if !map_get(parsed_pkg, "ok") {
+                check_source_fail("invalid --pkg argument (expected NAME=DIR)");
+            }
+            map_set(pkg_roots, map_get(parsed_pkg, "name"), map_get(parsed_pkg, "dir"));
+            i = i + 2;
+        } else {
+            list_push_back(positional, arg);
+            i = i + 1;
+        }
+    }
+    path := "";
+    if list_length(positional) == 0 {
+        disc := project_discover_dir(project_dir, "");
+        mf := project_load_manifest(disc);
+        if !map_get(mf, "ok") {
+            check_source_fail(map_get(mf, "error"));
+        }
+        if map_get(mf, "found") && map_get(mf, "entry") != "" {
+            path = map_get(mf, "entry");
+        } else {
+            check_source_fail("usage: mini-check [--docs | SOURCE.mini | -]");
+        }
+    } else if list_length(positional) == 1 {
+        path = list_get(positional, 0);
+    } else {
         check_source_fail("usage: mini-check [--docs | SOURCE.mini | -]");
     }
-    path := list_get(args, 0);
     name := path;
     source := "";
     if path == "-" {
@@ -42,7 +81,11 @@ fn main(args) {
     if path != "-" {
         base = path;
     }
-    checked := check_source_text(source, name, base, map_new());
+    extra_opts := map_new();
+    map_set(extra_opts, "stdlib", explicit_stdlib);
+    map_set(extra_opts, "project", project_dir);
+    map_set(extra_opts, "pkg_roots", pkg_roots);
+    checked := check_source_text_opts(source, name, base, map_new(), extra_opts);
     diags := map_get(checked, "diagnostics");
     if list_length(diags) > 0 {
         io_write_error(diag_format_all(diags));

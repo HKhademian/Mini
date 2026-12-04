@@ -6,10 +6,11 @@ import "core/value";
 import "util/path";
 import "compiler/diagnostic";
 import "compiler/modules";
+import "compiler/project-config";
 import "compiler/check";
 
-/// Validate Mini source text in-process and return {ok, program, checked, diagnostics}.
-fn check_source_text(source, name, base, sources_map) {
+/// Validate Mini source text in-process with explicit project/root options.
+fn check_source_text_opts(source, name, base, sources_map, extra_opts) {
     sources := map_new();
     if value_is_map(sources_map) {
         sources = map_copy(sources_map);
@@ -22,9 +23,39 @@ fn check_source_text(source, name, base, sources_map) {
     map_set(sources, canonical_entry, source);
     map_set(sources, entry_path, source);
 
+    explicit_stdlib := "";
+    project_dir := "";
+    cli_pkg_roots := map_new();
+    if value_is_map(extra_opts) {
+        if map_has(extra_opts, "stdlib") {
+            explicit_stdlib = map_get(extra_opts, "stdlib");
+        }
+        if map_has(extra_opts, "project") {
+            project_dir = map_get(extra_opts, "project");
+        }
+        if map_has(extra_opts, "pkg_roots") {
+            cli_pkg_roots = map_get(extra_opts, "pkg_roots");
+        }
+    }
+    discovered := project_discover_dir(project_dir, base);
+    manifest := project_load_manifest(discovered);
+    extra_libs := map_get(manifest, "libs");
+    pkg_roots := map_copy(map_get(manifest, "packages"));
+    if value_is_map(cli_pkg_roots) {
+        keys := map_keys(cli_pkg_roots);
+        k := 0;
+        while k < list_length(keys) {
+            key := list_get(keys, k);
+            map_set(pkg_roots, key, map_get(cli_pkg_roots, key));
+            k = k + 1;
+        }
+    }
+
     opts := map_new();
     map_set(opts, "read_disk", true);
-    map_set(opts, "libs_root", "libs");
+    map_set(opts, "libs_root", project_resolve_stdlib(explicit_stdlib));
+    map_set(opts, "extra_libs", extra_libs);
+    map_set(opts, "pkg_roots", pkg_roots);
     map_set(opts, "display_name", name);
     loaded := modules_load(entry_path, sources, opts);
     all_diags := list_copy(map_get(loaded, "diagnostics"));
@@ -48,4 +79,9 @@ fn check_source_text(source, name, base, sources_map) {
     map_set(out, "checked", checked);
     map_set(out, "diagnostics", all_diags);
     return out;
+}
+
+/// Validate Mini source text in-process and return {ok, program, checked, diagnostics}.
+fn check_source_text(source, name, base, sources_map) {
+    return check_source_text_opts(source, name, base, sources_map, map_new());
 }

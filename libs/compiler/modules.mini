@@ -61,6 +61,64 @@ fn modules_resolve_import(base, spec, libs_root) {
     return path_normalize(path_join(libs_root, resolved));
 }
 
+/// Return whether a candidate module path exists in `sources` or on disk.
+fn modules_candidate_exists(candidate, sources, read_disk) {
+    if value_is_map(sources) && map_has(sources, candidate) {
+        return true;
+    }
+    if read_disk && path_is_exists(candidate) && !path_is_directory(candidate) {
+        return true;
+    }
+    return false;
+}
+
+/// Resolve an import across relative paths, named package roots, extra library dirs, and stdlib.
+fn modules_resolve_import_multi(base, spec, libs_root, extra_libs, pkg_roots, sources, read_disk) {
+    if text_starts_with(spec, "/") || text_starts_with(spec, "./") || text_starts_with(spec, "../") {
+        return modules_resolve_import(base, spec, libs_root);
+    }
+    resolved := spec;
+    if !text_ends_with(resolved, ".mini") {
+        resolved = resolved + ".mini";
+    }
+    if value_is_map(pkg_roots) {
+        slash := text_find(spec, "/");
+        pkg_name := spec;
+        if slash > 0 {
+            pkg_name = text_slice(spec, 0, slash);
+        }
+        if map_has(pkg_roots, pkg_name) {
+            pkg_dir := map_get(pkg_roots, pkg_name);
+            if slash > 0 {
+                rest := text_slice(spec, slash + 1, text_length(spec));
+                if !text_ends_with(rest, ".mini") {
+                    rest = rest + ".mini";
+                }
+                return path_normalize(path_join(pkg_dir, rest));
+            }
+            idx_cand := path_normalize(path_join(pkg_dir, "index.mini"));
+            if modules_candidate_exists(idx_cand, sources, read_disk) {
+                return idx_cand;
+            }
+            return path_normalize(path_join(pkg_dir, pkg_name + ".mini"));
+        }
+    }
+    if value_is_list(extra_libs) {
+        i := 0;
+        while i < list_length(extra_libs) {
+            lib_dir := list_get(extra_libs, i);
+            if value_is_text(lib_dir) && lib_dir != "" {
+                cand := path_normalize(path_join(lib_dir, resolved));
+                if modules_candidate_exists(cand, sources, read_disk) {
+                    return cand;
+                }
+            }
+            i = i + 1;
+        }
+    }
+    return modules_resolve_import(base, spec, libs_root);
+}
+
 /// Read source text from an in-memory source map first, falling back to disk if enabled.
 fn modules_read_source(canonical_path, sources, read_disk) {
     if value_is_map(sources) {
@@ -178,11 +236,23 @@ fn modules_visit(loader, canonical_path, display_name, is_entry, import_node) {
     imports := map_get(ast_mod, "imports");
     resolved_imports := list_new();
     libs_root := map_get(loader, "libs_root");
+    extra_libs := map_get(loader, "extra_libs");
+    pkg_roots := map_get(loader, "pkg_roots");
+    sources := map_get(loader, "sources");
+    read_disk := map_get(loader, "read_disk");
     i = 0;
     while i < list_length(imports) {
         imp := list_get(imports, i);
         spec := map_get(imp, "path");
-        target := modules_resolve_import(canonical_path, spec, libs_root);
+        target := modules_resolve_import_multi(
+            canonical_path,
+            spec,
+            libs_root,
+            extra_libs,
+            pkg_roots,
+            sources,
+            read_disk
+        );
         map_set(imp, "resolved_path", target);
         list_push_back(resolved_imports, target);
         modules_visit(loader, target, spec, false, imp);
@@ -289,6 +359,8 @@ fn modules_build_decl_index(modules_map, order) {
 fn modules_load(entry_path, sources, options) {
     read_disk := true;
     libs_root := "libs";
+    extra_libs := list_new();
+    pkg_roots := map_new();
     display_name := entry_path;
     if value_is_map(options) {
         if map_has(options, "read_disk") {
@@ -296,6 +368,12 @@ fn modules_load(entry_path, sources, options) {
         }
         if map_has(options, "libs_root") {
             libs_root = map_get(options, "libs_root");
+        }
+        if map_has(options, "extra_libs") {
+            extra_libs = map_get(options, "extra_libs");
+        }
+        if map_has(options, "pkg_roots") {
+            pkg_roots = map_get(options, "pkg_roots");
         }
         if map_has(options, "display_name") {
             display_name = map_get(options, "display_name");
@@ -306,6 +384,8 @@ fn modules_load(entry_path, sources, options) {
     map_set(loader, "sources", sources);
     map_set(loader, "read_disk", read_disk);
     map_set(loader, "libs_root", libs_root);
+    map_set(loader, "extra_libs", extra_libs);
+    map_set(loader, "pkg_roots", pkg_roots);
     map_set(loader, "visited", map_new());
     map_set(loader, "modules", map_new());
     map_set(loader, "order", list_new());

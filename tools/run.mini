@@ -1,27 +1,69 @@
 #!/usr/bin/env node
 import "core/io";
 import "core/list";
+import "core/map";
 import "tools/run";
+import "compiler/project-config";
 import "core/process";
 import "core/text";
 
 /// Parse internal arguments and run the selected program.
 fn main(args) {
-    if list_length(args) < 2 {
-        io_write_error("usage: mini-run SOURCE.mini [ARG]...\n");
+    if list_length(args) < 1 {
+        io_write_error("usage: mini-run [--stdlib DIR] [--project DIR] [--pkg NAME=DIR] [SOURCE.mini] [ARG]...\n");
         process_exit(1);
     }
-    if !text_ends_with(list_get(args, 1), ".mini") {
-        io_write_error("mini source must use .mini\n");
-        process_exit(1);
-    }
+    compiler := list_get(args, 0);
+    compile_flags := list_new();
+    project_dir := "";
+    source := "";
     forwarded := list_new();
-    position := 2;
+    position := 1;
     while position < list_length(args) {
-        list_set(forwarded, list_length(forwarded), list_get(args, position));
-        position = position + 1;
+        arg := list_get(args, position);
+        if source == "" && (arg == "--stdlib" || arg == "--project" || arg == "--pkg") && position + 1 < list_length(args) {
+            val := list_get(args, position + 1);
+            if arg == "--project" {
+                project_dir = val;
+            }
+            list_push_back(compile_flags, arg);
+            list_push_back(compile_flags, val);
+            position = position + 2;
+        } else if source == "" {
+            if text_ends_with(arg, ".mini") {
+                source = arg;
+            } else {
+                disc := project_discover_dir(project_dir, "");
+                mf := project_load_manifest(disc);
+                if map_get(mf, "ok") && map_get(mf, "found") && map_get(mf, "entry") != "" {
+                    source = map_get(mf, "entry");
+                    list_push_back(forwarded, arg);
+                } else {
+                    io_write_error("mini source must use .mini\n");
+                    process_exit(1);
+                }
+            }
+            position = position + 1;
+        } else {
+            list_push_back(forwarded, arg);
+            position = position + 1;
+        }
     }
-    process_exit(run_program(list_get(args, 0), list_get(args, 1), forwarded));
+    if source == "" {
+        disc := project_discover_dir(project_dir, "");
+        mf := project_load_manifest(disc);
+        if !map_get(mf, "ok") {
+            io_write_error(map_get(mf, "error") + "\n");
+            process_exit(1);
+        }
+        if map_get(mf, "found") && map_get(mf, "entry") != "" {
+            source = map_get(mf, "entry");
+        } else {
+            io_write_error("usage: mini-run SOURCE.mini [ARG]...\n");
+            process_exit(1);
+        }
+    }
+    process_exit(run_program_with_flags(compiler, compile_flags, source, forwarded));
     return 0;
 }
 

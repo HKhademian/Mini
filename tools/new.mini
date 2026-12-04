@@ -1,0 +1,104 @@
+#!/usr/bin/env node
+/// Scaffold a new standalone Mini project (`mini.json`, `src/`, `test/`).
+
+import "core/file";
+import "core/io";
+import "core/json";
+import "core/list";
+import "core/path";
+import "core/process";
+import "core/text";
+import "util/io";
+import "util/path";
+
+/// Validate a project directory/name argument.
+fn new_fail(message) {
+    io_write_error("mini new: " + message + "\n");
+    process_exit(1);
+    return 0;
+}
+
+/// Create a standalone Mini project scaffold.
+fn main(args) {
+    if list_length(args) != 1 {
+        io_write_error("usage: mini new NAME\n");
+        process_exit(1);
+    }
+    target_dir := path_normalize(list_get(args, 0));
+    if target_dir == "" || target_dir == "." || target_dir == ".." {
+        new_fail("project name must be a valid directory name");
+    }
+    if path_is_exists(target_dir) {
+        new_fail("destination already exists: " + target_dir);
+    }
+    proj_name := path_basename(target_dir);
+    directory_create(path_join(target_dir, "src/lib"));
+    directory_create(path_join(target_dir, "test"));
+
+    manifest := list_join(
+        "\n",
+        list_of(
+            "{",
+            "  \"name\": " + json_text(proj_name) + ",",
+            "  \"entry\": \"src/main.mini\",",
+            "  \"libs\": [\"src/lib\"],",
+            "  \"target\": \"js\"",
+            "}",
+            ""
+        )
+    );
+    file_write(path_join(target_dir, "mini.json"), manifest);
+
+    greet_src := list_join(
+        "\n",
+        list_of(
+            "/// Project library helper for " + proj_name + ".",
+            "",
+            "/// Return a greeting message for `who`.",
+            "fn greet_message(who) {",
+            "    return \"Hello, \" + who + \"!\";",
+            "}",
+            ""
+        )
+    );
+    file_write(path_join(target_dir, "src/lib/greet.mini"), greet_src);
+
+    main_src := list_join(
+        "\n",
+        list_of(
+            "/// Entry point for " + proj_name + ".",
+            "",
+            "import \"util/io\";",
+            "import \"greet\";",
+            "",
+            "io_write_line(greet_message(" + json_text(proj_name) + "));",
+            ""
+        )
+    );
+    file_write(path_join(target_dir, "src/main.mini"), main_src);
+
+    test_src := list_join(
+        "\n",
+        list_of(
+            "/// Unit test for " + proj_name + ".",
+            "",
+            "import \"core/process\";",
+            "import \"util/io\";",
+            "import \"greet\";",
+            "",
+            "got := greet_message(\"mini\");",
+            "if got != \"Hello, mini!\" {",
+            "    io_write_error(\"expected 'Hello, mini!', got '\" + got + \"'\\n\");",
+            "    process_exit(1);",
+            "}",
+            "io_write_line(\"ok: main.test.mini\");",
+            ""
+        )
+    );
+    file_write(path_join(target_dir, "test/main.test.mini"), test_src);
+
+    io_write_line("Created Mini project in " + target_dir + "/");
+    return 0;
+}
+
+main(fn_args());

@@ -171,6 +171,9 @@ function text_get(source = 0, index = 0) {
   }
   return info[index] ?? "";
 }
+function list_new() {
+  return [];
+}
 function value_kind(value = 0) {
   if (typeof value === "string") {
     return "text";
@@ -207,9 +210,6 @@ function text_split(source = 0, divider = 0) {
     return [source];
   }
   return source.split(divider);
-}
-function list_new() {
-  return [];
 }
 function list_get(items = 0, index = 0) {
   if (!Array.isArray(items) || !Number.isInteger(index)) {
@@ -636,6 +636,9 @@ function json_value(text = 0) {
 function directory_create(path = 0) {
   process.getBuiltinModule("node:fs").mkdirSync(path, {recursive: true});
   return 0;
+}
+function value_is_text(value = 0) {
+    return (value_kind(value) === "text");
 }
 function value_is_list(value = 0) {
     return (value_kind(value) === "list");
@@ -2159,6 +2162,87 @@ function modules_resolve_import(base = 0, spec = 0, libs_root = 0) {
     }
     return path_normalize(path_join(libs_root, resolved));
 }
+function modules_candidate_exists(candidate = 0, sources = 0, read_disk = 0) {
+    let $sc3$3 = false;
+    if (value_is_map(sources)) {
+        $sc3$3 = $mini_bool(map_has(sources, candidate));
+    }
+    if ($sc3$3) {
+        return true;
+    }
+    let $sc4$4 = false;
+    if ($mini_bool(read_disk)) {
+        $sc4$4 = $mini_bool(path_is_exists(candidate));
+    }
+    let $sc5$5 = false;
+    if ($sc4$4) {
+        $sc5$5 = (!$mini_bool(path_is_directory(candidate)));
+    }
+    if ($sc5$5) {
+        return true;
+    }
+    return false;
+}
+function modules_resolve_import_multi(base = 0, spec = 0, libs_root = 0, extra_libs = 0, pkg_roots = 0, sources = 0, read_disk = 0) {
+    let $sc7$7 = true;
+    if (text_starts_with(spec, "/")) {
+    } else {
+        $sc7$7 = text_starts_with(spec, "./");
+    }
+    let $sc8$8 = true;
+    if ($sc7$7) {
+    } else {
+        $sc8$8 = text_starts_with(spec, "../");
+    }
+    if ($sc8$8) {
+        return modules_resolve_import(base, spec, libs_root);
+    }
+    let resolved = spec;
+    if ((!text_ends_with(resolved, ".mini"))) {
+        resolved = (resolved + ".mini");
+    }
+    if (value_is_map(pkg_roots)) {
+        let slash = text_find(spec, "/");
+        let pkg_name = spec;
+        if ((slash > 0)) {
+            pkg_name = text_slice(spec, 0, slash);
+        }
+        if ($mini_bool(map_has(pkg_roots, pkg_name))) {
+            let pkg_dir = map_get(pkg_roots, pkg_name);
+            if ((slash > 0)) {
+                let $t13$13 = (slash + 1);
+                let rest = text_slice(spec, $t13$13, text_length(spec));
+                if ((!text_ends_with(rest, ".mini"))) {
+                    rest = (rest + ".mini");
+                }
+                return path_normalize(path_join(pkg_dir, rest));
+            }
+            let idx_cand = path_normalize(path_join(pkg_dir, "index.mini"));
+            if (modules_candidate_exists(idx_cand, sources, read_disk)) {
+                return idx_cand;
+            }
+            return path_normalize(path_join(pkg_dir, (pkg_name + ".mini")));
+        }
+    }
+    if (value_is_list(extra_libs)) {
+        let i = 0;
+        while ((i < (extra_libs).length)) {
+            let lib_dir = list_get(extra_libs, i);
+            let $sc18$18 = false;
+            if (value_is_text(lib_dir)) {
+                $sc18$18 = (lib_dir !== "");
+            }
+            if ($sc18$18) {
+                let cand = path_normalize(path_join(lib_dir, resolved));
+                if (modules_candidate_exists(cand, sources, read_disk)) {
+                    return cand;
+                }
+            }
+            i = (i + 1);
+        }
+    }
+    return modules_resolve_import(base, spec, libs_root);
+}
 function modules_read_source(canonical_path = 0, sources = 0, read_disk = 0) {
     if (value_is_map(sources)) {
         if ($mini_bool(map_has(sources, canonical_path))) {
@@ -2279,11 +2363,15 @@ function modules_visit(loader = 0, canonical_path = 0, display_name = 0, is_entr
     let imports = map_get(ast_mod, "imports");
     let resolved_imports = list_new();
     let libs_root = map_get(loader, "libs_root");
+    let extra_libs = map_get(loader, "extra_libs");
+    let pkg_roots = map_get(loader, "pkg_roots");
+    let sources = map_get(loader, "sources");
+    let read_disk = map_get(loader, "read_disk");
     i = 0;
     while ((i < (imports).length)) {
         let imp = list_get(imports, i);
         let spec = map_get(imp, "path");
-        let target = modules_resolve_import(canonical_path, spec, libs_root);
+        let target = modules_resolve_import_multi(canonical_path, spec, libs_root, extra_libs, pkg_roots, sources, read_disk);
         map_set(imp, "resolved_path", target);
         list_push_back(resolved_imports, target);
         modules_visit(loader, target, spec, false, imp);
@@ -2388,6 +2476,8 @@ function modules_build_decl_index(modules_map = 0, order = 0) {
 function modules_load(entry_path = 0, sources = 0, options = 0) {
     let read_disk = true;
     let libs_root = "libs";
+    let extra_libs = list_new();
+    let pkg_roots = map_new();
     let display_name = entry_path;
     if (value_is_map(options)) {
         if ($mini_bool(map_has(options, "read_disk"))) {
@@ -2395,6 +2485,12 @@ function modules_load(entry_path = 0, sources = 0, options = 0) {
         }
         if ($mini_bool(map_has(options, "libs_root"))) {
             libs_root = map_get(options, "libs_root");
+        }
+        if ($mini_bool(map_has(options, "extra_libs"))) {
+            extra_libs = map_get(options, "extra_libs");
+        }
+        if ($mini_bool(map_has(options, "pkg_roots"))) {
+            pkg_roots = map_get(options, "pkg_roots");
         }
         if ($mini_bool(map_has(options, "display_name"))) {
             display_name = map_get(options, "display_name");
@@ -2405,6 +2501,8 @@ function modules_load(entry_path = 0, sources = 0, options = 0) {
     map_set(loader, "sources", sources);
     map_set(loader, "read_disk", read_disk);
     map_set(loader, "libs_root", libs_root);
+    map_set(loader, "extra_libs", extra_libs);
+    map_set(loader, "pkg_roots", pkg_roots);
     map_set(loader, "visited", map_new());
     map_set(loader, "modules", map_new());
     map_set(loader, "order", list_new());

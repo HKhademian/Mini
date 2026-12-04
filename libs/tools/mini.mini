@@ -2,6 +2,8 @@ import "core/map";
 import "core/io";
 import "core/text";
 import "core/list";
+import "core/number";
+import "core/path";
 import "util/path";
 import "core/process";
 import "core/json";
@@ -10,6 +12,7 @@ import "core/file";
 import "util/process";
 import "util/io";
 import "util/result";
+import "compiler/project-config";
 
 /// Return the active compiler entry.
 fn mini_compiler(root) {
@@ -79,6 +82,63 @@ fn mini_spawn(root, tool, args) {
     return map_get(process_spawn(options), "status");
 }
 
+/// Run a generated tool in the caller's current working directory.
+fn mini_spawn_cwd(root, tool, args) {
+    command_args := list_new();
+    list_set(command_args, 0, path_join(root, tool));
+    position := 0;
+    while position < list_length(args) {
+        list_set(command_args, list_length(command_args), list_get(args, position));
+        position = position + 1;
+    }
+    options := map_new();
+    map_set(options, "command", "node");
+    map_set(options, "arguments", command_args);
+    map_set(options, "mode", "inherit");
+    return map_get(process_spawn(options), "status");
+}
+
+/// Return true when running inside a standalone user project (`mini.json` present outside Mini repo).
+fn mini_is_external_project() {
+    return path_is_file("mini.json") && !path_is_file("config/compiler.json");
+}
+
+/// Run `test/*.test.mini` inside a standalone user project.
+fn mini_run_project_tests(root, args) {
+    filter := "";
+    if list_length(args) > 0 {
+        filter = list_get(args, 0);
+    }
+    if !path_is_directory("test") {
+        io_write_line("0/0 project tests passed");
+        return 0;
+    }
+    entries := directory_list("test");
+    compiler := path_join(root, mini_compiler(root));
+    passed := 0;
+    total := 0;
+    i := 0;
+    while i < list_length(entries) {
+        entry := list_get(entries, i);
+        if text_ends_with(entry, ".test.mini") && (filter == "" || text_find(entry, filter) >= 0) {
+            total = total + 1;
+            test_path := path_join("test", entry);
+            status := mini_spawn_cwd(root, "dist/run.js", list_of(compiler, test_path));
+            if status == 0 {
+                passed = passed + 1;
+            } else {
+                io_write_error("FAIL " + test_path + "\n");
+            }
+        }
+        i = i + 1;
+    }
+    io_write_line(number_to_text(passed) + "/" + number_to_text(total) + " project tests passed");
+    if passed != total {
+        return 1;
+    }
+    return 0;
+}
+
 /// Return a list from a start index.
 fn mini_rest(items, start) {
     return list_rest(items, start);
@@ -94,7 +154,7 @@ fn mini_usage(message) {
 fn mini_help() {
     io_write("mini: self-hosting foundation for building your own language\n");
     io_write(
-        "Usage: mini check [--docs | SOURCE.mini | -] | fmt [--write | --check] SOURCE.mini | run SOURCE.mini [ARG]... | repl [--gas N] | test [--jobs N] [--verbose | --mute] [--unit] [FILTER] | bench OUTPUT [FILTER] | verify [--verbose] [CASE.json] | release OUTPUT [TAG] | compile [--target js|c] SOURCE.mini [OUTPUT] | build [--check] | ci TASK_FILE\n"
+        "Usage: mini new NAME | check [--docs | SOURCE.mini | -] | fmt [--write | --check] SOURCE.mini | run [SOURCE.mini] [ARG]... | repl [--gas N] | test [--jobs N] [--verbose | --mute] [--unit] [FILTER] | bench OUTPUT [FILTER] | verify [--verbose] [CASE.json] | release OUTPUT [TAG] | compile [--target js|c] [SOURCE.mini] [OUTPUT] | build [--check] | ci TASK_FILE\n"
     );
     io_write(
         "Aliases: mini-check, mini-format, mini-run, mini-test, mini-bench, mini-verify, mini-release, mini-compile, minic\n"
@@ -104,6 +164,9 @@ fn mini_help() {
 
 /// Run a selected command and return its status.
 fn mini_command(root, command, args) {
+    if command == "new" {
+        return mini_spawn_cwd(root, "dist/new.js", args);
+    }
     if command == "build" {
         return mini_spawn(root, "dist/build.js", args);
     }
@@ -111,27 +174,33 @@ fn mini_command(root, command, args) {
         return mini_spawn(root, "dist/ci.js", args);
     }
     if command == "check" {
+        if list_length(args) == 0 && mini_is_external_project() {
+            return mini_spawn_cwd(root, "dist/check-source.js", args);
+        }
         if list_length(args) == 0 || (list_length(args) == 1 && list_get(args, 0) == "--docs") {
             return mini_spawn(root, "dist/check.js", args);
         }
-        return mini_spawn(root, "dist/check-source.js", args);
+        return mini_spawn_cwd(root, "dist/check-source.js", args);
     }
     if command == "format" {
-        return mini_spawn(root, "dist/format.js", args);
+        return mini_spawn_cwd(root, "dist/format.js", args);
     }
     if command == "run" {
-        run_args := list_of(mini_compiler(root));
+        run_args := list_of(path_join(root, mini_compiler(root)));
         position := 0;
         while position < list_length(args) {
             list_set(run_args, list_length(run_args), list_get(args, position));
             position = position + 1;
         }
-        return mini_spawn(root, "dist/run.js", run_args);
+        return mini_spawn_cwd(root, "dist/run.js", run_args);
     }
     if command == "repl" {
-        return mini_spawn(root, "dist/repl.js", args);
+        return mini_spawn_cwd(root, "dist/repl.js", args);
     }
     if command == "test" {
+        if mini_is_external_project() {
+            return mini_run_project_tests(root, args);
+        }
         return mini_spawn(root, "dist/test.js", args);
     }
     if command == "bench" {
@@ -152,22 +221,23 @@ fn mini_command(root, command, args) {
             || list_get(args, 0) == "--dump-ir" || list_get(args, 0) == "--dump-ir=pre-opt"
             || list_get(args, 0) == "--dump-ir=post-opt" || list_get(args, 0) == "--dump-code"
             || list_get(args, 0) == "--export-docs") {
-            return mini_spawn(root, mini_compiler(root), args);
+            return mini_spawn_cwd(root, mini_compiler(root), args);
         }
-        compiler := path_join(root, mini_compiler(root));
         if list_length(args) > 0 && list_get(args, 0) == "--tokens" {
             token_args := list_of("tokens", list_get(args, 1));
-            return mini_spawn(root, mini_compiler(root), token_args);
+            return mini_spawn_cwd(root, mini_compiler(root), token_args);
         }
         target := "js";
         explicit_target := false;
+        project_dir := "";
+        extra_flags := list_new();
         rest := list_new();
         position := 0;
         while position < list_length(args) {
             arg := list_get(args, position);
             if arg == "--target" {
                 if explicit_target || position + 1 >= list_length(args) {
-                    return mini_usage("usage: mini-compile [--target js|c] SOURCE.mini [OUTPUT]");
+                    return mini_usage("usage: mini-compile [--target js|c] [SOURCE.mini] [OUTPUT]");
                 }
                 target = list_get(args, position + 1);
                 if target != "js" && target != "c" {
@@ -175,15 +245,42 @@ fn mini_command(root, command, args) {
                 }
                 explicit_target = true;
                 position = position + 1;
+            } else if (arg == "--stdlib" || arg == "--project" || arg == "--pkg") && position + 1 < list_length(args) {
+                val := list_get(args, position + 1);
+                if arg == "--project" {
+                    project_dir = val;
+                }
+                list_push_back(extra_flags, arg);
+                list_push_back(extra_flags, val);
+                position = position + 1;
+            } else if arg == "--opt" || arg == "--no-opt" || arg == "--library" {
+                list_push_back(extra_flags, arg);
             } else {
                 list_set(rest, list_length(rest), arg);
             }
             position = position + 1;
         }
-        if list_length(rest) < 1 || list_length(rest) > 2 {
+        source := "";
+        if list_length(rest) == 0 {
+            disc := project_discover_dir(project_dir, "");
+            mf := project_load_manifest(disc);
+            if !map_get(mf, "ok") {
+                return mini_usage(map_get(mf, "error"));
+            }
+            if map_get(mf, "found") && map_get(mf, "entry") != "" {
+                source = map_get(mf, "entry");
+                if !explicit_target && (map_get(mf, "target") == "js" || map_get(mf, "target") == "c") {
+                    target = map_get(mf, "target");
+                    explicit_target = true;
+                }
+            } else {
+                return mini_usage("usage: mini-compile [--target js|c] SOURCE.mini [OUTPUT]");
+            }
+        } else if list_length(rest) <= 2 {
+            source = list_get(rest, 0);
+        } else {
             return mini_usage("usage: mini-compile [--target js|c] SOURCE.mini [OUTPUT]");
         }
-        source := list_get(rest, 0);
         if !text_ends_with(source, ".mini") {
             return mini_usage("mini source must use .mini");
         }
@@ -194,14 +291,22 @@ fn mini_command(root, command, args) {
         if list_length(rest) > 1 {
             output = list_get(rest, 1);
         }
-        compile_args := list_of(source, output);
+        compile_args := list_new();
         if explicit_target {
-            compile_args = list_of("--target", target, source, output);
+            list_push_back(compile_args, "--target");
+            list_push_back(compile_args, target);
         }
-        status := mini_spawn(root, mini_compiler(root), compile_args);
+        fi := 0;
+        while fi < list_length(extra_flags) {
+            list_push_back(compile_args, list_get(extra_flags, fi));
+            fi = fi + 1;
+        }
+        list_push_back(compile_args, source);
+        list_push_back(compile_args, output);
+        status := mini_spawn_cwd(root, mini_compiler(root), compile_args);
         if status == 0 && target == "js" && text_starts_with(file_read(source), "#!") {
             chmod_args := list_of("755", output);
-            process_capture("chmod", chmod_args, root, list_new());
+            process_capture("chmod", chmod_args, "", list_new());
         }
         return status;
     }

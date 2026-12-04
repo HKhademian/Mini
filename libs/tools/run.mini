@@ -21,8 +21,8 @@ fn run_cleanup(directory) {
     return 0;
 }
 
-/// Compile the source and run the generated module with forwarded arguments.
-fn run_program(compiler, source, forwarded) {
+/// Compile the source with optional compiler flags and run the generated module.
+fn run_program_with_flags(compiler, compile_flags, source, forwarded) {
     directory := path_temp_directory();
     if text_length(directory) == 0 {
         io_write_error("cannot create a temporary directory\n");
@@ -30,7 +30,14 @@ fn run_program(compiler, source, forwarded) {
     }
     output := directory + "/program.js";
     file_write(directory + "/package.json", "{\"type\":\"module\"}\n");
-    compile_args := list_of(compiler, source, output);
+    compile_args := list_of(compiler);
+    f := 0;
+    while f < list_length(compile_flags) {
+        list_push_back(compile_args, list_get(compile_flags, f));
+        f = f + 1;
+    }
+    list_push_back(compile_args, source);
+    list_push_back(compile_args, output);
     compiled := process_run("node", compile_args, "inherit");
     if map_get(compiled, "status") != 0 {
         run_cleanup(directory);
@@ -46,4 +53,9 @@ fn run_program(compiler, source, forwarded) {
     executed := process_run("node", run_args, "inherit");
     run_cleanup(directory);
     return map_get(executed, "status");
+}
+
+/// Compile the source and run the generated module with forwarded arguments.
+fn run_program(compiler, source, forwarded) {
+    return run_program_with_flags(compiler, list_new(), source, forwarded);
 }
