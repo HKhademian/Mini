@@ -57,19 +57,17 @@
 - Keep Mini source well documented: use `///` for file purpose and declaration
   responsibilities, inputs, returned values, and shared-state changes where
   relevant. A leading `///` block documents the next declaration by default;
-  it is file documentation when a header `//` comment or following `include`
-  closes the file-doc section first. Put file documentation before imports.
-  Without an include boundary, use `//` to separate file documentation from
-  declarations. Blank lines do not separate documentation sections. Use `//` to
-  explain non-obvious implementation decisions. Keep the compiler source's
-  correspondence to the verified port boundaries clear in its documentation.
-  Mini has line comments only; do not introduce
-  block comments or documentation tags.
+  file documentation may be placed either as a header `///` block separated from
+  declarations or as a footer `///` block after bottom-of-file imports (the
+  convention used across `libs/` and `tools/`, enforced with
+  `mini fmt --imports=bottom --file-doc=footer`). Use `//` to explain
+  non-obvious implementation decisions. Mini has line comments only; do not
+  introduce block comments or documentation tags.
 - Keep this project self-contained; do not reference the predecessor project.
-- In `libs/` sources, resolve library imports such as `core/io.mini`,
-  `compiler/lexer.mini`, and `pure/json.mini` from the `libs/` root, regardless
-  of the importing file's folder. Use `./` for neighbors and child folders. Do
-  not import from a parent directory with `../`.
+- In `libs/` sources, resolve library imports such as `core/io`,
+  `mini/compiler/lexer`, and `util/result` from the `libs/` root, regardless of
+  the importing file's folder. Use `./` for neighbors and child folders. Do not
+  import from a parent directory with `../`.
 
 - Build/test orchestration uses TypeScript run directly by Node or Mini only.
 - The C target emits native C from the Mini-written compiler. Generated C and
